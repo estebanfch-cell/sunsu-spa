@@ -338,7 +338,9 @@
         var facM = r.factura_migo ? String(r.factura_migo).split("-").pop().replace(/^0+/, "") : "";
         var migoHtml = !r.factura_migo ? "" : (r.migo_sin_forma
           ? '<div class="mccj-migo-alerta" role="alert">⚠️ Factura Migo ' + e(facM) + " sin forma de pago — falta registrarla en Migo o aquí</div>"
-          : '<div class="mccj-migo-ok">✅ Pagado vía factura Migo ' + e(facM) + (r.forma_migo ? " · " + e(met[r.forma_migo] || r.forma_migo) : "") + " · " + $m(r.legado || 0) + "</div>");
+          : (Number(r.legado) > 0.009
+            ? '<div class="mccj-migo-ok">✅ Pagado vía factura Migo ' + e(facM) + (r.forma_migo ? " · " + e(met[r.forma_migo] || r.forma_migo) : "") + " · " + $m(r.legado) + "</div>"
+            : '<div class="mccj-migo-ok">✅ Factura Migo ' + e(facM) + (r.forma_migo ? " · " + e(met[r.forma_migo] || r.forma_migo) : "") + " asociada</div>"));
         host.innerHTML = '<div class="mccf-card mccj-card mccj-pay"><div class="mccj-pay-h"><span>💵 Pagos · saldo ' + $m(saldo) + "</span></div>" +
           migoHtml +
           (filas || "") +
