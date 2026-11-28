@@ -1,6 +1,6 @@
 // Gift cards estilo MineCore (Emilia 17/11, TK20): lista con estados, detalle con comprador / para / de /
 // servicio / validez / tickets, vender con el siguiente código único, marcar uso con confirmación,
-// edición y baja admin, y el PDF de la gift card guardado en Documentos (bucket «cliente-documentos»).
+// edición de la ficha (también el personal, sin solicitud), baja admin, y el PDF de la gift card guardado en Documentos (bucket «cliente-documentos»).
 // Venta y uso se escriben en gift_cards (lo lee el resto del sistema); lo nuevo en beta_gift_ajustes.
 import { extend } from "./handlers.ts";
 import type { Ctx, Ses } from "./lib.ts";
@@ -117,7 +117,7 @@ extend("gcb_get", "any", async (p, ctx, ses) => {
   const docs = (await todas(ctx, "beta_gift_documentos")).filter((d) => String(d.gift_id) === String(r.id))
     .sort((a, b) => s(b.created_at).localeCompare(s(a.created_at))).map((d) => ({ id: s(d.id), nombre: s(d.nombre), fecha: s(d.created_at), por: s(d.creado_por), bytes: Number(d.bytes) || 0 }));
   const personas = (await todas(ctx, "usuarios")).filter((u) => s(u.nombre) && u.bloqueado !== true).map((u) => s(u.nombre));
-  return { ok: true, item: v, documentos: docs, admin, puedeEditar: admin, puedePedir: !admin && !r.borrado_at, puedeUsar: !v.usado && v.estado !== "disponible" && !r.borrado_at, personas, hoy: hoyDe(ctx) };
+  return { ok: true, item: v, documentos: docs, admin, puedeEditar: !r.borrado_at, puedePedir: !admin && !r.borrado_at, puedeUsar: !v.usado && v.estado !== "disponible" && !r.borrado_at, personas, hoy: hoyDe(ctx) };
 });
 
 extend("gcb_siguiente", "any", async (_p, ctx, ses) => {
@@ -228,8 +228,16 @@ async function guardarGift(ctx: Ctx, ses: Ses, id: unknown, d0: unknown, via = "
   return { ok: true, cambios };
 }
 extend("gcb_guardar", "any", async (p, ctx, ses) => {
-  if (!esAdmin(ses.rol)) return { error: "Solo un admin guarda directo: envía una solicitud" };
-  return guardarGift(ctx, ses, p.id, p.datos);
+  // Emilia 28/11: en el detalle de la gift card, el personal guarda Para/De/Facial/mensaje/válido hasta
+  // (y el resto de datos de la ficha) sin solicitud, para hacerlo rápido al vender. Borrar y cambiar el código siguen siendo de admin.
+  if (await nivel(ctx, ses) === "no") return { error: "No tienes permiso" };
+  const d0 = (p.datos && typeof p.datos === "object" ? { ...(p.datos as Row) } : {}) as Row;
+  if (!esAdmin(ses.rol) && d0.codigo != null) {
+    const r = await filaGift(ctx, p.id);
+    if (r && normCod(d0.codigo) !== normCod(r.codigo_gc)) return { error: "Solo un admin cambia el código: envía una solicitud" };
+    delete d0.codigo;
+  }
+  return guardarGift(ctx, ses, p.id, d0);
 });
 
 async function borrarGift(ctx: Ctx, ses: Ses, id: unknown, motivo0: unknown): Promise<Row> {

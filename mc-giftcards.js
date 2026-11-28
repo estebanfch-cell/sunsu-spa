@@ -172,7 +172,7 @@ function listaHtml() {
       inp("para", "Para (quien recibe)") + inp("de", "De (quien regala)", 'placeholder="Si se deja vacío: quien compra"') +
       '<div><label>Facial / servicio *</label><input data-v="servicio" list="mcgc-serv" value="Facial Premium"><datalist id="mcgc-serv">' + SERVICIOS.map(function (s) { return "<option>" + e(s) + "</option>"; }).join("") + "</datalist></div>" +
       inp("valor", "Valor (si es en dólares)", 'placeholder="Gift Card"') + inp("factura", "Factura") + inp("ticket", "Ticket de venta", 'placeholder="TK-SO-…"') +
-      inp("validoHasta", "Válido hasta", 'type="date" value="' + e(sumar6(hoy)) + '"') +
+      inp("validoHasta", "Válido hasta (se calcula solo: fecha de venta + 6 meses)", 'type="date" value="' + e(sumar6(hoy)) + '"') +
       '<div class="full"><label>Mensaje (para la tarjeta)</label><input data-v="mensaje" placeholder="Ej. ¡Feliz cumpleaños!"></div>' +
       '<div class="full"><label>Notas</label><input data-v="notas"></div>' +
       '<div class="full">' + selectorArte() + htmlLienzo({ para: "", de: "", facial: "Facial Premium", mensaje: "", codigo: r.codigo, valido: mesAno(sumar6(hoy)) }) +
@@ -208,20 +208,21 @@ function listaHtml() {
   /** El arte elegido viene de la base: lo registra el generador (beta-screens.js) para que PDF y vista previa lo usen. */
   function arteDe(items) { if (typeof _gcdArteServidor !== "function") return; (items || []).forEach(function (v) { if (v && v.codigo) _gcdArteServidor(String(v.codigo).trim(), v.arte || "normal"); }); }
   function detHtml() {
-    var d = K.d, v = d.item, adm = d.puedeEditar, st = K.st || (K.st = window.MCEdit.nuevo({ admin: adm && v.estado !== "eliminada", pedir: d.puedePedir && v.estado !== "eliminada" }));
+    var d = K.d, v = d.item, esAdmin = !!d.admin, adm = !!d.puedeEditar && v.estado !== "eliminada";
+    var st = K.st || (K.st = window.MCEdit.nuevo({ admin: adm, pedir: !esAdmin && !adm && d.puedePedir && v.estado !== "eliminada" }));
     var E = function (k, shown, raw, o) { return window.MCEdit.v(st, k, shown, raw, o); };
     var dl = function (t, html) { return "<div><dt>" + t + "</dt><dd>" + html + "</dd></div>"; };
     var fmtF = function (x) { return e(f(x) || "—"); };
     var tk = function (c) { return c ? ' <a href="#/m/tickets/t/' + encodeURIComponent(c) + '" title="Abrir ticket">↗</a>' : ""; };
     var acc = "";
     if (d.puedeUsar) acc += '<button class="btn small" type="button" id="mcgc-usar">✓ Marcar usada</button> ';
-    if (v.usado && adm) acc += '<button class="btn ghost small" type="button" id="mcgc-desusar">Desmarcar uso</button> ';
+    if (v.usado && esAdmin) acc += '<button class="btn ghost small" type="button" id="mcgc-desusar">Desmarcar uso</button> ';
     if (sePuedeEnviar(v)) acc += '<button class="btn ghost small" type="button" id="mcgc-pdf">📄 Generar PDF → Documentos</button> ';
     var docs = (d.documentos || []).length ? '<ul class="mcgc-docs">' + d.documentos.map(function (x) { return '<li><span>📄 ' + e(x.nombre) + '<div class="mcgc-sub">' + e(String(x.fecha || "").slice(0, 16).replace("T", " ")) + " · " + e(x.por) + (x.bytes ? " · " + Math.round(x.bytes / 1024) + " KB" : "") + '</div></span><span><button class="btn ghost small" type="button" data-doc="' + e(x.id) + '">Abrir</button> <button class="btn ghost small" type="button" data-doc="' + e(x.id) + '" data-dl="1">⬇️</button></span></li>'; }).join("") + "</ul>" : '<p class="mccf-sub">Todavía no hay PDF guardado. «Generar PDF» lo crea y lo guarda aquí y en Documentos de la clienta.</p>';
     return '<div id="mcgc-root">' +
       '<div class="mcgc-acts" style="justify-content:space-between;margin:0 0 8px"><button class="btn ghost small" type="button" data-go="#/m/gift/cards">← Gift cards</button><span>' +
-      window.MCEdit.botonBorrar(st, "mcgc-del") + "</span></div>" +
-      '<div class="mccf-card"><div class="mcgc-top"><div><h1>' + (adm ? E("codigo", e(v.codigo), v.codigo, { label: "Código" }) : e(v.codigo)) + (v.repetido ? '<span class="mcgc-rep">código repetido en la hoja</span>' : "") + (v.prueba ? " 🧪" : "") + '</h1><div style="margin-top:4px">' + estHtml(v) + ' <span class="mcgc-sub">' + e(v.servicio || v.valor || "") + '</span></div></div><div>' + acc + "</div></div>" +
+      window.MCEdit.botonBorrar({ admin: esAdmin, pedir: !esAdmin && d.puedePedir && v.estado !== "eliminada" }, "mcgc-del") + "</span></div>" +
+      '<div class="mccf-card"><div class="mcgc-top"><div><h1>' + (esAdmin ? E("codigo", e(v.codigo), v.codigo, { label: "Código" }) : e(v.codigo)) + (v.repetido ? '<span class="mcgc-rep">código repetido en la hoja</span>' : "") + (v.prueba ? " 🧪" : "") + '</h1><div style="margin-top:4px">' + estHtml(v) + ' <span class="mcgc-sub">' + e(v.servicio || v.valor || "") + '</span></div></div><div>' + acc + "</div></div>" +
       '<dl class="mcgc-grid">' +
       dl("Nombre comprador", E("nombre", e(v.nombre), v.nombre, { label: "Nombre" }) + (v.cedula ? ' <a href="#/m/clientes/c/' + encodeURIComponent("c:" + v.cedula) + '" title="Ver clienta">↗</a>' : "")) + dl("Apellido", E("apellido", e(v.apellido), v.apellido, { label: "Apellido" })) + dl("Cédula", E("cedula", e(v.cedula), v.cedula, { label: "Cédula" })) +
       dl("Para", E("para", e(v.para), v.para, { label: "Para" })) + dl("De", E("de", e(v.de), v.de, { label: "De" })) +
@@ -230,7 +231,7 @@ function listaHtml() {
       dl("Factura", E("factura", e(v.factura), v.factura, { label: "Factura" })) + dl("Ticket de venta", E("ticketVenta", e(v.ticketVenta), v.ticketVenta, { label: "Ticket de venta" }) + tk(v.ticketVenta)) +
       dl("Uso", v.usado ? e(f(v.fechaUso)) + " · " + pill(v.usadoPor) : '<span class="mccf-sub">Sin usar</span>') + dl("Ticket de uso", E("ticketUso", e(v.ticketUso), v.ticketUso, { label: "Ticket de uso" }) + tk(v.ticketUso)) +
       dl("Mensaje", E("mensaje", e(v.mensaje), v.mensaje, { label: "Mensaje" })) +
-      (adm ? dl("Notas (hoja)", E("notas", e(v.notas), v.notas, { label: "Notas" })) : "") + "</dl>" + window.MCEdit.hint(st) + window.MCEdit.barra(st) +
+      (esAdmin ? dl("Notas (hoja)", E("notas", e(v.notas), v.notas, { label: "Notas" })) : "") + "</dl>" + window.MCEdit.hint(st) + window.MCEdit.barra(st) +
       (sePuedeEnviar(v) ? selectorArte() + htmlLienzo(camposDe(v)) + shareHtml(v.id, K.recienVendida === String(v.id)) : "") +
       "</div>" +
       '<div class="mccf-card"><b>Documentos</b>' + docs + "</div>" +
@@ -406,7 +407,7 @@ function listaHtml() {
       listo: async function (r) { toast2(st.admin ? (r.sinCambios ? "Sin cambios" : "Gift card guardada") : "📨 Solicitud enviada a Emilia / Emi"); if (K.pdfCache) K.pdfCache = {}; await recargar(); },
     });
     var del = main.querySelector("#mcgc-del"); if (del) del.onclick = function () {
-      var adm = st.admin;
+      var adm = !!(K.d && K.d.admin);
       dlg('<h3>🗑️ ' + (adm ? "Eliminar " : "Solicitar eliminación de ") + e(v.codigo) + '<button type="button" class="mcgc-x">×</button></h3><p class="mccf-sub">' + (adm ? "Sale de la lista y de la ficha de la clienta. El código no se vuelve a usar. Queda en el historial con el motivo." : "No se borra ahora: la solicitud llega a Emilia / Emi para que la aprueben.") + '</p><label>Motivo</label><input data-mot placeholder="Ej. duplicada, anulada">', async function (box) {
         var mot = box.querySelector("[data-mot]").value.trim();
         if (!mot) throw new Error("Escribe el motivo");

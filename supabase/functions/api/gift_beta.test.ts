@@ -40,6 +40,7 @@ describe("🎁 Gift cards (TK20)", () => {
     assert.deepEqual(siguienteGift(rows, "26"), { codigo: "26-010", id: 3 });
     assert.deepEqual(siguienteGift(rows.filter((r) => r.id !== 3), "26"), { codigo: "26-012", id: null });
     assert.equal(validoPorDefecto("2026-11-17"), "2027-05-17");
+    assert.equal(validoPorDefecto("2026-11-28"), "2027-05-28");
   });
 
   it("lista: vigentes por defecto, repetidos marcados, el siguiente salta los blancos repetidos", async () => {
@@ -83,14 +84,19 @@ describe("🎁 Gift cards (TK20)", () => {
     assert.equal((await h("gcb_usar", "adm", { id: 400, desmarcar: true })).error, "Escribe el motivo");
     assert.equal((await h("gcb_usar", "adm", { id: 400, desmarcar: true, motivo: "se marcó por error" })).ok, true);
     assert.equal(db.tables.get("gift_cards")!.find((r) => r.id === 400)!.usado, false);
-    assert.equal((await h("gcb_guardar", "rec", { id: 400, datos: { para: "X" } })).error, "Solo un admin guarda directo: envía una solicitud");
+    // Emilia 28/11: el personal edita la ficha directo (sin solicitud); el código y el borrar siguen siendo de admin.
+    const recGet = await h("gcb_get", "rec", { id: 400 });
+    assert.equal(recGet.admin, false); assert.equal(recGet.puedeEditar, true);
+    assert.equal((await h("gcb_guardar", "rec", { id: 400, datos: { para: "X", de: "Camila", servicio: "Facial Premium", validoHasta: "2027-05-17" } })).ok, true);
+    assert.match(String((await h("gcb_guardar", "rec", { id: 400, datos: { codigo: "26-008" } })).error), /Solo un admin cambia el código/);
+    assert.equal((await h("gcb_borrar", "rec", { id: 400, motivo: "prueba" })).error, "Solo un admin elimina una gift card: envía una solicitud");
     assert.match(String((await h("gcb_guardar", "adm", { id: 400, datos: { codigo: "26-008" } })).error), /ya existe/);
     assert.equal((await h("gcb_guardar", "adm", { id: 400, datos: { para: "Carolina E.", validoHasta: "2027-01-31", factura: "2951" } })).ok, true);
     // el repetido viejo se puede editar sin tocar su código
     assert.equal((await h("gcb_guardar", "adm", { id: 256, datos: { codigo: "26-008", notas: "duplicado de la hoja" } })).ok, true);
     const d = await h("gcb_get", "adm", { id: 400 });
     assert.equal((d.item as Row).para, "Carolina E."); assert.equal((d.item as Row).validoHasta, "2027-01-31");
-    assert.deepEqual(((d.item as Row).historial as Row[]).map((x) => x.accion), ["USO", "DESMARCAR USO", "EDITAR"]);
+    assert.deepEqual(((d.item as Row).historial as Row[]).map((x) => x.accion), ["USO", "DESMARCAR USO", "EDITAR", "EDITAR"]);
     assert.equal((await h("gcb_borrar", "adm", { id: 400 })).error, "Escribe el motivo");
     assert.equal((await h("gcb_borrar", "adm", { id: 400, motivo: "anulada" })).ok, true);
     assert.equal((await h("gcb_lista", "rec")).total, 0);

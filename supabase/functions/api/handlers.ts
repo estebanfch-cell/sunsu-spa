@@ -28,7 +28,7 @@ import { cedVariantes, consultar, type Filtro } from "./query.ts";
 import { comisionUnidad, preciosDe, tipoDe, utilidadProducto } from "./productos.ts";
 import { aplicarSnapsATicket, cargarPreciosOc, snapsPorClave } from "./costos_reales.ts";
 import { claveDe } from "./ticket_beta.ts";
-import { blancosGift, giftReactivable, normCod as normCodGc, vendidaGift as vendidaGc } from "./gift_beta.ts";
+import { blancosGift, fechaVenta as fechaVentaGift, giftReactivable, normCod as normCodGc, validoPorDefecto, vendidaGift as vendidaGc } from "./gift_beta.ts";
 import { buscarPaquetesEn } from "./paq_buscar.ts";
 import { lineasRecepDe, periodoLabel as periodoRecepLabel, recepcionDeCiclo } from "./comision_recepcion.ts";
 
@@ -2213,12 +2213,39 @@ export async function validarVentaGift(ctx: Ctx, p: R): Promise<string | null> {
   }
   return null;
 }
+/** Si no hay «Válido hasta», se pone fecha de venta + 6 meses (solo rellena vacío). */
+async function asegurarValidoHasta(ctx: Ctx, actor: string, g: R, extra: R = {}, accionHist = "VÁLIDO HASTA"): Promise<void> {
+  try {
+    const prev = (await consultar(ctx.db, "beta_gift_ajustes", { filtros: [{ col: "gift_id", op: "eq", val: Number(g.id) }] })).rows[0];
+    const ya = s(prev?.valido_hasta).slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(ya)) {
+      if (Object.keys(extra).length) {
+        await ctx.db.write(actor, "beta_gift_ajustes", "update", { gift_id: Number(g.id) }, { ...extra, updated_at: ctx.now.toISOString() });
+      }
+      return;
+    }
+    const fv = fechaVentaGift(g) || ecuadorParts(ctx.now).ymd;
+    const valido = validoPorDefecto(fv);
+    if (!valido && !Object.keys(extra).length) return;
+    const hist = Array.isArray(prev?.historial) ? (prev!.historial as R[]).slice(-60) : [];
+    if (valido) hist.push({ fecha: ecuadorParts(ctx.now).isoWall, actor, accion: accionHist, detalle: valido + " (fecha de venta + 6 meses)" });
+    const row: R = { codigo: s(g.codigo_gc).trim(), historial: hist, updated_at: ctx.now.toISOString(), ...extra };
+    if (valido) row.valido_hasta = valido;
+    if (prev) await ctx.db.write(actor, "beta_gift_ajustes", "update", { gift_id: Number(g.id) }, row);
+    else await ctx.db.write(actor, "beta_gift_ajustes", "insert", {}, { gift_id: Number(g.id), ...row });
+  } catch { /* sin ajustes */ }
+}
 async function ajusteTicketVenta(ctx: Ctx, actor: string, g: R, ticket: string, accion: string) {
   try {
     const prev = (await consultar(ctx.db, "beta_gift_ajustes", { filtros: [{ col: "gift_id", op: "eq", val: Number(g.id) }] })).rows[0];
     const hist = Array.isArray(prev?.historial) ? (prev!.historial as R[]).slice(-60) : [];
     hist.push({ fecha: ecuadorParts(ctx.now).isoWall, actor, accion, detalle: s(g.codigo_gc) + " · ticket " + ticket });
-    const row = { ticket_venta: ticket, codigo: s(g.codigo_gc).trim(), historial: hist, updated_at: ctx.now.toISOString() };
+    const fv = fechaVentaGift(g) || ecuadorParts(ctx.now).ymd;
+    const ya = s(prev?.valido_hasta).slice(0, 10);
+    const valido = /^\d{4}-\d{2}-\d{2}$/.test(ya) ? "" : validoPorDefecto(fv);
+    if (valido) hist.push({ fecha: ecuadorParts(ctx.now).isoWall, actor, accion: "VÁLIDO HASTA", detalle: valido + " (fecha de venta + 6 meses)" });
+    const row: R = { ticket_venta: ticket, codigo: s(g.codigo_gc).trim(), historial: hist, updated_at: ctx.now.toISOString() };
+    if (valido) row.valido_hasta = valido;
     if (prev) await ctx.db.write(actor, "beta_gift_ajustes", "update", { gift_id: Number(g.id) }, row);
     else await ctx.db.write(actor, "beta_gift_ajustes", "insert", {}, { gift_id: Number(g.id), ...row });
   } catch { /* sin ajustes: el ticket_venta queda en orig */ }
@@ -2309,6 +2336,8 @@ reg("registrarGC", "any", async (p, ctx, ses) => {
     apellido_comprador: s(p.apellido), sku: "SUNSU-35", notas: conv.notas, valor: conv.valor, ...reac,
     orig: { ...go, ...conv.orig, ...origRe },
   });
+  const vendida: R = { ...row, dia: ec.d, mes: ec.m, ano: ec.y };
+  await asegurarValidoHasta(ctx, actorOf(ses), vendida, {}, reactivar ? "REACTIVADA" : "VÁLIDO HASTA");
   if (reactivar) await logAccion(ctx.db, actorOf(ses), "GC REACTIVADA", s(row.codigo_gc) + " (antes anulada por " + s(go.anulado_por_ticket) + ")");
   return { ok: true, codigo: s(row.codigo_gc), fila: row.sheet_row };
 });
