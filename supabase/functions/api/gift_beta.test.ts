@@ -123,3 +123,48 @@ describe("🎁 Gift cards (TK20)", () => {
     assert.equal(u2.ok, true, JSON.stringify(u2));
   });
 });
+
+describe("🎄 Arte de la gift card digital (normal / Navidad 2026) se guarda en la base", () => {
+  it("por defecto es «normal»; cualquier usuario con acceso lo cambia y todos lo ven; queda en el historial", async () => {
+    const { db, h } = semilla();
+    const g0 = await h("gcb_get", "adm", { id: 400 });
+    assert.equal((g0.item as Row).arte, "normal");
+    const r = await h("gcb_arte", "rec", { id: 400, arte: "navidad2026" });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(((await h("gcb_get", "adm", { id: 400 })).item as Row).arte, "navidad2026");
+    assert.equal(((await h("gcb_get", "rec", { id: "26-171" })).item as Row).arte, "navidad2026"); // también por código
+    const lista = await h("gcb_lista", "adm", { estado: "todas", q: "*" });
+    assert.equal(((lista.items as Row[]).find((v) => v.codigo === "26-171") as Row).arte, "navidad2026");
+    assert.equal(((lista.items as Row[]).find((v) => v.codigo === "26-008") as Row).arte, "normal"); // las demás siguen normal
+    const aj = (db.tables.get("beta_gift_ajustes") as Row[]).find((a) => String(a.gift_id) === "400") as Row;
+    assert.equal(aj.arte, "navidad2026");
+    assert.match(JSON.stringify(aj.historial), /ARTE/);
+    // mismo valor: sin cambios; valor raro: vuelve a normal
+    assert.equal((await h("gcb_arte", "adm", { id: 400, arte: "navidad2026" })).sinCambios, true);
+    assert.equal((await h("gcb_arte", "adm", { id: 400, arte: "otra-cosa" })).arte, "normal");
+    assert.equal(((await h("gcb_get", "adm", { id: 400 })).item as Row).arte, "normal");
+  });
+
+  it("no guarda arte en un código sin vender, y la venta nueva puede traerlo", async () => {
+    const { db, h } = semilla();
+    const r = await h("gcb_arte", "adm", { id: 401, arte: "navidad2026" });
+    assert.match(String(r.error), /no est[aá] vendido/);
+    assert.equal((db.tables.get("beta_gift_ajustes") as Row[]).length, 0);
+    const v = await h("gcb_vender", "rec", { codigo: "26-172", nombre: "Ana", servicio: "Premium", arte: "navidad2026" });
+    assert.equal(v.ok, true, JSON.stringify(v));
+    assert.equal(((await h("gcb_get", "adm", { id: v.id })).item as Row).arte, "navidad2026");
+    const v2 = await h("gcb_vender", "rec", { nombre: "Bea", servicio: "Premium" });
+    assert.equal(((await h("gcb_get", "adm", { id: v2.id })).item as Row).arte, "normal");
+  });
+
+  it("el PDF guardado en Documentos usa el nombre de Navidad solo con ese arte", async () => {
+    const fake = (async () => new Response("{}", { status: 200 })) as typeof fetch;
+    const { h } = semilla(fake);
+    const pdf = "data:application/pdf;base64," + Buffer.from("%PDF-1.4 " + "x".repeat(400)).toString("base64");
+    const a = await h("gcb_pdf_guardar", "rec", { id: 400, pdf });
+    assert.equal(a.nombre, "Certificado de regalo GIFT CARD SUNSU 26-171.pdf");
+    await h("gcb_arte", "rec", { id: 400, arte: "navidad2026" });
+    const b = await h("gcb_pdf_guardar", "rec", { id: 400, pdf });
+    assert.equal(b.nombre, "Certificado de regalo GIFT CARD SUNSU NAVIDAD 2026 26-171.pdf");
+  });
+});
