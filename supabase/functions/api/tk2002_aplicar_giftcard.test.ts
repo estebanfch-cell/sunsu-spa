@@ -8,7 +8,7 @@ const html = readFileSync(new URL("index.html", root), "utf8");
 const sw = readFileSync(new URL("sw.js", root), "utf8");
 const handlers = readFileSync(new URL("supabase/functions/api/handlers.ts", root), "utf8");
 
-const CACHE = "sunsu-2026-11-28-GCNAV";
+const CACHE = "sunsu-2026-11-28-ENVIO";
 
 describe("TK2002 · aplicar / cruzar gift card en la creación del ticket", () => {
   it("hay un botón claro «Aplicar gift card» y «Cruzar con gift card» por línea", () => {

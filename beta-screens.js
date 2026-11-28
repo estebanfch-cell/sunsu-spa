@@ -3835,6 +3835,11 @@ function enviarTicket(){
   // TK210: atención de otro día → fecha real (formato que escriban) y aviso del 50%. No bloquea el envío.
   if(!(window._tkEdicion&&window._tkEdicion.clave)&&window.SunsuTarde){ var _fAt=window.SunsuTarde.fechaParaEnvio(); if(_fAt) payload.fecha_atencion=_fAt; }
   if(btn){btn.disabled=true;btn.textContent=window._tkEdicion?'⏳ Enviando propuesta...':'⏳ Enviando...';}
+  // 28/11 (TK-SO-2037): llave del envío. Si se corta la red o se reintenta, el servidor devuelve el MISMO ticket.
+  if(!(window._tkEdicion&&window._tkEdicion.clave)){
+    if(!T._idem) T._idem='tk-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
+    payload.idem=T._idem;
+  }
   if(window._tkEdicion&&window._tkEdicion.clave){
     Promise.resolve(window.api('tk_edicion_pedir',{clave:window._tkEdicion.clave,form:payload,motivo:_motEd}))
       .then(function(d){
@@ -3908,17 +3913,44 @@ function enviarTicket(){
   var _facialNombre=(_fac&&_fac.n)||'';
 
   window._envEnviando=true;
-  Promise.all([_gcPromise].concat(_slotPromises)).then(function(){
+  // 28/11: si la red falla o tarda, se reintenta solo con la MISMA llave (no duplica) y se avisa en el botón.
+  var _lentoT=setTimeout(function(){ if(window._envEnviando&&btn) btn.textContent='⏳ Enviando… (conexión lenta, no cierres)'; },6000);
+  var _postTk=function(intento){
     return fetch(APPS_SCRIPT_URL,{
       method:'POST',
       headers:{'Content-Type':'text/plain'},
       body:JSON.stringify(payload),
+    }).then(function(r){ return r.json(); }).then(function(d){
+      if(d&&d.red&&d.transitorio&&intento<2){
+        if(btn) btn.textContent='⏳ Reintentando envío ('+(intento+2)+'/3)…';
+        return new Promise(function(res){ setTimeout(res,1500); }).then(function(){ return _postTk(intento+1); });
+      }
+      return d;
     });
+  };
+  Promise.all([_gcPromise].concat(_slotPromises)).then(function(){
+    return _postTk(0);
   })
-  .then(function(r){ return r.json(); })
   .then((d)=>{
+    clearTimeout(_lentoT);
     if(d&&d.error){ window._envEnviando=false; toast('❌ '+d.error,'#B86B6B'); if(btn){btn.disabled=false;btn.textContent='✓ Enviar Ticket';} return; }
-    if(d&&d.duplicado){ window._envEnviando=false; toast('✅ '+(d.mensaje||('Este ticket ya se envió ('+(d.ticket||d.so_num||'')+')')),'#6A9E7A'); if(typeof _ticketNuevoEnBlanco==='function') _ticketNuevoEnBlanco(); else T=newT(); if(btn){btn.disabled=false;btn.textContent='✓ Enviar Ticket';} if(typeof renderTicket==='function') renderTicket(document.getElementById('content')); return; }
+    if(d&&d.duplicado){
+      window._envEnviando=false; toast('✅ '+(d.mensaje||('Este ticket ya se envió ('+(d.ticket||d.so_num||'')+')')),'#6A9E7A');
+      // 28/11: si ese ticket vendió una gift card digital, igual se abre su tarjeta para armarla y enviarla.
+      var _dupGc=(d.gc_venta||[]).map(function(x){return x&&x.codigo;}).filter(Boolean);
+      var _dupDe=((payload.nombre||'')+' '+(payload.apellido||'')).trim();
+      var _dupTipo=(_gcV&&_gcV.tipo)||'digital';
+      if(typeof _ticketNuevoEnBlanco==='function') _ticketNuevoEnBlanco(); else T=newT();
+      if(btn){btn.disabled=false;btn.textContent='✓ Enviar Ticket';}
+      if(_dupGc.length&&_dupTipo!=='fisica'&&typeof procesarColaGCD==='function'){
+        window._gcdPostCola=null;
+        window._gcdCola=_dupGc.map(function(c){return {codigo:c, de:_dupDe, tipo:_dupTipo};});
+        procesarColaGCD();
+        return;
+      }
+      if(typeof renderTicket==='function') renderTicket(document.getElementById('content'));
+      return;
+    }
     if(d&&d.pendiente_aprobar){
       window._envEnviando=false;
       toast('✅ Listo. Quedó pendiente de aprobar (Fac. '+(d.factura||window._migoVincularFac||'')+'). Una administradora lo revisa.','#6A9E7A');
@@ -4046,6 +4078,7 @@ function enviarTicket(){
     }
   })
   .catch(err=>{
+    clearTimeout(_lentoT);
     window._envEnviando=false;
     toast('❌ Error: '+err.message,'#B86B6B');
     if(btn){btn.disabled=false;btn.textContent='✓ Enviar Ticket';}

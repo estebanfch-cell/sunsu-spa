@@ -1006,9 +1006,10 @@ extend("asis_cierre_automatico", "any", async (_p, ctx, ses) => {
     cerrados.push({ nombre, ts: dec.tsSalida });
   }
   try {
-    const { programarRefrescoPreRol } = await import("./rol_admin_api.ts");
-    // Cada corrida del cron (≈15 min) deja los pre-roles al día, no solo las salidas que se cerraron.
-    programarRefrescoPreRol(ctx, ses);
+    const { programarRefrescoPreRolRotativo } = await import("./rol_admin_api.ts");
+    // 28/11: ya no recalcula a todas en cada corrida (se pasaba de CPU y tumbaba los envíos de la app):
+    // las salidas cerradas + una persona por turno.
+    await programarRefrescoPreRolRotativo(ctx, ses, cerrados.map((c) => s(c.nombre)));
   } catch { /* el cierre ya quedó */ }
   return { ok: true, cerrados: cerrados.length, detalle: cerrados };
 });

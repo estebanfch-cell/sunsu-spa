@@ -104,10 +104,31 @@ export class SupabaseDb implements Db {
       ...extra,
     };
   }
+  /**
+   * 28/11 (app lenta): memoria por pedido de las tablas completas. Varias partes del mismo pedido bajaban la misma
+   * tabla una y otra vez (tickets, gift_cards, catalogo…). Cualquier escritura o rpc la vacía entera: nunca se lee
+   * algo viejo después de cambiarlo. Solo se activa en el pedido real (index.ts), no en los tests.
+   */
+  private memo: Map<string, Promise<Row[]>> | null = null;
+  /** Llamadas HTTP de este pedido (para el registro de pedidos lentos). */
+  llamadas = 0;
+  activarMemo(): this { this.memo = new Map(); return this; }
   async all(table: string): Promise<Row[]> {
+    if (!this.memo) return this.allRed(table);
+    let pr = this.memo.get(table);
+    if (!pr) {
+      pr = this.allRed(table);
+      this.memo.set(table, pr);
+      pr.catch(() => { this.memo?.delete(table); });
+    }
+    const rows = await pr;
+    return structuredClone(rows);
+  }
+  private async allRed(table: string): Promise<Row[]> {
     const out: Row[] = [];
     const page = 1000;
     for (let from = 0; ; from += page) {
+      this.llamadas++;
       const res = await this.fetchImpl(`${this.url}/rest/v1/${encodeURIComponent(table)}?select=*`, {
         headers: this.headers({ Range: `${from}-${from + page - 1}`, Prefer: "count=none" }),
       });
@@ -151,6 +172,7 @@ export class SupabaseDb implements Db {
     const headers: Record<string, string> = { Prefer: q.contar ? "count=exact" : "count=none" };
     if (lim != null) headers.Range = `${d}-${d + Math.max(0, lim - 1)}`;
     else if (d) headers.Range = `${d}-`;
+    this.llamadas++;
     const res = await this.fetchImpl(urlConsulta(this.url, table, q), { headers: this.headers(headers) });
     if (!res.ok && res.status !== 416) throw new Error(`${table} ${res.status} ${await res.text()}`);
     const rows = res.status === 416 ? [] : await res.json();
@@ -160,6 +182,8 @@ export class SupabaseDb implements Db {
   }
   async write(actor: string, table: string, op: "insert" | "update" | "delete", match: Row, row: Row | null): Promise<Row | null> {
     // Tablas nuevas de la beta (0045+) van por app_beta_write; app_write sigue igual.
+    if (this.memo) this.memo.clear();
+    this.llamadas++;
     const fn = BETA_TABLAS.has(table) ? "app_beta_write" : "app_write";
     const res = await this.fetchImpl(`${this.url}/rest/v1/rpc/${fn}`, {
       method: "POST",
@@ -171,6 +195,8 @@ export class SupabaseDb implements Db {
     return data || null;
   }
   async rpc(name: string, args: Row): Promise<unknown> {
+    if (this.memo) this.memo.clear();
+    this.llamadas++;
     const res = await this.fetchImpl(`${this.url}/rest/v1/rpc/${encodeURIComponent(name)}`, {
       method: "POST",
       headers: this.headers(),

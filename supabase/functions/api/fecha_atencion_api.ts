@@ -39,7 +39,7 @@ export async function cambiarFechaAtencion(ctx: Ctx, ses: Ses, p: Row): Promise<
   const actor = actorOf(ses);
   await ctx.db.write(actor, "tickets", "update", { id: r.id }, { timestamp: timestampAtencion(fecha), orig });
   try { await logAccion(ctx.db, actor, "FECHA ATENCION", `${s(r.so_num) || s(r.id)} · ${actual} → ${fecha}${tarde ? " · subido tarde 50%" : ""}`); } catch { /* log opcional */ }
-  try { const { cuadreTrasTicket } = await import("./migo_cuadre_api.ts"); await cuadreTrasTicket(ctx, actor); } catch { /* el cambio ya quedó */ }
+  try { const { cuadreEnFondo } = await import("./migo_cuadre_api.ts"); await cuadreEnFondo(ctx, actor); } catch { /* el cambio ya quedó */ }
   return { ok: true, fecha_atencion: fecha, subido_tarde: tarde, comision_factor: tarde ? FACTOR_SUBIDO_TARDE : 1, ...(tarde ? { aviso_tarde: PROMPT_TARDE_TEXTO } : {}) };
 }
 
