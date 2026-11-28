@@ -146,6 +146,10 @@ export type ContextoCruce = {
   otrosMontos?: number[];
   /** Parte de ESTA foto que queda en este ticket (monto OCR menos abonos asignados a otros tickets). */
   montoAtribuible?: number | null;
+  /** Suma de los totales de los OTROS tickets de la misma factura Migo (una factura puede cubrir varios tickets). */
+  hermanosTotal?: number | null;
+  /** Claves de esos otros tickets (solo para el mensaje). */
+  hermanos?: string[];
   tolerancia?: number;
 };
 export type Cruce = {
@@ -227,6 +231,12 @@ export function cruzarVoucherConTicket(ocr: Partial<OcrVoucher> | null | undefin
   const out: Cruce = { ...base, estado: "cuadra", monto, monto_atribuible: propio, objetivo_ticket: pago || tk || null, total_factura: fac || null, suma_vouchers: haySuma ? suma : null, mensaje: "" };
   const facN = c.facturaMigo ? " " + (s(c.facturaMigo).split("-").pop() || "").replace(/^0+/, "") : "";
   let parcial = false;
+  // Una factura puede cubrir varios tickets y el mismo voucher estar subido en cada uno: la foto entera se compara UNA vez
+  // contra la suma de este ticket y los otros de la misma factura (no contra cada ticket por separado).
+  const sib = n(c.hermanosTotal) > 0 ? round2(n(c.hermanosTotal)) : 0;
+  const grupo = sib > 0 && tk > 0 ? round2(tk + sib) : 0;
+  const grupoCuadraFac = grupo > 0 && fac > 0 && Math.abs(round2(grupo - fac)) <= tol;
+  let compartido = false;
   // Ticket (o el pago parcial al que está amarrado).
   if (pago) {
     const d = round2(propio - pago);
@@ -234,13 +244,15 @@ export function cruzarVoucherConTicket(ocr: Partial<OcrVoucher> | null | undefin
   } else if (tk) {
     const d1 = round2(propio - tk), ds = round2(suma - tk);
     if (Math.abs(d1) <= tol || (haySuma && Math.abs(ds) <= tol)) { /* cuadra solo o sumado */ }
+    else if (grupo && Math.abs(round2(suma - grupo)) <= tol) { compartido = true; }
     else if (ds < -tol && propio < tk) { parcial = true; out.diff_ticket = ds; }
     else { out.descuadre_ticket = true; out.diff_ticket = haySuma ? ds : d1; }
   }
   // Factura Migo vinculada (todos los vouchers del ticket pagan la misma factura).
   if (fac) {
     const x = haySuma ? suma : propio, d = round2(x - fac);
-    const okFac = Math.abs(round2(propio - fac)) <= tol || Math.abs(d) <= tol;
+    const okFac = Math.abs(round2(propio - fac)) <= tol || Math.abs(d) <= tol || compartido
+      || (grupoCuadraFac && !out.descuadre_ticket && !parcial);
     const parcialFac = d < -tol && (parcial || (!!pago && !out.descuadre_ticket));
     if (!okFac && !parcialFac) { out.descuadre_factura = true; out.diff_factura = d; }
   }
@@ -255,6 +267,9 @@ export function cruzarVoucherConTicket(ocr: Partial<OcrVoucher> | null | undefin
   } else if (parcial) {
     out.estado = "parcial";
     out.mensaje = "Pago parcial: " + (haySuma ? "en este ticket suman" : "voucher") + " $" + suma.toFixed(2) + " de $" + tk.toFixed(2) + " (falta " + $(out.diff_ticket) + ")";
+  } else if (compartido) {
+    const otros2 = (c.hermanos || []).map((x) => s(x)).filter(Boolean);
+    out.mensaje = "Voucher $" + monto.toFixed(2) + " cuadra con este ticket" + (otros2.length ? " y " + otros2.join(", ") : " y los demás de la factura") + " ($" + grupo.toFixed(2) + " en total)";
   } else {
     const ref = pago || tk || fac;
     const con = [pago ? "el pago" : tk ? "ticket" : "", fac ? "factura" : ""].filter(Boolean).join(" y ");

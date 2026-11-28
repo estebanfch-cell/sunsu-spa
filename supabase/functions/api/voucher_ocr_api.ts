@@ -36,6 +36,32 @@ export async function contextoVoucher(ctx: Ctx, r: Row, cab: Row | undefined, it
       if (L) { facturaMigo = s(L.factura); totalFacturaMigo = n(L.total_factura); }
     } catch { /* sin cuadre */ }
   }
+  // Una factura puede cubrir varios tickets (y el mismo voucher estar subido en cada uno): suma de los OTROS tickets de la factura.
+  let hermanosTotal = 0;
+  const hermanos: string[] = [];
+  if (facturaMigo && r.id != null) {
+    try {
+      const links = (await consultar(ctx.db, "beta_cuadre_link", { filtros: [{ col: "factura", op: "eq", val: facturaMigo }], limite: 40 })).rows;
+      const vistos = new Set<number>([n(r.id)]);
+      let mapH: Map<string, Row> | null = null;
+      for (const L of links) {
+        const id = n(L.ticket_id);
+        if (!id || vistos.has(id)) continue;
+        vistos.add(id);
+        const h = (await consultar(ctx.db, "tickets", { filtros: [{ col: "id", op: "eq", val: id }], limite: 1 })).rows[0];
+        if (!h || h.borrado_at) continue;
+        const oh = (h.orig && typeof h.orig === "object" ? h.orig : {}) as Row;
+        if (oh.anulado === true) continue;
+        const claveH = claveDe(h, leerSerie(h, "so_num"));
+        const cabH = (await consultar(ctx.db, "beta_tickets", { filtros: [{ col: "clave", op: "eq", val: claveH }], limite: 1 })).rows[0];
+        if (!mapH) mapH = await catMap(ctx);
+        const tot = totalValorTicket(h, { cab: cabH, map: mapH, canje: canjeFacial(h) });
+        if (!(tot > 0)) continue;
+        hermanosTotal = round2(hermanosTotal + tot);
+        hermanos.push(claveH);
+      }
+    } catch { /* sin vínculos: se compara solo este ticket */ }
+  }
   let montoPago: number | null = null;
   if (s(item.pago_id)) {
     const pg = (await todas(ctx, "beta_pagos")).find((x) => s(x.id) === s(item.pago_id) && x.anulado !== true);
@@ -63,7 +89,16 @@ export async function contextoVoucher(ctx: Ctx, r: Row, cab: Row | undefined, it
     otrosMontos.push(n(a.monto));
   }
   const montoAtribuible = montoAtribuibleDe({ ...item, ocr: item.ocr || {} });
-  return { totalTicket: round2(totalTicket), totalFacturaMigo, facturaMigo, montoPago, otrosMontos, montoAtribuible };
+  return { totalTicket: round2(totalTicket), totalFacturaMigo, facturaMigo, montoPago, otrosMontos, montoAtribuible, ...(hermanosTotal > 0 ? { hermanosTotal, hermanos } : {}) };
+}
+
+/** Quita, en la copia del mismo voucher (misma Ref) del ticket destino, el abono espejo que apuntaba al ticket origen. */
+export function quitarEspejo(datos: Row, ref: string, claveOrigen: string): void {
+  if (!ref) return;
+  for (const x of compsVivos(datos)) {
+    if (s((x.ocr as Row | undefined)?.referencia) !== ref || !Array.isArray(x.abonos)) continue;
+    x.abonos = (x.abonos as Row[]).filter((a) => !(a.espejo === true && s(a.ticket_clave) === claveOrigen));
+  }
 }
 
 export function abonosRecibidosDe(datos: Row | undefined): Row[] {
@@ -103,6 +138,7 @@ OCR_HOOK.trasQuitar = async (ctx, ses, r, cab, datos, hit) => {
     const destDatos = { ...((destCab.datos || {}) as Row) };
     const rec = Array.isArray(destDatos.abonos_recibidos) ? destDatos.abonos_recibidos as Row[] : [];
     destDatos.abonos_recibidos = rec.filter((x) => !(s(x.url) === s(hit.url) || (s(x.referencia) && s(x.referencia) === s((hit.ocr as Row | undefined)?.referencia) && s(x.desde_ticket) === claveOrigen)));
+    quitarEspejo(destDatos, s((hit.ocr as Row | undefined)?.referencia), claveOrigen);
     const destTk = await ticketPorClave(ctx, destClave);
     if (destTk) await recomputarCrucesTicket(ctx, destTk, { ...destCab, datos: destDatos }, destDatos);
     const hist = [...(Array.isArray(destCab.historial) ? destCab.historial as Row[] : []), { fecha: now, actor, accion: "documento", detalle: "se retiró un abono de " + claveOrigen }].slice(-100);
@@ -207,6 +243,7 @@ extend("tk_voucher_abono", "any", async (p, ctx, ses) => {
       const destDatos = { ...((destCab.datos || {}) as Row) };
       const rec = Array.isArray(destDatos.abonos_recibidos) ? destDatos.abonos_recibidos as Row[] : [];
       destDatos.abonos_recibidos = rec.filter((x) => !(s(x.url) === url && s(x.desde_ticket) === clave));
+      quitarEspejo(destDatos, s((hit.ocr as Row | undefined)?.referencia), clave);
       const destTk = await ticketPorClave(ctx, dest);
       if (destTk) await recomputarCrucesTicket(ctx, destTk, { ...destCab, datos: destDatos }, destDatos);
       const hist = [...(Array.isArray(destCab.historial) ? destCab.historial as Row[] : []), { fecha: now, actor, accion: "documento", detalle: "se retiró un abono de " + clave }].slice(-100);
@@ -235,12 +272,18 @@ extend("tk_voucher_abono", "any", async (p, ctx, ses) => {
   // Misma referencia ya presente como voucher vivo en el destino: no se cuenta dos veces.
   const destVivos = compsVivos(destDatos0);
   const ref = s(ocr.referencia);
-  if (ref && destVivos.some((x) => s((x.ocr as Row | undefined)?.referencia) === ref)) {
-    return { error: "Ese voucher (Ref " + ref + ") ya está en " + destClave + ". Quítalo de un ticket antes de partirlo." };
-  }
+  // El destino ya tiene ESTE mismo voucher (misma Ref, p. ej. se subió en los dos tickets de una misma factura): no es un error ni se
+  // cuenta dos veces. Basta con fijar el monto: aquí queda lo que no va al destino y en la copia del destino, su parte.
+  const copiaDestino = ref ? destVivos.find((x) => s((x.ocr as Row | undefined)?.referencia) === ref && n((x.ocr as Row | undefined)?.monto) > 0) : undefined;
   const facDest = s(p.factura) || s((destDatos0.pago_migo && typeof destDatos0.pago_migo === "object" ? destDatos0.pago_migo as Row : {}).factura) || s(destDatos0.factura) || null;
   const abono: Row = { ticket_clave: destClave, factura: facDest, monto, referencia: ref || null, url, por: ses.name, at: now };
   hit.abonos = [...abonos.filter((a) => s(a.ticket_clave) !== destClave), abono];
+  if (copiaDestino) {
+    const bruto = n((copiaDestino.ocr as Row).monto);
+    const resto = round2(Math.max(0, bruto - monto));
+    const prevEsp = Array.isArray(copiaDestino.abonos) ? copiaDestino.abonos as Row[] : [];
+    copiaDestino.abonos = [...prevEsp.filter((a) => s(a.ticket_clave) !== clave), { ticket_clave: clave, factura: facDest, monto: resto, referencia: ref || null, url: s(copiaDestino.url), por: ses.name, at: now, espejo: true }];
+  }
   const destCab = destCab0 || { clave: destClave, datos: destDatos0, historial: [] };
   const destDatos = destDatos0;
   const rec = Array.isArray(destDatos.abonos_recibidos) ? destDatos.abonos_recibidos as Row[] : [];

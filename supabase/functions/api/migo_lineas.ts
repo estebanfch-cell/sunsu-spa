@@ -245,7 +245,27 @@ export function lineasDeTicket(t: Row, catalogo?: Map<string, { nombre?: string;
     const qty = n(v);
     if (qty > 0) pushSku(key, qty, key);
   }
+  aplicarDescuentosDeLinea(out, orig);
   return cerrarLineasDeTicket(out, t);
+}
+
+/** Descuento por línea al crear el ticket (orig.desc_lineas: bruto y monto con IVA). La línea queda como en la factura de
+ *  Migo: precio de lista sin IVA, descuento sin IVA y total con IVA = bruto − monto. Los canjes en $0 no se tocan. */
+function aplicarDescuentosDeLinea(out: LineaNorm[], orig: Row): void {
+  const dl = Array.isArray(orig.desc_lineas) ? orig.desc_lineas as Row[] : [];
+  if (!dl.length) return;
+  for (const x of dl) {
+    const k = skuCode(s(x.sku));
+    const bruto = n(x.bruto), monto = n(x.monto);
+    if (!k || !(bruto > 0) || !(monto > 0) || monto > bruto + 0.01) continue;
+    const l = out.find((y) => !y.canje && skuCode(y.sku || y.codigo) === k);
+    if (!l) continue;
+    const q = l.cantidad || 1;
+    l.unitSin = Math.round((bruto / q / 1.15) * 100) / 100;
+    l.descuento = Math.round((monto / 1.15) * 100) / 100;
+    l.subtotalSin = Math.round((l.unitSin * q - l.descuento) * 100) / 100;
+    l.totalCon = Math.round((bruto - monto) * 100) / 100;
+  }
 }
 
 function etq(l: LineaNorm): string {
