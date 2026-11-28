@@ -1143,19 +1143,22 @@
   /* TK163: WhatsApp pendiente = franja izquierda verde WhatsApp + borde (combina con amarillo si también falta voucher). */
   .tk-row.tk-wapend td:first-child { box-shadow: inset 5px 0 0 #25D366; }
   .mob-card.tk-wapend { border-left: 6px solid #25D366 !important; box-shadow: inset 3px 0 0 #DCFCE7, 0 1px 3px rgba(43,63,92,.06); }
-  .mob-l1 { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; }
-  .mob-l1r { display: flex; align-items: center; gap: 6px; flex: none; min-width: 0; }
+  .mob-l1 { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+  .mob-l1r { display: flex; align-items: center; gap: 6px; flex: none; min-width: 0; margin-left: auto; }
   .mob-num { font-weight: 800; color: var(--navy-d, #2b3f5c); font-size: 0.86rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mob-fac { font-weight: 500; color: var(--gray); font-size: 11.5px; letter-spacing: 0; font-variant-numeric: tabular-nums; }
   .mob-fac-no { color: #B45309; font-weight: 600; }
   .mob-fac-falta, .mob-vouch-desc { color: #B91C1C; font-weight: 800; }
+  /* Emilia t1003u: Descuadre voucher en su propia línea, rojo y visible, sin montarse sobre estado/nombre. */
+  .mob-vouch-line { margin-top: 2px; min-width: 0; line-height: 1.25; }
+  .mob-vouch-line .mob-vouch-desc { display: inline-block; font-size: 11.5px; }
   /* TK208: rojo bien saturado en iPhone (Safari lava los pasteles). */
   @supports (-webkit-touch-callout: none) {
     .tk-row.tk-flagged td { background: #F87171; color: #7f1d1d; }
     .tk-row.tk-flagged:hover td { background: #EF4444; }
     .mob-card.tk-flagged { background: #F87171; border-color: #B91C1C; border-left: 6px solid #991B1B; color: #7f1d1d; }
     .mob-card.tk-flagged:active { background: #EF4444; }
-    .mob-fac-falta { color: #7F1D1D; }
+    .mob-fac-falta, .mob-vouch-desc { color: #7F1D1D; }
   }
 
   /* TK209: en rojo, el texto de la tarjeta tiene que leerse (iPhone lava el gris sobre rojo saturado). */
@@ -1254,7 +1257,10 @@
      Estilos acotados a #tk-cards para no apretar Compras, Clientas u otras listas .mob-card/.ss-card. */
   #tk-cards.mob-cards { gap: 5px; }
   #tk-cards .mob-card { padding: 5px 10px; }
-  #tk-cards .mob-num { font-size: 0.8rem; overflow: visible; text-overflow: clip; }
+  #tk-cards .mob-num { font-size: 0.8rem; overflow: visible; text-overflow: clip; min-width: min-content; }
+  #tk-cards .mob-l1 { row-gap: 1px; }
+  #tk-cards .mob-vouch-line { margin-top: 1px; }
+  #tk-cards .mob-vouch-line .mob-vouch-desc { font-size: 11px; }
   #tk-cards .mob-l2 { margin-top: 1px; font-size: 0.82rem; align-items: center; }
   #tk-cards .mob-num .mob-fac { flex: none; white-space: nowrap; overflow: visible; text-overflow: clip; font-size: 11px; color: var(--gray); }
   #tk-cards .mob-fac-full { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; letter-spacing: 0; }
@@ -9135,7 +9141,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-11-28-GCVAL"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-11-28-DESCUADRE"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -9316,7 +9322,7 @@ window.SunsuUpdate.init();
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261120tk179"></script>
 <script src="descuento_justif.js?v=20261120tk195"></script>
-<script src="beta-screens.js?v=20261128gcnav"></script>
+<script src="beta-screens.js?v=20261128descuadre"></script>
 <script src="mc-rol.js?v=20261126rolmod"></script>
 <script src="beta-inline.js?v=20261126tk226"></script>
 <script src="mc-productos.js?v=20261126consui"></script>

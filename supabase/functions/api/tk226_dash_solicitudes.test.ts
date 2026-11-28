@@ -75,7 +75,9 @@ describe("TK226 · avisos del Dashboard", () => {
     const js = file("beta-screens.js");
     assert.match(js, /function _tkDescuadreVoucher\(/);
     assert.match(js, /function _histVouchTag\(/);
-    assert.match(js, /_histFacTag\(t,facn,anul,true\)\+_histVouchTag\(t\)/);
+    assert.match(js, /class="mob-vouch-line"/);
+    assert.match(js, /_histVouchTag\(t\)/);
+    assert.doesNotMatch(js, /_histFacTag\(t,facn,anul,true\)\+_histVouchTag\(t\)/);
     assert.match(js, /_tkPill\('descuadrevoucher'/);
     assert.match(js, /mob-fac-falta/);
     assert.match(js, /if\(_tkDescuadreVoucher\(t\)\) out\.push\(\{c:'descuadrevoucher',t:'Descuadre voucher'\}\)/);
@@ -145,9 +147,9 @@ describe("TK226 · cierre automático si el cambio ya está aplicado", () => {
   it("cache al día", () => {
     const html = file("index.html");
     const sw = file("sw.js");
-    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-11-28-GCVAL"/);
-    assert.match(sw, /const CACHE = "sunsu-2026-11-28-GCVAL"/);
+    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-11-28-DESCUADRE"/);
+    assert.match(sw, /const CACHE = "sunsu-2026-11-28-DESCUADRE"/);
     assert.match(html, /beta-inline\.js\?v=20261126tk226/);
-    assert.match(html, /beta-screens\.js\?v=20261128gcnav/);
+    assert.match(html, /beta-screens\.js\?v=20261128descuadre/);
   });
 });
