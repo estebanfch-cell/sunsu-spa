@@ -88,3 +88,11 @@ export function validoPorDefecto(ymd: string): string {
   const d = new Date(Date.UTC(+m[1], +m[2] - 1 + 6, +m[3]));
   return d.toISOString().slice(0, 10);
 }
+
+/** Arte de la gift card digital: «normal» (por defecto, también para las que ya existían) o «navidad2026». */
+export type ArteGift = "normal" | "navidad2026";
+export const ARTE_PDF: Record<ArteGift, { etq: string; sufijo: string }> = {
+  normal: { etq: "Gift card digital normal", sufijo: "" },
+  navidad2026: { etq: "Gift card Navidad 2026", sufijo: "NAVIDAD 2026 " },
+};
+export function arteDe(v: unknown): ArteGift { return s(v).trim() === "navidad2026" ? "navidad2026" : "normal"; }
