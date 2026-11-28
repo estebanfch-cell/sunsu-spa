@@ -24,6 +24,7 @@ import { parseGcCanje } from "./ventas.ts";
 import { enriquecerItemsLista, totalValorTicket } from "./ticket_lista_card.ts";
 import { pendientesPorClave } from "./propuesta_edicion.ts";
 import { avisosDuplicado } from "./ticket_idempotencia.ts";
+import { asigDe } from "./borradores_asig.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
 const addD = (ymd: string, d: number) => { const t = new Date(ymd + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() + d); return t.toISOString().slice(0, 10); };
@@ -294,7 +295,7 @@ extend("tk_historial", "any", async (p, ctx, ses) => {
   if (qn) borr = borr.filter((b0) => (s(b0.cliente) + " " + s(b0.factura)).toLowerCase().includes(qn));
   if (todos && cosmF && !qn) {
     const cf = cosmF.toLowerCase();
-    borr = borr.filter((b0) => s(b0.asignado_a).toLowerCase().includes(cf) || cf.includes(s(b0.asignado_a).toLowerCase()));
+    borr = borr.filter((b0) => asigDe(b0).toLowerCase().includes(cf) || cf.includes(asigDe(b0).toLowerCase()));
   }
   if (est && est !== "abierto" && est !== "pagado") borr = [];
   // TK94 (Emilia 18/11): los borradores Migo NO van en Tickets; viven en Ventas › Facturas borrador.
