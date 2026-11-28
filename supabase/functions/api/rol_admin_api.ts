@@ -156,6 +156,25 @@ export function programarRefrescoPreRol(ctx: Ctx, ses: Ses, nombres?: string[]):
   void run();
 }
 
+/**
+ * 28/11: el cron de salidas (cada 15 min) recalculaba el pre-rol de TODAS en el mismo isolate y se pasaba del
+ * límite de CPU («CPU Time exceeded» a las :25/:40/:55). Al matarse el isolate se caían los pedidos de la app que
+ * compartían ese isolate (el «Enviando…» colgado de Emilia a las 13:55). Ahora cada corrida refresca a las personas
+ * cuyas salidas se cerraron + UNA más por turno; cada ticket/marca sigue refrescando a su persona al instante.
+ */
+export async function programarRefrescoPreRolRotativo(ctx: Ctx, ses: Ses, extra: string[] = []): Promise<string[]> {
+  let lista: string[] = [];
+  try { lista = (await empleadasDelRol(ctx)).map((e) => e.nombre).filter((n) => n && !esAdminNombreRol(n)); } catch { lista = []; }
+  const elegidas = new Set(extra.filter((n) => n && !esAdminNombreRol(n)));
+  if (lista.length) {
+    const turno = Math.floor(ctx.now.getTime() / (15 * 60 * 1000)) % lista.length;
+    elegidas.add(lista[turno]);
+  }
+  const nombres = [...elegidas];
+  if (nombres.length) programarRefrescoPreRol(ctx, ses, nombres);
+  return nombres;
+}
+
 extend("rol_pre_leer", "any", async (p, ctx, ses) => {
   if (!esAdmin(ses.rol)) return { error: "Solo administración ve el pre-rol." };
   const nombre = s(p.persona || p.nombre);
