@@ -1029,6 +1029,7 @@
     K.desc = { tipo: (d.descuento && d.descuento.tipo) || null, valor: (d.descuento && d.descuento.valor) || 0 };
     K.promo = d.promo || ""; K.exclC = !!d.excluirCosmetologa; K.exclN = d.excluirNota || "";
     K.justif = d.justificacion_descuento || "";
+    if (d.pagos && d.pagos.pagadoBeta != null) K.pagoBeta = d.pagos.pagadoBeta;
   }
   function render(clave) {
     css();

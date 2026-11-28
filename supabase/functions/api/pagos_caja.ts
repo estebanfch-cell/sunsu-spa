@@ -53,6 +53,7 @@ export type EstadoCobro = {
   total: number;
   cobrado: number;
   pagadoSis: number;
+  pagadoSisEfectivo: number;
   pagadoBeta: number;
   pagado: number;
   saldo: number;
@@ -70,9 +71,27 @@ export function estadoCobro(o: { cobrado: boolean; cobradoMonto: number; totalLi
   const total = redondeo ? cobrado : lineas;
   const pagadoSis = cobrado;
   const pagadoBeta = round2(n(o.pagadoBeta));
-  const pagado = round2(pagadoSis + pagadoBeta);
+  // TK2033 (Emilia 28/11): no sumar el cobro de Migo/sistema anterior si beta_pagos ya cubre el mismo pago.
+  const pagadoSisEfectivo = sisEfectivo(pagadoSis, pagadoBeta);
+  const pagado = round2(pagadoSisEfectivo + pagadoBeta);
   const saldo = o.anulado ? 0 : saldoPendiente(total, pagado);
-  return { total, cobrado, pagadoSis, pagadoBeta, pagado, saldo, redondeo, dif };
+  return { total, cobrado, pagadoSis, pagadoSisEfectivo, pagadoBeta, pagado, saldo, redondeo, dif };
+}
+
+/** Lo que queda del cobro de Migo/sistema cuando ya hay pagos registrados en la beta. */
+export function sisEfectivo(pagadoSis: number, pagadoBeta: number): number {
+  const sis = round2(n(pagadoSis)), beta = round2(n(pagadoBeta));
+  if (!(sis > 0)) return 0;
+  if (beta + 0.05 >= sis) return 0;
+  return beta > 0 ? round2(sis - beta) : sis;
+}
+
+/** En una factura Migo compartida, este ticket solo cuenta su propio total, no el de toda la factura. */
+export function montoMigoDelTicket(totalFactura: number, totalTicket: number): number {
+  const fac = round2(n(totalFactura)), tk = round2(n(totalTicket));
+  if (!(fac > 0)) return 0;
+  if (tk > 0.004 && fac > tk + 0.05) return tk;
+  return fac;
 }
 
 const METODOS_PAGO = new Set(["efectivo", "tarjeta", "transferencia", "deuna", "gift_card", "gift card", "canje", "cortesía", "cortesia", "mixto"]);
@@ -84,6 +103,31 @@ export function metodoVisible(m: unknown): string {
   const x = s(m).toLowerCase();
   return esMetodoPago(x) ? (x === "cortesia" ? "cortesía" : x === "gift card" ? "gift_card" : x) : "no_registrado";
 }
+function normRef(v: unknown): string {
+  return s(v).replace(/\s/g, "").replace(/^0+/, "").toLowerCase();
+}
+/** Una fila de Migo/sistema es el mismo pago que una de beta_pagos (misma ref, o mismo monto y misma forma). */
+export function mismoPago(a: Row, b: Row): boolean {
+  const ra = normRef(a.ref), rb = normRef(b.ref);
+  if (ra && rb && ra === rb) return true;
+  if (Math.abs(n(a.monto) - n(b.monto)) > 0.05) return false;
+  const ma = metodoVisible(a.metodo || a.forma), mb = metodoVisible(b.metodo || b.forma);
+  return !ma || !mb || ma === "no_registrado" || mb === "no_registrado" || ma === mb;
+}
+/** Quita del legado (Migo / sistema anterior) las filas que ya están en beta_pagos. */
+export function pagosLegadoSinDuplicar(legado: Row[] | undefined, beta: Row[] | undefined): Row[] {
+  const L = (legado || []).filter((p) => p && p.anulado !== true && n(p.monto) > 0);
+  const B = (beta || []).filter((p) => p && p.anulado !== true && n(p.monto) > 0);
+  if (!L.length) return [];
+  if (sisEfectivo(round2(L.reduce((a, p) => a + n(p.monto), 0)), round2(B.reduce((a, p) => a + n(p.monto), 0))) <= 0) return [];
+  const used = new Set<number>();
+  return L.filter((l) => {
+    const i = B.findIndex((_, j) => !used.has(j) && mismoPago(l, B[j]));
+    if (i >= 0) { used.add(i); return false; }
+    return true;
+  });
+}
+
 /** En el sheet, Tarje:950 y Trans:59585784 son vouchers; Efect:40.33 es el monto en efectivo. */
 export function esVoucherPago(num: number, total: number, metodo?: string): boolean {
   if (!Number.isFinite(num) || !(num > 0)) return false;
