@@ -369,13 +369,13 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
     faltan: [...faltaDe(r, (cab?.datos || {}) as Row), ...(cab?.lineas_beta === true && ymdUtc(r.timestamp) >= FALTA_DESDE ? alertaCanje(r, calc.lineas as unknown as Row[], await paquetesDe(ctx.db, normCedula(s(r.id_3)), normNombre(s(r.nombre) + " " + s(r.apellido))).catch(() => []), !!parseGcCanje(r.gift_card) && !/^\s*SI\b/i.test(s(r.paquete))) : []), ...(avisoCobro ? [avisoCobro] : [])], promos, puedeEditar: admin && !anulado, puedeCancelar: admin && !anulado, puedePedir: !admin && !esVisor(ses.rol), soloLectura: esVisor(ses.rol),
     productosSistema: productQtys(r).length,
     ...(await extrasTicket(ctx, ses, r, cab, calc.total)),
-    ...(await cuadreVista(ctx, r, calc.lineas as unknown as Row[], cab)),
+    ...(await cuadreVista(ctx, r, calc.lineas as unknown as Row[], cab, ses, cat, promos)),
     staff: await listaStaffActivo(ctx),
     edicion: await (await import("./ticket_edicion_api.ts")).edicionPendienteDe(ctx, claveDe(r, leerSerie(r, "so_num"))),
   };
 }
 
-async function cuadreVista(ctx: Ctx, r: Row, lineas: Row[], cab: Row | undefined): Promise<Row> {
+async function cuadreVista(ctx: Ctx, r: Row, lineas: Row[], cab: Row | undefined, ses?: Ses, cat0: Row[] = [], promos0: Promo[] = []): Promise<Row> {
   const d = (cab?.datos && typeof cab.datos === "object" ? cab.datos : {}) as Row;
   const just = s(d.justificacion_descuento);
   try {
@@ -393,6 +393,7 @@ async function cuadreVista(ctx: Ctx, r: Row, lineas: Row[], cab: Row | undefined
       ? (await consultar(ctx.db, "beta_cuadre_link", { filtros: [{ col: "factura", op: "in", val: facs }], limite: 40 })).rows
       : links;
     const hermanos: Row[] = [];
+    let catH: Row[] | null = null, promosH: Promo[] | null = null;
     const visto = new Set<number>([n(r.id)]);
     for (const L of linksGrupo) {
       const id = n(L.ticket_id);
@@ -413,7 +414,24 @@ async function cuadreVista(ctx: Ctx, r: Row, lineas: Row[], cab: Row | undefined
           }));
         hermanos.push({ ...h, clave: claveH, lineas: bl, lineasDetalle: bl });
       } else {
-        hermanos.push({ ...h, clave: claveH });
+        // El hermano sin líneas beta se arma como se ve en su propio detalle (lineasDe + catálogo + descuentos por línea y canje),
+        // no con el renglón crudo de la hoja (que entraba sin precios y hacía ver «ampolla $15 vs $30 en factura»).
+        try {
+          if (!catH) catH = cat0.length ? cat0 : (ses ? await catalogoTicket(ctx, ses) : []);
+          if (!promosH) promosH = promos0.length ? promos0 : await promosVigentes(ctx);
+          const LH = await lineasDe(ctx, h, cabH, catH);
+          const promoH = cabH && s(cabH.promo_nombre) ? (promoDe(cabH, promosH) || { nombre: s(cabH.promo_nombre), tipo: "$", valor: n(cabH.promo_monto), codigos: [] }) : null;
+          const calcH = calcularTicket(LH, { tipo: s(cabH?.descuento_tipo) || null, valor: n(cabH?.descuento_valor) }, promoH);
+          const bl = (calcH.lineas as unknown as Row[]).map((l) => ({
+            sku: s(l.sku), codigo: s(l.sku), producto: s(l.nombre), nombre: s(l.nombre), tipo: s(l.tipo),
+            cantidad: n(l.cantidad) || 1, precio_unit: n(l.precio_unit), descuento: n(l.descuento_monto),
+            total: n(l.total_linea), total_linea: n(l.total_linea),
+            canje: l.canje === true, cortesia: l.cortesia === true,
+          }));
+          hermanos.push({ ...h, clave: claveH, lineas: bl, lineasDetalle: bl });
+        } catch {
+          hermanos.push({ ...h, clave: claveH });
+        }
       }
     }
     const tks = [tk, ...hermanos];

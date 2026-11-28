@@ -10,6 +10,7 @@ import { facturaNorm, fechaGye, namesMatch, type LinkCuadre } from "./migo_cuadr
 import { diasEntre, VENTANA_DIAS } from "./cuadre_ventana.ts";
 import { cuadreTrasTicket } from "./migo_cuadre_api.ts";
 import { totalValorTicket } from "./ticket_lista_card.ts";
+import { canjeFacial } from "./tickets_beta_api.ts";
 import { consultar } from "./query.ts";
 import { diferenciaPosible, aplicarDiferenciaMejora, canjeDelTicket } from "./canje_beta.ts";
 import { NOMBRE_DIFERENCIA_MEJORA } from "./migo_lineas.ts";
@@ -58,7 +59,7 @@ function nombreTicket(t: Row): string {
 }
 
 function totalTicket(t: Row, cab: Row | undefined, cat: Map<string, Row>): number {
-  const tot = totalValorTicket(t, { cab, map: cat, canje: false });
+  const tot = totalValorTicket(t, { cab, map: cat, canje: canjeFacial(t) });
   if (tot > 0.004) return money(tot);
   return money(n(t.estimado));
 }
