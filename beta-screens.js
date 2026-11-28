@@ -4222,7 +4222,8 @@ function renderGiftCardDigital(pre){
     +'</div>'
     +'</div>'
     +'<div style="margin-top:12px;text-align:center">'
-    +'<img src="'+GCD_PORTADA_URL+'" onerror="this.style.display=\'none\'" style="width:100%;max-width:480px;border-radius:12px;box-shadow:var(--shadow-sm);margin-bottom:8px;display:block;margin-left:auto;margin-right:auto">'
+    +_gcdSelectorTema()
+    +'<img id="gcd-portada-img" src="'+GCD_TEMAS[_gcdTemaDe(GCD.codigo)].portada+'" onerror="this.style.display=\'none\'" style="width:100%;max-width:480px;border-radius:12px;box-shadow:var(--shadow-sm);margin-bottom:8px;display:block;margin-left:auto;margin-right:auto">'
     +'<canvas id="gcd-canvas" style="width:100%;max-width:480px;border-radius:12px;box-shadow:var(--shadow-sm)"></canvas>'
     +'</div>'
     +'<div style="display:flex;gap:8px;margin-top:12px">'
@@ -4250,6 +4251,77 @@ var _gcdPag3Img=null;
 var _gcdIconoIG=null;
 var _gcdIconoWA=null;
 
+// ── Arte de la gift card digital: «normal» o «Navidad 2026». Solo cambia el fondo/colores; todo lo demás
+//    (campos, código, píldoras, PDF de 3 páginas, iconos con links, WhatsApp, descarga) es el mismo código. ──
+var GCD_TEMAS={
+  normal:{nombre:'Gift card digital normal', portada:GCD_PORTADA_URL, base:GCD_BASE_URL, pag3:GCD_PAG3_URL,
+    azul:'#90A7CA', txt:'#5C7494', pill:'#FFFFFF', pillBorde:'', pillSombra:false, borrarDer:true,
+    valido:'rgba(255,255,255,0.85)', validoSombra:'', pag3Txt:'#5C7494', aro:'#90A7CA', sufijoPdf:''},
+  navidad2026:{nombre:'Gift card Navidad 2026', portada:'giftcard_navidad2026_portada.jpg', base:'giftcard_navidad2026_tarjeta_base.jpg', pag3:'giftcard_navidad2026_pag3_fondo.jpg',
+    azul:'#9CBBE0', txt:'#46618A', pill:'rgba(255,255,255,0.90)', pillBorde:'#C9A96A', pillSombra:true, borrarDer:false,
+    valido:'#FFFFFF', validoSombra:'rgba(48,78,124,0.85)', pag3Txt:'#46618A', aro:'#C9A96A', sufijoPdf:'NAVIDAD 2026 '}
+};
+var _gcdImgCache={};
+var GCD_TEMA_LS='sunsu_gcd_tema:';
+function _gcdTemaDe(cod){
+  var v=''; try{ v=localStorage.getItem(GCD_TEMA_LS+(cod||'_'))||''; }catch(e){}
+  return GCD_TEMAS[v]?v:'normal';
+}
+function _gcdTema(){ return _gcdTemaDe(_gcdVal('gcd-cod')); }
+function _gcdT(){ return GCD_TEMAS[_gcdTema()]||GCD_TEMAS.normal; }
+// Selector «Gift card digital normal / Gift card Navidad 2026» (se pinta encima de la vista previa).
+function _gcdSelectorTema(){
+  var h='<div class="gcd-tema" role="group" aria-label="Arte de la gift card" style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin:8px 0 2px">';
+  Object.keys(GCD_TEMAS).forEach(function(k){
+    h+='<button type="button" class="gcd-tema-btn" data-gcd-tema="'+k+'" onclick="_gcdElegirTema(\''+k+'\')" style="padding:8px 14px;border-radius:999px;font:inherit;font-size:0.78rem;font-weight:700;cursor:pointer;border:1.5px solid var(--navy-d,#2b3f5c)"></button>';
+  });
+  return h+'</div>';
+}
+function _gcdPintarSelector(){
+  var act=_gcdTema();
+  var bs=document.querySelectorAll('.gcd-tema-btn');
+  for(var i=0;i<bs.length;i++){
+    var k=bs[i].getAttribute('data-gcd-tema'), on=(k===act);
+    bs[i].textContent=(k==='navidad2026'?'🎄 ':'🎁 ')+GCD_TEMAS[k].nombre;
+    bs[i].setAttribute('aria-pressed',on?'true':'false');
+    bs[i].style.background=on?'var(--navy-d,#2b3f5c)':'var(--white,#fff)';
+    bs[i].style.color=on?'#fff':'var(--navy-d,#2b3f5c)';
+  }
+  var pi=document.getElementById('gcd-portada-img');
+  if(pi){ var pu=_gcdT().portada; if(pi.getAttribute('src')!==pu){ pi.style.display='block'; pi.src=pu; } }
+}
+function _gcdElegirTema(k){
+  if(!GCD_TEMAS[k]) k='normal';
+  try{ localStorage.setItem(GCD_TEMA_LS+(_gcdVal('gcd-cod')||'_'),k); }catch(e){}
+  dibujarGiftCard();
+}
+// Imágenes del arte elegido (se cargan una vez por arte). Deja _gcdBaseImg / _gcdPag3Img apuntando al arte activo.
+function _gcdImgsTema(tema){
+  var T=GCD_TEMAS[tema]||GCD_TEMAS.normal, c=_gcdImgCache[tema];
+  if(!c){
+    c={base:new Image(), pag3:new Image()};
+    c.base.crossOrigin='anonymous';
+    c.base.onload=function(){dibujarGiftCard();};
+    c.base.onerror=function(){c.base._fallo=true;dibujarGiftCard();};
+    c.base.src=T.base;
+    c.pag3.crossOrigin='anonymous';
+    c.pag3.onerror=function(){c.pag3._fallo=true;};
+    c.pag3.src=T.pag3;
+    _gcdImgCache[tema]=c;
+  }
+  _gcdBaseImg=c.base; _gcdPag3Img=c.pag3;
+  return c;
+}
+// El PDF de un arte nuevo espera (máx. 4 s) a que carguen sus fondos; el arte normal no cambia.
+function _gcdEsperarImgs(cb){
+  if(_gcdTema()==='normal'){cb();return;}
+  var t0=Date.now();
+  (function w(){
+    var ok=function(i){return !i||i._fallo||(i.complete&&i.naturalWidth>0);};
+    if((ok(_gcdBaseImg)&&ok(_gcdPag3Img))||Date.now()-t0>4000) cb(); else setTimeout(w,120);
+  })();
+}
+
 function dibujarGiftCard(){
   var cv=document.getElementById('gcd-canvas'); if(!cv) return;
   var W=1348, H=896;
@@ -4257,21 +4329,13 @@ function dibujarGiftCard(){
   var x=cv.getContext('2d');
   var para=_gcdVal('gcd-para'), de=_gcdVal('gcd-de'), facial=_gcdVal('gcd-facial'),
       msj=_gcdVal('gcd-msg'), cod=_gcdVal('gcd-cod'), val=_gcdVal('gcd-val');
-  var AZUL='#90A7CA', TXT='#5C7494';
+  var TM=_gcdT();
+  var AZUL=TM.azul, TXT=TM.txt;
+  _gcdPintarSelector();
 
-  // Cargar la plantilla base (página 2 del PDF: logo y diseño originales) una sola vez
-  if(!_gcdBaseImg){
-    _gcdBaseImg=new Image();
-    _gcdBaseImg.crossOrigin='anonymous';
-    _gcdBaseImg.onload=function(){dibujarGiftCard();};
-    _gcdBaseImg.onerror=function(){_gcdBaseImg._fallo=true;dibujarGiftCard();};
-    _gcdBaseImg.src=GCD_BASE_URL;
-  }
-  if(!_gcdPag3Img){
-    _gcdPag3Img=new Image();
-    _gcdPag3Img.crossOrigin='anonymous';
-    _gcdPag3Img.onerror=function(){_gcdPag3Img._fallo=true;};
-    _gcdPag3Img.src=GCD_PAG3_URL;
+  // Cargar la plantilla base (página 2 del PDF: logo y diseño originales) una sola vez por arte
+  _gcdImgsTema(_gcdTema());
+  if(!_gcdIconoIG){
     _gcdIconoIG=new Image(); _gcdIconoIG.crossOrigin='anonymous';
     _gcdIconoIG.onerror=function(){_gcdIconoIG._fallo=true;};
     _gcdIconoIG.src=GCD_ICONO_IG_URL;
@@ -4305,7 +4369,7 @@ function dibujarGiftCard(){
     {y:653,h:73, label:'',        valor:msj},
   ];
   FILAS.forEach(function(f){
-    _gcdPill(x,PILL_X,f.y,PILL_W,f.h,f.h/2,'#FFFFFF');
+    _gcdPill(x,PILL_X,f.y,PILL_W,f.h,f.h/2,TM.pill,TM);
     x.fillStyle=TXT;
     if(f.label){
       x.textAlign='left'; x.font='800 33px Trebuchet MS, Arial';
@@ -4318,16 +4382,17 @@ function dibujarGiftCard(){
   // ── Código y validez: centrados verticalmente respecto al bloque de píldoras ──
   var CY=(FILAS[0].y+FILAS[3].y+FILAS[3].h)/2; // centro del bloque blanco
   // Borrar la zona derecha de la plantilla (píldora y texto originales)
-  x.fillStyle=AZUL; x.fillRect(1195,240,153,540);
+  if(TM.borrarDer){ x.fillStyle=AZUL; x.fillRect(1195,240,153,540); }
   // Píldora vertical del código
   var codW=66, codH=330;
-  _gcdPill(x,1212,CY-codH/2,codW,codH,codW/2,'#FFFFFF');
+  _gcdPill(x,1212,CY-codH/2,codW,codH,codW/2,TM.pill,TM);
   x.save(); x.translate(1212+codW/2,CY); x.rotate(-Math.PI/2);
   x.fillStyle=TXT; x.textAlign='center'; x.font='700 30px Arial';
   x.fillText('# '+(cod||'—'),0,10); x.restore();
   // Válido hasta
   x.save(); x.translate(1312,CY); x.rotate(-Math.PI/2);
-  x.fillStyle='rgba(255,255,255,0.85)'; x.textAlign='center'; x.font='400 24px Arial';
+  x.fillStyle=TM.valido; x.textAlign='center'; x.font='400 24px Arial';
+  if(TM.validoSombra){ x.shadowColor=TM.validoSombra; x.shadowBlur=7; }
   x.fillText('Válido hasta '+(val||''),0,8); x.restore();
 }
 
@@ -4340,10 +4405,14 @@ function _gcdSpaced(x,txt,cx,y,sp){
   x.textAlign=prevAlign;
 }
 
-function _gcdPill(x,px,py,w,h,r,color){
+function _gcdPill(x,px,py,w,h,r,color,tm){
+  x.save();
+  if(tm&&tm.pillSombra){ x.shadowColor='rgba(40,70,115,0.30)'; x.shadowBlur=18; x.shadowOffsetY=4; }
   x.fillStyle=color; x.beginPath();
   x.moveTo(px+r,py); x.arcTo(px+w,py,px+w,py+h,r); x.arcTo(px+w,py+h,px,py+h,r);
   x.arcTo(px,py+h,px,py,r); x.arcTo(px,py,px+w,py,r); x.closePath(); x.fill();
+  if(tm&&tm.pillBorde){ x.shadowColor='transparent'; x.lineWidth=3; x.strokeStyle=tm.pillBorde; x.stroke(); }
+  x.restore();
 }
 
 function _gcdArchivo(cb){
@@ -4381,9 +4450,9 @@ function _gcdPaginaMensaje(){
   var colTxt;
   if(conFondo){
     x.drawImage(_gcdPag3Img,0,0,W,H);
-    colTxt='#5C7494';
+    colTxt=_gcdT().pag3Txt;
   } else {
-    x.fillStyle='#90A7CA'; x.fillRect(0,0,W,H);
+    x.fillStyle=_gcdT().azul; x.fillRect(0,0,W,H);
     if(conBase) x.drawImage(_gcdBaseImg, 0,0,1348,300, 0,0,1348,300);
     colTxt='#FFFFFF';
   }
@@ -4422,7 +4491,7 @@ function _gcdPaginaMensaje(){
   var links=[];
   iconos.forEach(function(ic,i){
     var cx=(W-total)/2+r+i*(2*r+gap);
-    x.beginPath(); x.arc(cx,cy,r,0,Math.PI*2); x.fillStyle='#90A7CA'; x.fill();
+    x.beginPath(); x.arc(cx,cy,r,0,Math.PI*2); x.fillStyle=_gcdT().aro; x.fill();
     x.beginPath(); x.arc(cx,cy,r-4,0,Math.PI*2); x.fillStyle='#FFFFFF'; x.fill();
     if(ic.img){
       var s=62; x.drawImage(ic.img, cx-s/2, cy-s/2, s, s);
@@ -4458,9 +4527,11 @@ function _gcdCargarJsPDF(cb){
 function _gcdPDF(cb){
   var cv=document.getElementById('gcd-canvas'); if(!cv){toast('Genera la tarjeta primero','#B86B6B');cb(null);return;}
   var cod=(_gcdVal('gcd-cod')||'SUNSU').replace(/[^A-Za-z0-9-]/g,'');
+  var TMP=_gcdT();
+  _gcdEsperarImgs(function(){
   _gcdCargarJsPDF(function(ok){
     if(!ok){cb(null);return;}
-    fetch(GCD_PORTADA_URL).then(function(r){return r.ok?r.blob():null;}).catch(function(){return null;})
+    fetch(TMP.portada).then(function(r){return r.ok?r.blob():null;}).catch(function(){return null;})
     .then(function(pBlob){
       var tarjetaData=cv.toDataURL('image/jpeg',0.92);
       function armar(portadaData){
@@ -4475,7 +4546,7 @@ function _gcdPDF(cb){
             pdf.addImage(pag3.data,'JPEG',0,0,1348,896);
             pag3.links.forEach(function(lk){ pdf.link(lk.x,lk.y,lk.w,lk.h,{url:lk.url}); });
           }catch(eP3){}
-          cb(pdf.output('blob'),'Certificado de regalo GIFT CARD SUNSU '+cod+'.pdf');
+          cb(pdf.output('blob'),'Certificado de regalo GIFT CARD SUNSU '+TMP.sufijoPdf+cod+'.pdf');
         }catch(e){cb(null);}
       }
       if(pBlob){
@@ -4485,6 +4556,7 @@ function _gcdPDF(cb){
         rd.readAsDataURL(pBlob);
       } else armar(null);
     });
+  });
   });
 }
 
