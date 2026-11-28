@@ -218,8 +218,13 @@ export function lineasSinteticas(r: Row, map: Map<string, Row> | undefined, canj
   const nombreDe = (c: string) => { const x = cat.get(skuCode(c)); return s(x?.producto_servicio || x?.nombre) || c; };
   const L0 = lineasTicket(r, pvpDe);
   if (!L0.length) return [];
-  const cobrado = Math.max(0, round2(n(r.estimado)));
-  const cobrables = L0.filter((x) => !(canje && x.tipo === "facial"));
+  let cobrado = Math.max(0, round2(n(r.estimado)));
+  // Descuento por línea al crear (orig.desc_lineas): esa línea va a precio de lista con su descuento real
+  // (igual que lineasDe0) y lo cobrado restante se reparte entre las demás.
+  const oD = r.orig && typeof r.orig === "object" ? r.orig as Row : {};
+  const dl = new Map((Array.isArray(oD.desc_lineas) ? oD.desc_lineas as Row[] : []).map((x) => [skuCode(s(x.sku)), x]));
+  for (const [k, x] of dl) if (L0.some((l) => skuCode(l.codigo) === k && !(canje && l.tipo === "facial"))) cobrado = Math.max(0, round2(cobrado - (n(x.bruto) - n(x.monto))));
+  const cobrables = L0.filter((x) => !(canje && x.tipo === "facial") && !dl.has(skuCode(x.codigo)));
   const out: Row[] = [];
   const vistos = new Set<string>();
   for (const l of L0) {
@@ -230,6 +235,12 @@ export function lineasSinteticas(r: Row, map: Map<string, Row> | undefined, canj
     const nombre = l.tipo === "gift" ? "Gift card" : nombreDe(l.codigo);
     if (canje && l.tipo === "facial") {
       out.push({ tipo: l.tipo, sku: l.codigo, nombre, cantidad: qty, precio_unit: 0, total_linea: 0, canje: true, estimado: false, previa: true });
+      continue;
+    }
+    const dx = dl.get(skuCode(l.codigo));
+    if (dx) {
+      const bruto = n(dx.bruto), monto = n(dx.monto);
+      out.push({ tipo: l.tipo, sku: l.codigo, nombre, cantidad: qty, precio_unit: round2(qty > 0 ? bruto / qty : bruto), total_linea: round2(Math.max(0, bruto - monto)), descuento_tipo: s(dx.modo) === "%" ? "%" : "$", descuento_valor: s(dx.modo) === "%" ? n(dx.valor) : monto, canje: false, estimado: false, previa: true, ...(s(dx.promo) ? { promo: s(dx.promo) } : {}) });
       continue;
     }
     const pr = precioLineaTicket(cobrables, l.codigo, cobrado);
