@@ -98,8 +98,10 @@ Deno.serve(async (req) => {
     action = map[String(body.cajaAction)] || "";
   }
   if (!body.ip) body.ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "";
+  const t0 = Date.now();
+  const dbReal = new SupabaseDb(Deno.env.get("SUPABASE_URL") || "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "").activarMemo();
   const ctx = {
-    db: new SupabaseDb(Deno.env.get("SUPABASE_URL") || "", Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || ""),
+    db: dbReal,
     now: new Date(),
     env: {
       ACUITY_UID: Deno.env.get("ACUITY_UID"),
@@ -131,6 +133,9 @@ Deno.serve(async (req) => {
   };
   try {
     const data0 = await handle(action, body, ctx);
+    // 28/11: registro de pedidos lentos (acción, ms y llamadas a la base) para ver qué frena la app. Sin datos personales.
+    const ms = Date.now() - t0;
+    if (ms > 2500) console.log(JSON.stringify({ lento: action, ms, db: dbReal.llamadas }));
     // Beta (_fmt): cédulas/RUC/pasaportes y celulares limpios en toda respuesta (solo lectura; la hoja no cambia).
     const data = body && (body as Record<string, unknown>)._fmt ? formatearRespuesta(data0) : data0;
     const cb = url.searchParams.get("callback");

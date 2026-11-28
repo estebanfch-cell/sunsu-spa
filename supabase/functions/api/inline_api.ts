@@ -672,8 +672,8 @@ export async function guardarTicketCampos(ctx: Ctx, ses: Ses, fila: string, camp
   await anotar(ctx, ses, "tickets", filaDe(row), "UPDATE", antes, vistaDe(saved));
   let cuadre: Row | undefined;
   try {
-    const { cuadreTrasTicket } = await import("./migo_cuadre_api.ts");
-    cuadre = await cuadreTrasTicket(ctx, actorOf(ses));
+    const { cuadreEnFondo } = await import("./migo_cuadre_api.ts");
+    cuadre = await cuadreEnFondo(ctx, actorOf(ses));
   } catch { /* el ticket ya quedó */ }
   return { ok: true, fila: filaDe(row), ticket: vistaDe(saved), cuadre };
 }
