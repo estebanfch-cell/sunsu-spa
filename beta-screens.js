@@ -7245,7 +7245,8 @@ function _tkDescuadreVoucher(t){
 function _histVouchTag(t){
   if(!_tkDescuadreVoucher(t)) return '';
   var L=_tkLedOf(t)||{}, msg=typeof L.voucher_descuadre==='string'?L.voucher_descuadre:'';
-  return '<span class="mob-vouch-desc" title="'+_histEsc(msg||'El voucher no cuadra con el ticket')+'"> · 📷 Descuadre voucher</span>';
+  /* Emilia t1003u: la etiqueta va en su propia línea; en la 1 (Nº + Fac. + estado + nombre) se montaba encima del pill y de la cosmetóloga. */
+  return '<div class="mob-vouch-line" role="alert"><span class="mob-vouch-desc" title="'+_histEsc(msg||'El voucher no cuadra con el ticket')+'">📷 Descuadre voucher</span></div>';
 }
 function _tkWaPendiente(t){
   if(!t) return false;
@@ -7272,7 +7273,8 @@ function _histCardHTML(t, i, showPrices){
   var tip=faltaFac?'Falta factura':(fl?'No cuadra: '+fl:fa?'Falta: '+fa.join(' · '):'');
   var tipExtra=tip&&tip!=='Falta factura';
   return '<div class="mob-card'+(_tkSolPend(t)?' tk-solpend':fl?' tk-flagged':fa?' tk-falta':'')+(waP?' tk-wapend':'')+'" role="button" tabindex="0"'+(tip?' title="'+_histEsc(tip)+'"':'')+' onclick="_histAbrirTicket('+i+')">'
-    +'<div class="mob-l1"><span class="mob-num">'+_histEsc(l1)+_histFacTag(t,facn,anul,true)+_histVouchTag(t)+'</span><span class="mob-l1r">'+est+(who?'<span class="mob-who" style="color:'+_histEsc(colWho)+'" title="Creado por '+_histEsc(who)+'">'+_histEsc(who)+'</span>':'')+_histMenuHTML(t,i)+'</span></div>'
+    +'<div class="mob-l1"><span class="mob-num">'+_histEsc(l1)+_histFacTag(t,facn,anul,true)+'</span><span class="mob-l1r">'+est+(who?'<span class="mob-who" style="color:'+_histEsc(colWho)+'" title="Creado por '+_histEsc(who)+'">'+_histEsc(who)+'</span>':'')+_histMenuHTML(t,i)+'</span></div>'
+    +_histVouchTag(t)
     +'<div class="mob-l2"><span class="mob-cli">'+_histEsc(nombre)+'</span><span class="mob-l3t">'+_histEsc(l2meta.join(' · '))+'</span></div>'
     +'<div class="mob-l3">'+_histThumbsHTML(t, res)+_histActsHTML(t,i)+'</div>'
     +(tipExtra?'<div class="mob-tip">'+_histEsc(tip)+'</div>':'')
