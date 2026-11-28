@@ -10,7 +10,7 @@ import { veTicket } from "./inline_api.ts";
 import { claveDe } from "./ticket_beta.ts";
 import { consultar } from "./query.ts";
 import { leerSerie } from "./series.ts";
-import { CATEGORIAS_GASTO, ENTRAN, ETQ_CAJA, ETQ_METODO, METODOS, MOV_PERSONAL, SALEN, estadoCobro, filasPagoLegado, metodosPago, montoDe, pagosDe, saldoDe } from "./pagos_caja.ts";
+import { CATEGORIAS_GASTO, ENTRAN, ETQ_CAJA, ETQ_METODO, METODOS, MOV_PERSONAL, SALEN, estadoCobro, filasPagoLegado, metodosPago, montoDe, montoMigoDelTicket, pagosDe, pagosLegadoSinDuplicar, saldoDe } from "./pagos_caja.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
 async function hay(ctx: Ctx): Promise<boolean> { try { await ctx.db.all("beta_caja_movimientos"); return true; } catch { return false; } }
@@ -58,16 +58,18 @@ async function estadoTicket(ctx: Ctx, r: Row, total: number): Promise<Row> {
   // Antes la caja Pagos solo miraba la hoja (cob/fac_7) y beta_pagos → «saldo $175» aunque arriba dijera Pagado.
   const cobradoSis = estaCobrado(r);
   const pm = cobradoSis || anulado ? null : await pagoMigoDe(ctx, r, clave);
-  const st = estadoCobro({ cobrado: cobradoSis || !!pm, cobradoMonto: cobradoSis ? n(r.estimado) : n(pm?.total), totalLineas: total, pagadoBeta, anulado });
-  let migo = st.pagadoSis > 0 ? await formasPagoMigo(ctx, cobradoSis ? r.fac_7 : pm!.factura) : undefined;
-  if (pm && !(migo && migo.length) && s(pm.forma) && s(pm.forma) !== "no_registrado") migo = [{ forma: s(pm.forma), valor: n(pm.total) }];
-  let pagosLegado = st.pagadoSis > 0 ? filasPagoLegado(cobradoSis ? r.comp : "", st.pagadoSis, s(r.timestamp), migo) : [];
-  const migoSinForma = !!pm && !(migo && migo.length);
+  const cobradoMonto = cobradoSis ? n(r.estimado) : (pm ? montoMigoDelTicket(n(pm.total), total || n(r.estimado)) : 0);
+  const st = estadoCobro({ cobrado: cobradoSis || !!pm, cobradoMonto, totalLineas: total, pagadoBeta, anulado });
+  let migo = st.pagadoSisEfectivo > 0 ? await formasPagoMigo(ctx, cobradoSis ? r.fac_7 : pm!.factura) : undefined;
+  if (pm && st.pagadoSisEfectivo > 0 && !(migo && migo.length) && s(pm.forma) && s(pm.forma) !== "no_registrado") migo = [{ forma: s(pm.forma), valor: st.pagadoSisEfectivo }];
+  let pagosLegado = st.pagadoSisEfectivo > 0 ? filasPagoLegado(cobradoSis ? r.comp : "", st.pagadoSisEfectivo, s(r.timestamp), migo) : [];
+  pagosLegado = pagosLegadoSinDuplicar(pagosLegado, beta);
+  const migoSinForma = !!pm && !(migo && migo.length) && st.pagadoSisEfectivo > 0;
   if (pm) {
     const facCorta = (s(pm.factura).split("-").pop() || "").replace(/^0+/, "") || s(pm.factura);
     pagosLegado = pagosLegado.map((x) => ({ ...x, fuente: "migo", registrado_por: "Factura Migo " + facCorta, factura_migo: s(pm.factura) }));
   }
-  return { clave, beta, legado: st.pagadoSis, pagadoBeta, saldo: st.saldo, total: st.total, redondeo: st.redondeo, dif: st.dif, pagosLegado, anulado,
+  return { clave, beta, legado: st.pagadoSisEfectivo, pagado: st.pagado, pagadoBeta, saldo: st.saldo, total: st.total, redondeo: st.redondeo, dif: st.dif, pagosLegado, anulado,
     ...(pm ? { factura_migo: s(pm.factura), forma_migo: migo && migo.length ? migo.map((f) => s(f.forma)).join(" + ") : "", migo_sin_forma: migoSinForma } : {}) };
 }
 
