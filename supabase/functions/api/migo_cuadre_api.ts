@@ -5,9 +5,10 @@ import { ADMIN, ecuadorParts, n, s, skuCode, type Row } from "./domain.ts";
 import { actorOf, guardarArchivo, logAccion, type Ctx, type Ses } from "./lib.ts";
 import { claveDe } from "./ticket_beta.ts";
 import { leerSerie } from "./series.ts";
+import { consultar } from "./query.ts";
 import { esAdmin } from "./permisos.ts";
 import {
-  abiertoSinTicket, asignarBorradoresAbiertos, cosmDeCita,
+  abiertoSinTicket, asigDe, asignarBorradoresAbiertos, cosmDeCita,
   listoBorrador, puedeGestionarBorradores, puedeVerBorrador as puedeVerBorradorAsig, sinAsignarDelDia,
 } from "./borradores_asig.ts";
 import {
@@ -22,6 +23,7 @@ import { difPorSku } from "./cuadre_sku.ts";
 import { mapaAliases, type AliasMap } from "./inventario_modelo.ts";
 import { asegurarPaquetesVenta } from "./paquete_venta.ts";
 import { lineaCanjeFaltante } from "./canje_linea.ts";
+import { aDiferenciaMejora } from "./canje_beta.ts";
 import { paquetesDe } from "./ventas.ts";
 import { normCedula, normNombre } from "./domain.ts";
 import { catalogoBorradores, lineasBorradorDeFactura, lineasTicketDeBorrador, type LineaBorrador } from "./borrador_lineas.ts";
@@ -55,7 +57,7 @@ function pubBorrador(b0: Row, vivo?: FacturaVivo | null, tickets?: Row[], catalo
     avisos_lineas: armado ? armado.avisos.concat(avisos) : avisos,
     ...(armado ? { lineas_ticket: armado.lineas, total_lineas: armado.total } : {}),
     estado: s(b0.estado), estado_txt: borradorSePuedeVincular(b0.estado) ? "Pendiente de aprobar" : s(b0.estado),
-    asignado_a: s(b0.asignado_a) || null, bandeja: s(b0.estado) === "pendiente" && !s(b0.asignado_a),
+    asignado_a: asigDe(b0) || null, bandeja: s(b0.estado) === "pendiente" && !asigDe(b0),
     listo: listoBorrador(b0), por_completar: abiertoSinTicket(b0) && !listoBorrador(b0),
     ticket_id: n(b0.ticket_id) || null, ticket_clave: s(b0.ticket_clave) || null,
     ticket_claves: clavesDeBorrador(b0),
@@ -265,9 +267,15 @@ async function syncBorradores(ctx: Ctx, actor: string, facturas: FacturaVivo[], 
     if (!linkedFac.has(s(b0.factura))) continue;
     const Ls = linksByFac.get(s(b0.factura)) || [];
     const L = Ls[0];
+    // TK2033: sin cosmetóloga (o en «Vacante»), la factura queda con quien atendió el ticket.
+    let atendio = "";
+    if (!asigDe(b0) && n(L.ticket_id)) {
+      try { atendio = s((await consultar(ctx.db, "tickets", { filtros: [{ col: "id", op: "eq", val: n(L.ticket_id) }], limite: 1 })).rows[0]?.atendido_por); } catch { atendio = ""; }
+    }
     await ctx.db.write(actor, "beta_migo_borradores", "update", { factura: b0.factura }, {
       estado: "vinculado", ticket_id: L.ticket_id, ticket_clave: null, aprobado_por: actor, aprobado_at: now,
       nota: "el ticket apareció después; se vinculó solo", updated_at: now,
+      ...(atendio ? { asignado_a: atendio, asignado_por: actor, assigned_at: now } : {}),
     });
     vinculados++;
   }
@@ -697,7 +705,7 @@ extend("migo_borrador_get", "any", async (p, ctx, ses) => {
   if (!b0) return { error: "No encontré ese borrador" };
   const hoyB = ecuadorParts(ctx.now).ymd;
   if (!puedeVerBorrador(ses, b0, hoyB) && s(b0.estado) !== "pendiente") return { error: "No tienes permiso" };
-  if (s(b0.estado) === "pendiente" && !s(b0.asignado_a) && !puedeGestionarBorradores(ses) && !sinAsignarDelDia(b0, hoyB)) return { error: "Esta factura está en la bandeja de admin o recepción" };
+  if (s(b0.estado) === "pendiente" && !asigDe(b0) && !puedeGestionarBorradores(ses) && !sinAsignarDelDia(b0, hoyB)) return { error: "Esta factura está en la bandeja de admin o recepción" };
   const tickets = await ticketsParaCuadre(ctx);
   const vivo = facturasDeFilas(await todas(ctx, "beta_migo_facturas_vivo")).find((f) => f.factura === fac) || null;
   const cands = (!s(b0.ticket_clave) && !n(b0.ticket_id))
@@ -741,6 +749,7 @@ extend("migo_borrador_asignar", "any", async (p, ctx, ses) => {
   if (!b0) return { error: "No encontré ese borrador" };
   if (!borradorSePuedeVincular(b0.estado)) return { error: "Ese borrador ya no se asigna" };
   const quien = s(p.asignado_a).trim();
+  if (/^vacante$/i.test(quien)) return { error: "«Vacante» no es una persona: elige una cosmetóloga" };
   if (!quien) return { error: "Indica la cosmetóloga" };
   const now = ctx.now.toISOString();
   await ctx.db.write(actorOf(ses), "beta_migo_borradores", "update", { factura: fac }, {
@@ -868,7 +877,7 @@ extend("migo_borrador_aprobar", "any", async (p, ctx, ses) => {
   if (errJ) return { error: errJ };
   if (just.trim()) d.justificacion_descuento = just.trim().slice(0, 400);
   const nom = splitCliente(s(d.nombre) && s(d.apellido) ? s(d.nombre) + " " + s(d.apellido) : b0.cliente);
-  const cosm = s(p.cosmetologa) || s(d.cosmetologa) || s(b0.asignado_a);
+  const cosm = s(p.cosmetologa) || s(d.cosmetologa) || asigDe(b0);
   if (!cosm) return { error: "Asigna una cosmetóloga antes de aprobar" };
   const creado = await crearTicket({
     token: ses.token,
@@ -951,6 +960,7 @@ export async function lineasDeFacturaATicket(ctx: Ctx, actor: string, factura: s
   else await ctx.db.write(actor, "beta_tickets", "insert", {}, { clave, sheet_row: ticket.sheet_row ?? null, ...fila });
   for (const l of await todas(ctx, "beta_ticket_lineas")) if (s(l.ticket_clave) === clave) await ctx.db.write(actor, "beta_ticket_lineas", "delete", { id: l.id }, null);
   let i = 0;
+  let cjLinea: Row | null = null;
   // TK112: si el ticket usa una sesión de paquete, su línea de canje en $0 va aunque las demás salgan de la factura.
   try {
     const full = n(ticket.id) ? ((await todas(ctx, "tickets")).find((x) => n(x.id) === n(ticket.id)) || ticket) : ticket;
@@ -958,11 +968,14 @@ export async function lineasDeFacturaATicket(ctx: Ctx, actor: string, factura: s
     const paqs = await paquetesDe(ctx.db, normCedula(s(tk.id_3 || tk.cedula)), normNombre(s(tk.nombre) + " " + s(tk.apellido)));
     const cj = lineaCanjeFaltante(tk, lineasTicketDeBorrador(armado.lineas) as unknown as Row[], paqs);
     if (cj) {
+      cjLinea = cj;
       await ctx.db.write(actor, "beta_ticket_lineas", "insert", {}, { id: crypto.randomUUID(), ticket_clave: clave, orden: ++i, ...cj });
       await logSafe(ctx, actor, "LINEA CANJE PAQUETE", clave + " · " + s(cj.nombre) + " · $0");
     }
   } catch { /* sin paquete: el cuadre lo marca en amarillo */ }
-  for (const l of lineasTicketDeBorrador(armado.lineas)) {
+  // TK2033: con canje de paquete, la línea del mismo facial con monto parcial es la «Diferencia por mejora de paquete» (servicio, comisión $0).
+  const lineasT = cjLinea ? aDiferenciaMejora(lineasTicketDeBorrador(armado.lineas) as unknown as Row[], cjLinea) : lineasTicketDeBorrador(armado.lineas);
+  for (const l of lineasT) {
     await ctx.db.write(actor, "beta_ticket_lineas", "insert", {}, { id: crypto.randomUUID(), ticket_clave: clave, orden: ++i, ...l });
   }
   await logSafe(ctx, actor, "MIGO BORRADOR LINEAS", clave + " ← " + fac + " · " + armado.lineas.length + " líneas · $" + total.toFixed(2));
@@ -1000,6 +1013,8 @@ export async function vincularBorradorATicket(ctx: Ctx, ses: Ses, factura: strin
   await ctx.db.write(actor, "beta_migo_borradores", "update", { factura: fac }, {
     estado: "vinculado", ticket_id: ticket.id ?? null, ticket_clave: clave, aprobado_por: actor, aprobado_at: now, updated_at: now,
     nota: s(b0.nota) || "vinculado al crear el ticket",
+    // TK2033: sin cosmetóloga (o en «Vacante»), la factura queda con quien atendió el ticket.
+    ...(!asigDe(b0) && s(ticket.atendido_por || ticket.cosmetologa) ? { asignado_a: s(ticket.atendido_por || ticket.cosmetologa), asignado_por: actor, assigned_at: now } : {}),
   });
   await correrCuadre(ctx, actor);
   return { ok: true, vinculado: true, factura: fac, clave };

@@ -1191,6 +1191,16 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
       }
     }
   } catch { /* el ticket ya quedó */ }
+  // TK2033: un canje de paquete sin cobro también queda en la beta (cabecera + línea de canje $0), aunque el total sea $0.
+  // Sin esto el ticket no tenía dónde colgar la diferencia por mejora, el pago ni el voucher.
+  try {
+    const up = out.uso_paquete as R | undefined;
+    if (!s(p.vincular_borrador) && up && up.ok === true) {
+      const { persistirCanjeBeta } = await import("./canje_beta.ts");
+      const cb = await persistirCanjeBeta(ctx, ses, soNum || "", p);
+      if (cb && !cb.error) out.linea_canje = true;
+    }
+  } catch { /* el ticket ya quedó */ }
   // TK139: «¡plac!» — cuadre al instante y la factura sale de Borradores.
   try {
     const { cuadreEnFondo } = await import("./migo_cuadre_api.ts");
