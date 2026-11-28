@@ -9,7 +9,7 @@ import { acceso, esAdmin, matrizDe } from "./permisos.ts";
 import { ecuadorParts, normCedula, normNombre, s, type Row } from "./domain.ts";
 import { consultar } from "./query.ts";
 import { SOLICITUD_HOOKS } from "./inline_api.ts";
-import { ETQ_ESTADO, codigoTomado, estadoGift, fechaVenta, leerNotas, normCod, ordenCodigo, repetidos, siguienteGift, usadaGift, validoPorDefecto, vendidaGift } from "./gift_beta.ts";
+import { ARTE_PDF, ETQ_ESTADO, arteDe, codigoTomado, estadoGift, fechaVenta, leerNotas, normCod, ordenCodigo, repetidos, siguienteGift, usadaGift, validoPorDefecto, vendidaGift } from "./gift_beta.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
 const hoyDe = (ctx: Ctx) => ecuadorParts(ctx.now).ymd;
@@ -36,7 +36,7 @@ function vista(r: Row, aj: Row | undefined, dig: Row | undefined, rep: Set<strin
     validoHasta: s(aj?.valido_hasta).slice(0, 10), validoTxt: s(dig?.valido),
     factura: s(r.factura).replace(/\.0+$/, ""), sku: s(r.sku), valor: s(r.valor), notas: s(r.notas),
     usado: usadaGift(r), fechaUso: s(r.fecha_uso).slice(0, 10), usadoPor: s(r.usado_por),
-    ticketVenta: s(aj?.ticket_venta), ticketUso: s(aj?.ticket_uso), prueba: s(r.origin) === "test", beta: s(r.origin) === "beta",
+    ticketVenta: s(aj?.ticket_venta), ticketUso: s(aj?.ticket_uso), arte: arteDe(aj?.arte), prueba: s(r.origin) === "test", beta: s(r.origin) === "beta",
   };
   if (!admin) delete v.notas;
   return v;
@@ -151,8 +151,23 @@ extend("gcb_vender", "any", async (p, ctx, ses) => {
   }
   if (!row) return { error: "No se pudo guardar la gift card" };
   const valido = /^\d{4}-\d{2}-\d{2}$/.test(s(p.validoHasta)) ? s(p.validoHasta) : validoPorDefecto(ec.ymd);
-  await guardarAjuste(ctx, ses, row, { para, de, servicio, mensaje: s(p.mensaje).trim(), valido_hasta: valido || null, ticket_venta: s(p.ticket).trim() || null }, "VENTA", sig.codigo + " · " + servicio + (para ? " · para " + para : ""));
+  await guardarAjuste(ctx, ses, row, { para, de, servicio, mensaje: s(p.mensaje).trim(), valido_hasta: valido || null, ticket_venta: s(p.ticket).trim() || null, ...(arteDe(p.arte) !== "normal" ? { arte: arteDe(p.arte) } : {}) }, "VENTA", sig.codigo + " · " + servicio + (para ? " · para " + para : ""));
   return { ok: true, id: row.id, codigo: sig.codigo };
+});
+
+/** Arte de la gift card digital (normal / Navidad 2026): se guarda en beta_gift_ajustes.arte y lo ven todos los usuarios. */
+extend("gcb_arte", "any", async (p, ctx, ses) => {
+  if (await nivel(ctx, ses) === "no") return { error: "No tienes permiso" };
+  const r = await filaGift(ctx, p.id);
+  if (!r || r.borrado_at) return { error: "Gift card no encontrada" };
+  const b = bloqueo(ses, r); if (b) return { error: b };
+  if (!vendidaGift(r)) return { error: "Ese código no está vendido todavía (el arte se guarda al vender)" };
+  const nuevo = arteDe(p.arte);
+  const aj = (await ajustesMap(ctx)).get(String(r.id));
+  const antes = arteDe(aj?.arte);
+  if (antes === nuevo) return { ok: true, arte: nuevo, sinCambios: true };
+  await guardarAjuste(ctx, ses, r, { arte: nuevo }, "ARTE", ARTE_PDF[antes].etq + " → " + ARTE_PDF[nuevo].etq);
+  return { ok: true, arte: nuevo };
 });
 
 extend("gcb_usar", "any", async (p, ctx, ses) => {
@@ -280,7 +295,8 @@ extend("gcb_pdf_guardar", "any", async (p, ctx, ses) => {
     method: "POST", headers: { authorization: `Bearer ${st.sk}`, apikey: st.sk, "content-type": "application/pdf", "x-upsert": "false" }, body: pdf as unknown as BodyInit,
   });
   if (!res.ok) return { error: "No se pudo subir el PDF (" + res.status + ")" };
-  const nombre = "Certificado de regalo GIFT CARD SUNSU " + cod + ".pdf";
+  const arte = arteDe((await ajustesMap(ctx)).get(String(r.id))?.arte);
+  const nombre = "Certificado de regalo GIFT CARD SUNSU " + ARTE_PDF[arte].sufijo + cod + ".pdf";
   const doc = await ctx.db.write(actorOf(ses), "beta_gift_documentos", "insert", {}, { gift_id: Number(r.id), codigo: s(r.codigo_gc).trim(), storage_path: path, bytes: pdf.length, nombre, creado_por: ses.name });
   await guardarAjuste(ctx, ses, r, {}, "PDF", nombre);
   return { ok: true, id: s(doc?.id), nombre };

@@ -80,6 +80,8 @@
       hid("gcd-msg", campos.mensaje) + hid("gcd-cod", campos.codigo) + hid("gcd-val", campos.valido) +
       '<canvas id="gcd-canvas" class="mcgc-cv" width="1348" height="896" aria-label="Vista previa de la gift card"></canvas></div>';
   }
+  /** Selector de arte: «Gift card digital normal» / «Gift card Navidad 2026» (el resto del generador es el mismo). */
+  function selectorArte() { return typeof _gcdSelectorTema === "function" ? _gcdSelectorTema() : ""; }
   function llenarLienzo(campos) {
     var set = function (id, val) { var el = document.getElementById(id); if (el) el.value = val || ""; };
     set("gcd-para", campos.para); set("gcd-de", campos.de); set("gcd-facial", campos.facial);
@@ -111,7 +113,8 @@
   async function cargarLista(mas) {
     var r = await api("gcb_lista", { q: K.q || "*", estado: K.estado, offset: mas ? K.items.length : 0, limit: 50 });
     if (!r || r.error) throw new Error((r && r.error) || "No se pudo cargar");
-    K.items = mas ? K.items.concat(r.items || []) : (r.items || []); K.total = r.total || 0; K.cuenta = r.cuenta || null; K.admin = !!r.admin; K.siguiente = r.siguiente || "";
+    K.items = mas ? K.items.concat(r.items || []) : (r.items || []);
+    arteDe(r.items); K.total = r.total || 0; K.cuenta = r.cuenta || null; K.admin = !!r.admin; K.siguiente = r.siguiente || "";
   }
   function filaHtml(v) {
     var uso = v.usado ? e(f(v.fechaUso)) + (v.usadoPor ? '<div class="mcgc-sub">' + e(v.usadoPor) + "</div>" : "") : '<span class="mcgc-sub">—</span>';
@@ -172,13 +175,14 @@ function listaHtml() {
       inp("validoHasta", "Válido hasta", 'type="date" value="' + e(sumar6(hoy)) + '"') +
       '<div class="full"><label>Mensaje (para la tarjeta)</label><input data-v="mensaje" placeholder="Ej. ¡Feliz cumpleaños!"></div>' +
       '<div class="full"><label>Notas</label><input data-v="notas"></div>' +
-      '<div class="full">' + htmlLienzo({ para: "", de: "", facial: "Facial Premium", mensaje: "", codigo: r.codigo, valido: mesAno(sumar6(hoy)) }) +
+      '<div class="full">' + selectorArte() + htmlLienzo({ para: "", de: "", facial: "Facial Premium", mensaje: "", codigo: r.codigo, valido: mesAno(sumar6(hoy)) }) +
       '<p class="mcgc-sub mcgc-hint">La vista previa usa el mismo diseño de la gift card digital. Después de venderla puedes enviarla por WhatsApp.</p></div></div>' +
       '<p class="err" id="mcgc-err"></p><div class="mcgc-acts"><button class="btn" type="button" id="mcgc-vender">🎁 Vender ' + e(r.codigo) + "</button></div></div></div>";
   }
   function formVals(main) {
     var p = { codigo: K.siguiente }; main.querySelectorAll("[data-v]").forEach(function (i) { p[i.getAttribute("data-v")] = i.value.trim(); });
     p.validoTxt = mesAno(p.validoHasta);
+    if (typeof _gcdTemaDe === "function") p.arte = _gcdTemaDe(K.siguiente); // el arte elegido viaja con la venta
     return p;
   }
   function wireNueva(main) {
@@ -200,7 +204,9 @@ function listaHtml() {
   }
 
   // ---------- detalle ----------
-  async function cargarDet(id) { var r = await api("gcb_get", { id: id }); if (!r || r.error) throw new Error((r && r.error) || "Gift card no encontrada"); K.d = r; K.st = null; return r; }
+  async function cargarDet(id) { var r = await api("gcb_get", { id: id }); if (!r || r.error) throw new Error((r && r.error) || "Gift card no encontrada"); K.d = r; K.st = null; arteDe([r.item]); return r; }
+  /** El arte elegido viene de la base: lo registra el generador (beta-screens.js) para que PDF y vista previa lo usen. */
+  function arteDe(items) { if (typeof _gcdArteServidor !== "function") return; (items || []).forEach(function (v) { if (v && v.codigo) _gcdArteServidor(String(v.codigo).trim(), v.arte || "normal"); }); }
   function detHtml() {
     var d = K.d, v = d.item, adm = d.puedeEditar, st = K.st || (K.st = window.MCEdit.nuevo({ admin: adm && v.estado !== "eliminada", pedir: d.puedePedir && v.estado !== "eliminada" }));
     var E = function (k, shown, raw, o) { return window.MCEdit.v(st, k, shown, raw, o); };
@@ -225,7 +231,7 @@ function listaHtml() {
       dl("Uso", v.usado ? e(f(v.fechaUso)) + " · " + pill(v.usadoPor) : '<span class="mccf-sub">Sin usar</span>') + dl("Ticket de uso", E("ticketUso", e(v.ticketUso), v.ticketUso, { label: "Ticket de uso" }) + tk(v.ticketUso)) +
       dl("Mensaje", E("mensaje", e(v.mensaje), v.mensaje, { label: "Mensaje" })) +
       (adm ? dl("Notas (hoja)", E("notas", e(v.notas), v.notas, { label: "Notas" })) : "") + "</dl>" + window.MCEdit.hint(st) + window.MCEdit.barra(st) +
-      (sePuedeEnviar(v) ? htmlLienzo(camposDe(v)) + shareHtml(v.id, K.recienVendida === String(v.id)) : "") +
+      (sePuedeEnviar(v) ? selectorArte() + htmlLienzo(camposDe(v)) + shareHtml(v.id, K.recienVendida === String(v.id)) : "") +
       "</div>" +
       '<div class="mccf-card"><b>Documentos</b>' + docs + "</div>" +
       ((v.historial || []).length ? '<div class="mccf-card"><b>Historial</b><ul class="mc-hist">' + v.historial.slice().reverse().map(function (h) { return "<li>" + e(hora(h.fecha)) + " · " + e(h.actor) + " · <b>" + e(h.accion) + "</b>" + (h.detalle ? " · " + e(h.detalle) : "") + "</li>"; }).join("") + "</ul></div>" : "") +
@@ -289,9 +295,11 @@ function listaHtml() {
     toast2("📄 PDF descargado — arrástralo a WhatsApp");
     return Promise.resolve("download-pdf");
   }
+  /** Clave del PDF en caché: depende del arte elegido (normal / Navidad 2026). */
+  function kPdf(v) { return String(v.id) + (typeof _gcdTemaDe === "function" ? ":" + _gcdTemaDe(v.codigo) : ""); }
   async function pdfDe(v) {
     K.pdfCache = K.pdfCache || {};
-    var id = v && v.id != null ? String(v.id) : "";
+    var id = v && v.id != null ? kPdf(v) : "";
     if (id && K.pdfCache[id]) return K.pdfCache[id];
     var x = await armarPdf(v);
     if (id) K.pdfCache[id] = x;
@@ -374,7 +382,7 @@ function listaHtml() {
       pd.disabled = true; var txt = pd.textContent; pd.textContent = "⏳ Generando…";
       try {
         var x = await armarPdf(v);
-        K.pdfCache = K.pdfCache || {}; K.pdfCache[String(v.id)] = x;
+        K.pdfCache = K.pdfCache || {}; K.pdfCache[kPdf(v)] = x;
         descargar(x.blob, x.nombre);
         pd.textContent = "⏳ Guardando…";
         var r = await api("gcb_pdf_guardar", { id: v.id, pdf: await aDataUrl(x.blob) });
@@ -395,7 +403,7 @@ function listaHtml() {
       redibujar: function () { repDet(main); },
       guardar: function (pend) { return api("gcb_guardar", { id: v.id, datos: pend }); },
       pedir: function (pend, motivo) { return api("solicitud_crear", { tabla: "gift_beta", fila: String(v.id), tipo: "cambio", motivo: motivo, propuestos: pend }); },
-      listo: async function (r) { toast2(st.admin ? (r.sinCambios ? "Sin cambios" : "Gift card guardada") : "📨 Solicitud enviada a Emilia / Emi"); if (K.pdfCache) delete K.pdfCache[String(v.id)]; await recargar(); },
+      listo: async function (r) { toast2(st.admin ? (r.sinCambios ? "Sin cambios" : "Gift card guardada") : "📨 Solicitud enviada a Emilia / Emi"); if (K.pdfCache) K.pdfCache = {}; await recargar(); },
     });
     var del = main.querySelector("#mcgc-del"); if (del) del.onclick = function () {
       var adm = st.admin;

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Preview · Gift card digital · Navidad 2026 (sin producción)</title>
+<style>body{margin:0;background:#f7f3ea;font-family:system-ui,sans-serif}#pv-bar{background:#2b3f5c;color:#fff;padding:6px 12px;font-size:.72rem}#pv-main{padding:12px;max-width:900px;margin:0 auto}#toast{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);padding:8px 14px;border-radius:10px;color:#fff;opacity:0}#toast.show{opacity:1}</style>
+</head><body>
+<div id="pv-bar">🧪 PREVIEW local — datos ficticios, API simulada, no toca producción · uso: ?vista=nueva|detalle|antiguo&amp;tema=normal|navidad2026</div>
+<div id="pv-main"><div id="content"></div></div><div id="toast"></div>
+<script>
+(async function () {
+  var q = new URLSearchParams(location.search);
+  var vista = q.get("vista") || "detalle", tema = q.get("tema") || "";
+  // Estilos reales de la app
+  var html = await (await fetch("../../index.html")).text();
+  var doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("style").forEach(function (s) { document.head.appendChild(s.cloneNode(true)); });
+  document.body.style.background = "#f7f3ea";
+  // Stubs mínimos
+  window.CU = { name: "Emilia (preview)" };
+  window.APPS_SCRIPT_URL = "about:blank";
+  window.esc = function (v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+  window.toast = function (m, bg) { var t = document.getElementById("toast"); t.textContent = m; t.style.background = bg || "#6A9E7A"; t.classList.add("show"); setTimeout(function () { t.classList.remove("show"); }, 2800); };
+  window.WA_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="10"/></svg>';
+  var ITEM = { id: "101", codigo: "26-161", estado: "vigente", estadoTxt: "Vigente", nombre: "Valeria", apellido: "Cedeño", comprador: "Valeria Cedeño", cedula: "0900000000",
+    para: "Camila Andrade", de: "Valeria y familia", servicio: "Facial Premium", valor: "", mensaje: "¡Feliz Navidad!", fechaVenta: "2026-11-28", validoHasta: "2027-05-28", validoTxt: "Mayo 2027",
+    factura: "", ticketVenta: "", ticketUso: "", usado: false, historial: [] };
+  window.__pdfGuardados = [];
+  // «Base de datos» simulada: el arte elegido se guarda en pv_srv_arte (compartido entre «sesiones»), no en la clave del cliente.
+  var srv = function () { return localStorage.getItem("pv_srv_arte") || "normal"; };
+  window.api = async function (accion, p) {
+    if (accion === "gcb_siguiente") return { codigo: "26-161", id: null };
+    if (accion === "gcb_arte") { localStorage.setItem("pv_srv_arte", p.arte === "navidad2026" ? "navidad2026" : "normal"); return { ok: true }; }
+    if (accion === "gcb_get") { ITEM.arte = srv(); return { item: ITEM, puedeEditar: true, puedePedir: false, puedeUsar: true, documentos: [], historial: [] }; }
+    if (accion === "gcb_pdf_guardar") { window.__pdfGuardados.push(accion); return { ok: true }; }
+    if (accion === "gcb_lista") return { items: [Object.assign({}, ITEM, { arte: srv() })], total: 1, cuenta: { vigentes: 1, usadas: 0, vencidas: 0, todas: 1, disponibles: 3 }, admin: true, siguiente: "26-162" };
+    return { error: "preview: " + accion };
+  };
+  // Generador de gift card digital: se carga TAL CUAL desde beta-screens.js (mismo código que la app)
+  var bs = await (await fetch("../../beta-screens.js")).text();
+  var a = bs.indexOf("// ══════ GENERADOR DE GIFT CARD DIGITAL"), b = bs.indexOf("function _copiarTexto_");
+  (0, eval)(bs.slice(a, b));
+  // En la app los fondos se piden desde la raíz; aquí el preview vive en docs/…, así que se ajusta la ruta.
+  var HAY_TEMAS = typeof GCD_TEMAS !== "undefined"; // en origin/main (comparación) no existe
+  if (HAY_TEMAS) ["portada", "base", "pag3"].forEach(function (k) { GCD_TEMAS.navidad2026[k] = "../../" + GCD_TEMAS.navidad2026[k]; });
+  if (tema && HAY_TEMAS) { localStorage.setItem("pv_srv_arte", tema); localStorage.setItem(GCD_TEMA_LS + "26-161", tema); }
+  function cargar(src) { return new Promise(function (r) { var s = document.createElement("script"); s.src = src; s.onload = r; document.head.appendChild(s); }); }
+  await cargar("../../mc-edit.js"); await cargar("../../mc-giftcards.js");
+  var main = document.getElementById("content");
+  if (vista === "antiguo") {
+    ITEM.codigo = "26-161";
+    var h = document.getElementById("pv-main"); h.innerHTML = '<div id="content"></div>';
+    renderGiftCardDigital({ codigo: "26-161", para: ITEM.para, de: ITEM.de, facial: ITEM.servicio, mensaje: ITEM.mensaje, valido: "Mayo 2027" });
+  } else {
+    var route = vista === "nueva" ? { id: "nueva" } : { id: "101" };
+    main.innerHTML = await MCGiftCards.render(route);
+    MCGiftCards.wire(main, route);
+  }
+  window.__listo = true;
+})();
+</script></body></html>
