@@ -24,11 +24,14 @@
     para: "Camila Andrade", de: "Valeria y familia", servicio: "Facial Premium", valor: "", mensaje: "¡Feliz Navidad!", fechaVenta: "2026-11-28", validoHasta: "2027-05-28", validoTxt: "Mayo 2027",
     factura: "", ticketVenta: "", ticketUso: "", usado: false, historial: [] };
   window.__pdfGuardados = [];
+  // «Base de datos» simulada: el arte elegido se guarda en pv_srv_arte (compartido entre «sesiones»), no en la clave del cliente.
+  var srv = function () { return localStorage.getItem("pv_srv_arte") || "normal"; };
   window.api = async function (accion, p) {
     if (accion === "gcb_siguiente") return { codigo: "26-161", id: null };
-    if (accion === "gcb_get") return { item: ITEM, puedeEditar: true, puedePedir: false, puedeUsar: true, documentos: [], historial: [] };
+    if (accion === "gcb_arte") { localStorage.setItem("pv_srv_arte", p.arte === "navidad2026" ? "navidad2026" : "normal"); return { ok: true }; }
+    if (accion === "gcb_get") { ITEM.arte = srv(); return { item: ITEM, puedeEditar: true, puedePedir: false, puedeUsar: true, documentos: [], historial: [] }; }
     if (accion === "gcb_pdf_guardar") { window.__pdfGuardados.push(accion); return { ok: true }; }
-    if (accion === "gcb_lista") return { items: [ITEM], total: 1, cuenta: { vigentes: 1, usadas: 0, vencidas: 0, todas: 1, disponibles: 3 }, admin: true, siguiente: "26-162" };
+    if (accion === "gcb_lista") return { items: [Object.assign({}, ITEM, { arte: srv() })], total: 1, cuenta: { vigentes: 1, usadas: 0, vencidas: 0, todas: 1, disponibles: 3 }, admin: true, siguiente: "26-162" };
     return { error: "preview: " + accion };
   };
   // Generador de gift card digital: se carga TAL CUAL desde beta-screens.js (mismo código que la app)
@@ -38,7 +41,7 @@
   // En la app los fondos se piden desde la raíz; aquí el preview vive en docs/…, así que se ajusta la ruta.
   var HAY_TEMAS = typeof GCD_TEMAS !== "undefined"; // en origin/main (comparación) no existe
   if (HAY_TEMAS) ["portada", "base", "pag3"].forEach(function (k) { GCD_TEMAS.navidad2026[k] = "../../" + GCD_TEMAS.navidad2026[k]; });
-  if (tema && HAY_TEMAS) localStorage.setItem(GCD_TEMA_LS + (vista === "nueva" ? "26-161" : ITEM.codigo), tema);
+  if (tema && HAY_TEMAS) { localStorage.setItem("pv_srv_arte", tema); localStorage.setItem(GCD_TEMA_LS + "26-161", tema); }
   function cargar(src) { return new Promise(function (r) { var s = document.createElement("script"); s.src = src; s.onload = r; document.head.appendChild(s); }); }
   await cargar("../../mc-edit.js"); await cargar("../../mc-giftcards.js");
   var main = document.getElementById("content");

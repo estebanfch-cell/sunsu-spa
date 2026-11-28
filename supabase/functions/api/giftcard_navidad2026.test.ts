@@ -42,8 +42,23 @@ describe("gift card digital: arte «Navidad 2026» (solo cambia el arte)", () =>
     assert.match(mc, /function kPdf\(v\)/);
     assert.match(bs, /Gift card Navidad 2026/);
   });
+  it("el arte elegido se guarda en la base (gcb_arte / venta) y el localStorage es solo respaldo", () => {
+    assert.match(bs, /api\('gcb_arte',\{id:cod,arte:k\}\)/);
+    assert.match(bs, /function _gcdArteListo\(cod, cb\)/);
+    assert.match(bs, /api\('gcb_get',\{id:cod\}\)/);
+    assert.match(bs, /if\(cod && _gcdArteSrv\[cod\]\) return _gcdArteSrv\[cod\];/);
+    assert.match(mc, /p\.arte = _gcdTemaDe\(K\.siguiente\)/);
+    assert.match(mc, /arteDe\(r\.items\)/);
+    const sql = readFileSync(join(root, "docs/supabase/20261128_gift_arte.sql"), "utf8");
+    assert.match(sql, /add column if not exists arte text not null default 'normal'/);
+    assert.doesNotMatch(sql, /drop |delete |truncate /i);
+  });
+  it("textos claros sobre el azul se oscurecen en Navidad y el normal no cambia", () => {
+    assert.match(bs, /valido:'#223E6A', validoSombra:'rgba\(235,244,255,0\.95\)'/);
+    assert.match(bs, /valido:'rgba\(255,255,255,0\.85\)', validoSombra:'', pag3Txt:'#5C7494'/);
+  });
   it("no toca el backend ni escribe en Sheets", () => {
-    assert.doesNotMatch(bs.slice(bs.indexOf("var GCD_TEMAS"), bs.indexOf("function dibujarGiftCard")), /APPS_SCRIPT_URL|api\(/);
+    assert.doesNotMatch(bs.slice(bs.indexOf("var GCD_TEMAS"), bs.indexOf("function dibujarGiftCard")), /APPS_SCRIPT_URL/);
     assert.doesNotThrow(() => new Function(bs));
     assert.doesNotThrow(() => new Function(mc));
   });

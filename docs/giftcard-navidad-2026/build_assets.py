@@ -81,6 +81,17 @@ def pegar_blanco(base, alfa, color=(255, 255, 255), sombra=(60, 88, 130), halo=T
     return base.convert("RGB")
 
 
+def pegar_oscuro(base, alfa, color=(34, 62, 106), halo=(235, 244, 255)):
+    """Texto azul oscuro con un halo claro muy suave: se lee sobre el arte azul."""
+    base = base.convert("RGBA")
+    sh = alfa.filter(ImageFilter.GaussianBlur(3)).point(lambda v: min(255, int(v * 1.6)))
+    base.paste(Image.new("RGBA", base.size, halo + (255,)), (0, 0), sh)
+    # trazo un poco más grueso para que el texto fino pese más
+    thick = alfa.filter(ImageFilter.MaxFilter(3))
+    base.paste(Image.new("RGBA", base.size, color + (255,)), (0, 0), thick)
+    return base.convert("RGB")
+
+
 def txt_oro(img, texto, cx, cy, size, track=0.0, grad=((255, 250, 233), (222, 186, 132))):
     """Texto estilo del arte (crema-dorado con relieve), centrado, con espaciado entre letras."""
     f = ImageFont.truetype(FONT, size)
@@ -116,18 +127,9 @@ def ImageChops_offset(im, dx, dy):
     return ImageChops.offset(im, dx, dy)
 
 
-# ---------- 1) PORTADA: arte original; «SUNSU» -> «GIFT CARD» y «NAVIDAD 2026» bajo el subtítulo ----------
 k = w / 1254.0
-portada = limpiar(art, (int(425 * k), int(555 * k), int(835 * k), int(655 * k)), 3.0)
-portada = limpiar(portada, (int(425 * k), int(725 * k), int(835 * k), int(790 * k)), 3.0)  # hueco para la fecha
-img = a_landscape(portada)
-S = W / float(w)               # arte -> lienzo
-YOFF = (W - H) // 2            # recorte vertical
-def Y(v): return v * k * S - YOFF   # v en coordenadas del arte de 1254 px
-cx = W / 2
-img = txt_oro(img, "GIFT CARD", cx, Y(606), int(60 * k * S * 0.9), 0.12)
-img = txt_oro(img, "NAVIDAD 2026", cx, Y(759), int(26 * k * S), 0.28)
-img.save(os.path.join(OUT, "giftcard_navidad2026_portada.jpg"), quality=93)
+# ---------- 1) PORTADA: el arte ORIGINAL tal cual (SUNSU / A SEOUL WINTER RITUAL), solo recortado a 1348x896 ----------
+a_landscape(art).save(os.path.join(OUT, "giftcard_navidad2026_portada.jpg"), quality=93)
 
 # ---------- 2) Fondo limpio (sin el SUNSU central) ----------
 limpio = limpiar(art, (int(415 * k), int(440 * k), int(840 * k), int(790 * k)))
@@ -135,16 +137,18 @@ bg = a_landscape(limpio)
 
 old_base = os.path.join(ROOT, "giftcard_tarjeta_base.jpg")
 # logo + subtítulo (arriba) y dirección (abajo) de la plantilla oficial; sin las píldoras
-a_top = alfa_blanco(old_base, [(380, 20, 970, 300)])
-a_pie = alfa_blanco(old_base, [(120, 815, 1230, 890)])
+a_logo = alfa_blanco(old_base, [(380, 20, 970, 205)])          # 순수 SUNSU: blanco con sombra azul
+a_sub = alfa_blanco(old_base, [(380, 205, 970, 300)])          # GLASS SKIN / FACIALES COREANOS: azul oscuro
+a_pie = alfa_blanco(old_base, [(120, 815, 1230, 890)])         # dirección: azul oscuro
 from PIL import ImageChops
-alfa_tarjeta = ImageChops.lighter(a_top, a_pie)
-bg_s = scrim(scrim(bg, 0, 330, 0.34, 0.0), 790, H, 0.0, 0.46)
-tarjeta = pegar_blanco(bg_s, alfa_tarjeta)
+a_top = ImageChops.lighter(a_logo, a_sub)
+bg_s = scrim(bg, 0, 330, 0.18, 0.0)
+tarjeta = pegar_blanco(bg_s, a_logo)
+tarjeta = pegar_oscuro(tarjeta, ImageChops.lighter(a_sub, a_pie))
 tarjeta.save(os.path.join(OUT, "giftcard_navidad2026_tarjeta_base.jpg"), quality=93)
 
 # ---------- 3) Página 3: mismo fondo + logo arriba + panel esmerilado para el mensaje ----------
-p3 = pegar_blanco(scrim(bg, 0, 330, 0.34, 0.0), a_top).convert("RGBA")
+p3 = pegar_oscuro(pegar_blanco(scrim(bg, 0, 330, 0.18, 0.0), a_logo), a_sub).convert("RGBA")
 panel = Image.new("RGBA", p3.size, (0, 0, 0, 0))
 dp = ImageDraw.Draw(panel)
 dp.rounded_rectangle((150, 322, W - 150, 872), radius=46, fill=(255, 255, 255, 214), outline=(201, 169, 106, 255), width=3)

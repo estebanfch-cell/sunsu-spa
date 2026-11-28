@@ -113,7 +113,8 @@
   async function cargarLista(mas) {
     var r = await api("gcb_lista", { q: K.q || "*", estado: K.estado, offset: mas ? K.items.length : 0, limit: 50 });
     if (!r || r.error) throw new Error((r && r.error) || "No se pudo cargar");
-    K.items = mas ? K.items.concat(r.items || []) : (r.items || []); K.total = r.total || 0; K.cuenta = r.cuenta || null; K.admin = !!r.admin; K.siguiente = r.siguiente || "";
+    K.items = mas ? K.items.concat(r.items || []) : (r.items || []);
+    arteDe(r.items); K.total = r.total || 0; K.cuenta = r.cuenta || null; K.admin = !!r.admin; K.siguiente = r.siguiente || "";
   }
   function filaHtml(v) {
     var uso = v.usado ? e(f(v.fechaUso)) + (v.usadoPor ? '<div class="mcgc-sub">' + e(v.usadoPor) + "</div>" : "") : '<span class="mcgc-sub">—</span>';
@@ -181,6 +182,7 @@ function listaHtml() {
   function formVals(main) {
     var p = { codigo: K.siguiente }; main.querySelectorAll("[data-v]").forEach(function (i) { p[i.getAttribute("data-v")] = i.value.trim(); });
     p.validoTxt = mesAno(p.validoHasta);
+    if (typeof _gcdTemaDe === "function") p.arte = _gcdTemaDe(K.siguiente); // el arte elegido viaja con la venta
     return p;
   }
   function wireNueva(main) {
@@ -202,7 +204,9 @@ function listaHtml() {
   }
 
   // ---------- detalle ----------
-  async function cargarDet(id) { var r = await api("gcb_get", { id: id }); if (!r || r.error) throw new Error((r && r.error) || "Gift card no encontrada"); K.d = r; K.st = null; return r; }
+  async function cargarDet(id) { var r = await api("gcb_get", { id: id }); if (!r || r.error) throw new Error((r && r.error) || "Gift card no encontrada"); K.d = r; K.st = null; arteDe([r.item]); return r; }
+  /** El arte elegido viene de la base: lo registra el generador (beta-screens.js) para que PDF y vista previa lo usen. */
+  function arteDe(items) { if (typeof _gcdArteServidor !== "function") return; (items || []).forEach(function (v) { if (v && v.codigo) _gcdArteServidor(String(v.codigo).trim(), v.arte || "normal"); }); }
   function detHtml() {
     var d = K.d, v = d.item, adm = d.puedeEditar, st = K.st || (K.st = window.MCEdit.nuevo({ admin: adm && v.estado !== "eliminada", pedir: d.puedePedir && v.estado !== "eliminada" }));
     var E = function (k, shown, raw, o) { return window.MCEdit.v(st, k, shown, raw, o); };

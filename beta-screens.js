@@ -4259,13 +4259,33 @@ var GCD_TEMAS={
     valido:'rgba(255,255,255,0.85)', validoSombra:'', pag3Txt:'#5C7494', aro:'#90A7CA', sufijoPdf:''},
   navidad2026:{nombre:'Gift card Navidad 2026', portada:'giftcard_navidad2026_portada.jpg', base:'giftcard_navidad2026_tarjeta_base.jpg', pag3:'giftcard_navidad2026_pag3_fondo.jpg',
     azul:'#9CBBE0', txt:'#46618A', pill:'rgba(255,255,255,0.90)', pillBorde:'#C9A96A', pillSombra:true, borrarDer:false,
-    valido:'#FFFFFF', validoSombra:'rgba(48,78,124,0.85)', pag3Txt:'#46618A', aro:'#C9A96A', sufijoPdf:'NAVIDAD 2026 '}
+    valido:'#223E6A', validoSombra:'rgba(235,244,255,0.95)', pag3Txt:'#46618A', aro:'#C9A96A', sufijoPdf:'NAVIDAD 2026 '}
 };
 var _gcdImgCache={};
 var GCD_TEMA_LS='sunsu_gcd_tema:';
+// El arte elegido vive en la base (beta_gift_ajustes.arte) y se ve igual para todos los usuarios.
+// _gcdArteSrv[código] = lo que dijo el servidor; localStorage solo es respaldo (sin conexión / código sin vender).
+var _gcdArteSrv={}, _gcdArtePedido={};
+function _gcdArteServidor(cod, arte){
+  if(!cod) return;
+  _gcdArteSrv[cod]=GCD_TEMAS[arte]?arte:'normal';
+  try{ localStorage.setItem(GCD_TEMA_LS+cod,_gcdArteSrv[cod]); }catch(e){}
+}
 function _gcdTemaDe(cod){
+  if(cod && _gcdArteSrv[cod]) return _gcdArteSrv[cod];
   var v=''; try{ v=localStorage.getItem(GCD_TEMA_LS+(cod||'_'))||''; }catch(e){}
   return GCD_TEMAS[v]?v:'normal';
+}
+// Pide al servidor el arte de un código (una vez). cb se llama siempre (también si falla o no hay API).
+function _gcdArteListo(cod, cb){
+  if(!cod || _gcdArteSrv[cod] || typeof api!=='function'){ cb(); return; }
+  var pr=_gcdArteSrv['__p'+cod];
+  if(!pr){
+    pr=_gcdArteSrv['__p'+cod]=Promise.resolve(api('gcb_get',{id:cod})).then(function(r){
+      if(r&&r.item&&r.item.codigo&&!_gcdArteSrv[cod]) _gcdArteServidor(cod, r.item.arte||'normal');
+    }).catch(function(){});
+  }
+  var t=setTimeout(cb,2500); pr.then(function(){ clearTimeout(t); cb(); });
 }
 function _gcdTema(){ return _gcdTemaDe(_gcdVal('gcd-cod')); }
 function _gcdT(){ return GCD_TEMAS[_gcdTema()]||GCD_TEMAS.normal; }
@@ -4292,7 +4312,17 @@ function _gcdPintarSelector(){
 }
 function _gcdElegirTema(k){
   if(!GCD_TEMAS[k]) k='normal';
-  try{ localStorage.setItem(GCD_TEMA_LS+(_gcdVal('gcd-cod')||'_'),k); }catch(e){}
+  var cod=_gcdVal('gcd-cod');
+  try{ localStorage.setItem(GCD_TEMA_LS+(cod||'_'),k); }catch(e){}
+  if(cod){
+    _gcdArteSrv[cod]=k;
+    // Guarda en la base (si la gift card ya está vendida; si es la venta nueva, el arte viaja con «Vender»).
+    if(typeof api==='function'){
+      try{ Promise.resolve(api('gcb_arte',{id:cod,arte:k})).then(function(r){
+        if(r&&r.error&&!/no est[aá] vendid/i.test(r.error)&&typeof toast==='function') toast('No se pudo guardar el arte: '+r.error,'#B86B6B');
+      }).catch(function(){}); }catch(e2){}
+    }
+  }
   dibujarGiftCard();
 }
 // Imágenes del arte elegido (se cargan una vez por arte). Deja _gcdBaseImg / _gcdPag3Img apuntando al arte activo.
@@ -4329,6 +4359,8 @@ function dibujarGiftCard(){
   var x=cv.getContext('2d');
   var para=_gcdVal('gcd-para'), de=_gcdVal('gcd-de'), facial=_gcdVal('gcd-facial'),
       msj=_gcdVal('gcd-msg'), cod=_gcdVal('gcd-cod'), val=_gcdVal('gcd-val');
+  var codArte=_gcdVal('gcd-cod');
+  if(codArte && !_gcdArteSrv[codArte] && !_gcdArteSrv['__p'+codArte]) _gcdArteListo(codArte,function(){ if(_gcdArteSrv[codArte] && document.getElementById('gcd-canvas') && _gcdVal('gcd-cod')===codArte) dibujarGiftCard(); });
   var TM=_gcdT();
   var AZUL=TM.azul, TXT=TM.txt;
   _gcdPintarSelector();
@@ -4527,8 +4559,11 @@ function _gcdCargarJsPDF(cb){
 function _gcdPDF(cb){
   var cv=document.getElementById('gcd-canvas'); if(!cv){toast('Genera la tarjeta primero','#B86B6B');cb(null);return;}
   var cod=(_gcdVal('gcd-cod')||'SUNSU').replace(/[^A-Za-z0-9-]/g,'');
+  _gcdArteListo(cod,function(){
   var TMP=_gcdT();
+  if(TMP!==GCD_TEMAS.normal) dibujarGiftCard();
   _gcdEsperarImgs(function(){
+  if(TMP!==GCD_TEMAS.normal) dibujarGiftCard();
   _gcdCargarJsPDF(function(ok){
     if(!ok){cb(null);return;}
     fetch(TMP.portada).then(function(r){return r.ok?r.blob():null;}).catch(function(){return null;})
@@ -4556,6 +4591,7 @@ function _gcdPDF(cb){
         rd.readAsDataURL(pBlob);
       } else armar(null);
     });
+  });
   });
   });
 }
