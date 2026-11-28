@@ -20,7 +20,7 @@ import { claveCliente, paquetesDe, paquetesDelTicket, parseGcCanje, recetaDe, sa
 import { normCedula, normNombre } from "./domain.ts";
 import { acceso, esPropio, matrizDe } from "./permisos.ts";
 import { facturaTxt } from "./ticket_total.ts";
-import { estadoCobro, esMetodoPago, filasPagoLegado, metodosPago } from "./pagos_caja.ts";
+import { estadoCobro, esMetodoPago, filasPagoLegado, metodosPago, pagosLegadoSinDuplicar } from "./pagos_caja.ts";
 export { metodosPago } from "./pagos_caja.ts";
 import { lineasTicket, precioLineaTicket } from "./productos.ts";
 import { ETQ_SIN_COBRO, giftCortesia, nombreLineaGift, paqueteDeCanje, sesionPaquete, textoCanje, tipoSinCobro, valorNominalGift } from "./sin_cobro.ts";
@@ -991,7 +991,7 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
   const pagadoBeta = sumaPagosBeta(betaPagos);
   const stCob = estadoCobro({ cobrado: estaCobrado(r, d.factura), cobradoMonto: n(r.estimado), totalLineas: total, pagadoBeta, anulado: (r.orig && typeof r.orig === "object" ? (r.orig as Row).anulado === true : false) });
   const metodos = metodosPago(r.comp);
-  const pagos = { metodos, pagado: stCob.pagado, saldo: stCob.saldo, cobrado: stCob.saldo <= 0 && !((r.orig && typeof r.orig === "object" ? (r.orig as Row).anulado === true : false)), total: stCob.total, redondeo: stCob.redondeo, dif: stCob.dif, pagadoBeta: stCob.pagadoBeta, pagosLegado: stCob.pagadoSis > 0 ? filasPagoLegado(r.comp, stCob.pagadoSis, s(r.timestamp)) : [] };
+  const pagos = { metodos, pagado: stCob.pagado, saldo: stCob.saldo, cobrado: stCob.saldo <= 0 && !((r.orig && typeof r.orig === "object" ? (r.orig as Row).anulado === true : false)), total: stCob.total, redondeo: stCob.redondeo, dif: stCob.dif, pagadoBeta: stCob.pagadoBeta, pagosLegado: pagosLegadoSinDuplicar(stCob.pagadoSisEfectivo > 0 ? filasPagoLegado(r.comp, stCob.pagadoSisEfectivo, s(r.timestamp)) : [], betaPagos) };
   let sugeridas: Row[] = [];
   try { const { facturasSugeridas } = await import("./tk_ligar_factura_api.ts"); sugeridas = await facturasSugeridas(ctx, r, cab); } catch { sugeridas = []; }
   const migoVoucher = (d.pago_migo && typeof d.pago_migo === "object" ? d.pago_migo as Row : null) || (sugeridas.find((x) => !!tipoFotoPago(x.forma)) || null);
