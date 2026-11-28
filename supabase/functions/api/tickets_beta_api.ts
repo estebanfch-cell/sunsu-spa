@@ -850,7 +850,7 @@ function pagoTieneFoto(p: Row, comps: Row[]): boolean {
   return /foto\s+(archivo:[\w-]+|https?:\S+)/i.test(s(p.nota));
 }
 /** Un botón por tipo de pago que aún no tiene foto. El efectivo no aparece. */
-export function pagosFaltanFoto(opts: { beta?: Row[]; legado?: Row[]; comps?: Row[]; comprobanteTicket?: unknown; fecha?: string }): Row[] {
+export function pagosFaltanFoto(opts: { beta?: Row[]; legado?: Row[]; comps?: Row[]; comprobanteTicket?: unknown; fecha?: string; migo?: Row | null }): Row[] {
   const comps = opts.comps || [], fecha = s(opts.fecha).replace(" ", "T").slice(0, 19);
   const hayFotoTicket = comps.length > 0 || tieneUrl(opts.comprobanteTicket);
   const seen = new Set<string>(), out: Row[] = [];
@@ -865,6 +865,13 @@ export function pagosFaltanFoto(opts: { beta?: Row[]; legado?: Row[]; comps?: Ro
   };
   for (const p of opts.beta || []) add(p, false);
   for (const p of opts.legado || []) add(p, true);
+  // TK2033: factura de tarjeta/transferencia asociada (o sugerida) y ningún pago con voucher: el área del voucher aparece igual,
+  // por ejemplo en un canje con diferencia cobrada que aún no tiene su pago registrado.
+  if (!out.length && !hayFotoTicket && opts.migo && (!fecha || fecha >= VOUCHER_FOTO_DESDE)) {
+    const tipoM = tipoFotoPago(opts.migo.forma);
+    const hayPago = (opts.beta || []).some((p) => p && p.anulado !== true && !!tipoFotoPago(p.metodo));
+    if (tipoM && !hayPago) out.push({ id: null, metodo: s(opts.migo.forma), tipo: tipoM, etiqueta: etiquetaFotoPago(tipoM), factura: s(opts.migo.factura) || undefined });
+  }
   return out;
 }
 /** Lo que falta en un ticket que sí cuadra (fila amarilla): foto de transferencia o voucher de tarjeta. El efectivo no pide foto. La factura que no cuadra va en rojo (flags), no aquí. */
@@ -985,7 +992,10 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
   const stCob = estadoCobro({ cobrado: estaCobrado(r, d.factura), cobradoMonto: n(r.estimado), totalLineas: total, pagadoBeta, anulado: (r.orig && typeof r.orig === "object" ? (r.orig as Row).anulado === true : false) });
   const metodos = metodosPago(r.comp);
   const pagos = { metodos, pagado: stCob.pagado, saldo: stCob.saldo, cobrado: stCob.saldo <= 0 && !((r.orig && typeof r.orig === "object" ? (r.orig as Row).anulado === true : false)), total: stCob.total, redondeo: stCob.redondeo, dif: stCob.dif, pagadoBeta: stCob.pagadoBeta, pagosLegado: stCob.pagadoSis > 0 ? filasPagoLegado(r.comp, stCob.pagadoSis, s(r.timestamp)) : [] };
-  const pagosFaltan = pagosFaltanFoto({ beta: betaPagos, legado: pagos.pagosLegado, comps: compsVivos(d), comprobanteTicket: colTicket(r, "comprobante"), fecha: s(r.timestamp) });
+  let sugeridas: Row[] = [];
+  try { const { facturasSugeridas } = await import("./tk_ligar_factura_api.ts"); sugeridas = await facturasSugeridas(ctx, r, cab); } catch { sugeridas = []; }
+  const migoVoucher = (d.pago_migo && typeof d.pago_migo === "object" ? d.pago_migo as Row : null) || (sugeridas.find((x) => !!tipoFotoPago(x.forma)) || null);
+  const pagosFaltan = pagosFaltanFoto({ beta: betaPagos, legado: pagos.pagosLegado, comps: compsVivos(d), comprobanteTicket: colTicket(r, "comprobante"), fecha: s(r.timestamp), migo: migoVoucher });
   // Gift cards: vendidas en el ticket y canjeadas en el ticket.
   const codsGc = [...codigosGc(r.venta_gift), ...codigosGc(r.gift_card)];
   const gcs = codsGc.length ? (await consultar(ctx.db, "gift_cards", { filtros: [{ col: "codigo_gc", op: "in", val: codsGc }] })).rows : [];
@@ -1062,7 +1072,7 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
     } catch { /* el aviso no tumba el detalle */ }
   }
   return { info, tiene_tel, falta_factura: faltaFac || undefined, pago_directo: pagoDir || undefined, campos: DATOS_TK.filter(([k]) => (k !== "telefono" || conTelefono(ses)) && (k !== "email" || conEmail(ses) || conTelefono(ses))), corregidos: Object.keys(d), pagos, pagosFaltan, giftcards, paquete, envios, flags, reagendada: reag, faseA: faseA(r), chips, clienteKey: claveCliente(r),
-    costosVisibles: admin, ...(posible_duplicado ? { posible_duplicado } : {}) };
+    costosVisibles: admin, ...(posible_duplicado ? { posible_duplicado } : {}), ...(sugeridas.length ? { facturas_sugeridas: sugeridas } : {}) };
 }
 
 async function guardarDatos(ctx: Ctx, ses: Ses, r: Row, datos: Row, via: string): Promise<Row> {

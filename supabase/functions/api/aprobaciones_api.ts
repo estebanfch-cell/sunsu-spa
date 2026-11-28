@@ -7,6 +7,7 @@ import { esAdmin } from "./permisos.ts";
 import { s, type Row } from "./domain.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { abiertoSinTicket, listoBorrador, listarBorradoresVisibles } from "./borradores_asig.ts";
+import { asigDe } from "./borradores_asig.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> {
   try { return await ctx.db.all(t); } catch { return []; }
@@ -75,15 +76,15 @@ export async function recaudarAprobaciones(ctx: Ctx, ses: Ses): Promise<{ total:
       tipo: "borrador",
       id: s(b.factura),
       titulo: "Ticket por aprobar · fac. " + s(b.factura),
-      detalle: [s(b.cliente) || s((b.datos as Row | undefined)?.cliente), s(b.asignado_a) ? "asignado a " + s(b.asignado_a) : "sin asignar"].filter(Boolean).join(" · "),
+      detalle: [s(b.cliente) || s((b.datos as Row | undefined)?.cliente), asigDe(b) ? "asignado a " + asigDe(b) : "sin asignar"].filter(Boolean).join(" · "),
       cuando: ymd(b.fecha) || s(b.completado_at),
       href: "#/m/borradores",
     })),
     ...otros.map((b) => ({
       tipo: "borrador",
       id: s(b.factura),
-      titulo: (s(b.asignado_a) ? "Por completar" : "Sin asignar") + " · fac. " + s(b.factura),
-      detalle: [s(b.cliente), s(b.asignado_a) ? "asignado a " + s(b.asignado_a) : "falta asignar"].filter(Boolean).join(" · "),
+      titulo: (asigDe(b) ? "Por completar" : "Sin asignar") + " · fac. " + s(b.factura),
+      detalle: [s(b.cliente), asigDe(b) ? "asignado a " + asigDe(b) : "falta asignar"].filter(Boolean).join(" · "),
       cuando: ymd(b.fecha),
       href: "#/m/borradores",
     })),
