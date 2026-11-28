@@ -9,6 +9,11 @@ import { borradorSePuedeVincular, splitCliente } from "./migo_cuadre.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
 
+/** TK2033: «Vacante» es un calendario inactivo (sin persona): nunca cuenta como cosmetóloga asignada. */
+export function esVacante(v: unknown): boolean { return /^\s*vacante\s*$/i.test(s(v)); }
+/** A quién está asignado el borrador de verdad: vacío si está en «Vacante». */
+export function asigDe(b0: Row): string { const a = s(b0.asignado_a); return esVacante(a) ? "" : a; }
+
 export function esRecepcion(rol: string): boolean {
   const r = (rol || "").trim().toLowerCase();
   return r === "recepcion" || r === "reception";
@@ -20,11 +25,11 @@ export function puedeGestionarBorradores(ses: { rol: string }): boolean {
 
 /** TK94: sin asignar y del día (hora de Ecuador): cualquiera del personal lo puede completar. */
 export function sinAsignarDelDia(b0: Row, hoy?: string): boolean {
-  return !!hoy && !s(b0.asignado_a) && s(b0.fecha).slice(0, 10) === hoy;
+  return !!hoy && !asigDe(b0) && s(b0.fecha).slice(0, 10) === hoy;
 }
 export function puedeVerBorrador(ses: Ses, b0: Row, hoy?: string): boolean {
   if (puedeGestionarBorradores(ses)) return true;
-  const a = s(b0.asignado_a);
+  const a = asigDe(b0);
   if (!a) return sinAsignarDelDia(b0, hoy);
   const yo = ses.name;
   const short = s(ses.short);
@@ -57,7 +62,7 @@ async function facturasVinculadasEnLinks(ctx: Ctx): Promise<Set<string>> {
 
 function cosmYaEnBorrador(b0: Row): string {
   const d = (b0.datos && typeof b0.datos === "object" ? b0.datos : {}) as Row;
-  return s(b0.asignado_a) || s(d.cosmetologa) || s(d.atendio) || s(d.atendido_por);
+  return asigDe(b0) || s(d.cosmetologa) || s(d.atendio) || s(d.atendido_por);
 }
 
 export async function cosmDeCita(ctx: Ctx, cliente: string, fecha: string): Promise<{ persona: string; appointment_id: string } | null> {
@@ -72,9 +77,10 @@ export async function cosmDeCita(ctx: Ctx, cliente: string, fecha: string): Prom
     || citaDeNombre(citas.filter((a) => a.canceled !== true), parts.nombre, parts.apellido);
   if (!hit) return null;
   const cals = await todas(ctx, "beta_acuity_calendars");
-  const cal = cals.find((c) => String(c.calendar_id) === String(hit.calendarID) && c.activo !== false);
-  const persona = s(cal?.persona) || s(hit.calendar) || s(hit.calendarName);
-  if (!persona) return null;
+  const cal = cals.find((c) => String(c.calendar_id) === String(hit.calendarID));
+  // TK2033: un calendario inactivo (p. ej. «Vacante») no es una cosmetóloga: solo vale su persona, si la tiene; nunca el nombre del calendario.
+  const persona = cal && cal.activo === false ? s(cal.persona) : (s(cal?.persona) || s(hit.calendar) || s(hit.calendarName));
+  if (!persona || esVacante(persona)) return null;
   return { persona, appointment_id: s(hit.id) };
 }
 
@@ -88,7 +94,7 @@ export async function asignarBorradoresAbiertos(ctx: Ctx, actor: string): Promis
   let asignados = 0, ya = 0;
   const now = ctx.now.toISOString();
   for (const b0 of abiertos) {
-    const tenia = s(b0.asignado_a);
+    const tenia = asigDe(b0);
     let persona = cosmYaEnBorrador(b0);
     let fuente = tenia || persona ? "ya_asignado" : "";
     let aptId = s(b0.acuity_appointment_id);
@@ -128,7 +134,7 @@ export function itemBorradorHistorial(b0: Row): Row {
   const tot = n(b0.total);
   return {
     fecha: s(b0.fecha).slice(0, 10), hora: "", tkRow: null, so_num: "",
-    cosmetologa: s(b0.asignado_a) || "",
+    cosmetologa: asigDe(b0) || "",
     cedula: "", telefono: "",
     nombre: p.nombre, apellido: p.apellido,
     estimado: tot, factura: fac, fac: true, cob: true, anulado: false,
@@ -147,7 +153,7 @@ export function itemBorradorLista(b0: Row): Row {
   return {
     clave: "borrador:" + fac, so_num: "", beta_num: "", sheet_row: null,
     fecha: s(b0.fecha).slice(0, 10), hora: "",
-    cosmetologa: s(b0.asignado_a) || "",
+    cosmetologa: asigDe(b0) || "",
     cedula: "", nombre: p.nombre, apellido: p.apellido,
     estimado: tot, total: tot, subtotal: tot, iva: 0,
     estado: "abierto", factura: fac, saldo: 0,
@@ -191,7 +197,7 @@ export async function completarBorradorStaff(ctx: Ctx, ses: Ses, p: Row): Promis
     nombre: s(p.nombre) || prev.nombre,
     apellido: s(p.apellido) || prev.apellido,
     cedula: s(p.cedula) || prev.cedula || (await (await import("./cliente_factura.ts")).clienteDeFactura(ctx, fac).catch(() => null))?.cedula || "",
-    cosmetologa: s(p.cosmetologa) || prev.cosmetologa || s(b0.asignado_a),
+    cosmetologa: s(p.cosmetologa) || prev.cosmetologa || asigDe(b0),
     notas: s(p.notas) || prev.notas,
     recomendaciones: s(p.recomendaciones) || prev.recomendaciones,
     facial: s(p.facial) || prev.facial,
@@ -205,7 +211,7 @@ export async function completarBorradorStaff(ctx: Ctx, ses: Ses, p: Row): Promis
   };
   const patch: Row = { datos, updated_at: now };
   if (Array.isArray(p.lineas)) patch.lineas = p.lineas;
-  if (!s(b0.asignado_a) && s(datos.cosmetologa)) {
+  if (!asigDe(b0) && s(datos.cosmetologa)) {
     patch.estado = "asignado";
     patch.asignado_a = s(datos.cosmetologa);
     patch.asignado_por = actor;
@@ -229,7 +235,7 @@ export async function listaFacturasBorrador(ctx: Ctx, ses: Ses, hoy: string): Pr
     const p = partesCliente(b0), listo = listoBorrador(b0);
     return {
       factura: s(b0.factura), fecha: s(b0.fecha).slice(0, 10), nombre: p.nombre, apellido: p.apellido,
-      asignado_a: s(b0.asignado_a), sin_asignar: !s(b0.asignado_a),
+      asignado_a: asigDe(b0), sin_asignar: !asigDe(b0),
       estado: listo ? "pendiente_aprobar" : "por_completar", listo,
       ...(gestiona ? { total: n(b0.total) } : {}),
     };

@@ -751,6 +751,15 @@
     return '<div class="mctk-falta"><b>Falta: ' + e(F.join(" · ")) + "</b>" +
       (compBtns ? '<div>' + compBtns + ' <span class="mccf-sub">En el iPhone se abre el menú: Tomar foto, Fototeca o Archivos (también PDF). Cualquiera que vea el ticket puede subirla.</span></div>' : "") + "</div>";
   }
+  // TK2033: facturas Migo de la misma clienta (±3 días) que todavía no están asociadas a ningún ticket.
+  function sugeridasHtml() {
+    var S = (K.d && K.d.facturas_sugeridas) || [], h;
+    if (!S.length || K.d.soloLectura || (typeof val === "function" && val("factura"))) return "";
+    h = S.map(function (x) {
+      return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px"><span>Factura <b>' + e(x.factura) + "</b> · " + e(x.fecha || "") + " · " + e(x.cliente || "") + " · $" + Number(x.total || 0).toFixed(2) + (x.forma ? " · " + e(x.forma) : "") + '</span><button type="button" class="btn ghost small" data-sug-fac="' + e(x.factura) + '">Asociar</button></div>';
+    }).join("");
+    return '<div class="mctk-sug" style="background:#EEF6FF;border:1.5px solid #9DC3EC;border-radius:10px;padding:8px 10px;margin:8px 0;font-size:.8rem;color:#24507F"><b>' + (S.length > 1 ? "Posibles facturas de esta clienta" : "Posible factura de esta clienta") + "</b> (±3 días, sin ticket)" + h + "</div>";
+  }
   function voucherThumbsHtml() {
     var docs = (K.d.documentos || []).filter(function (x) { return x.tipo === "comprobante" && x.url; });
     if (!docs.length) return "";
@@ -852,7 +861,7 @@
     return '<div id="mctk-root" class="mctk2">' + (d.falta ? '<p class="err">' + e(d.falta) + "</p>" : "") +
       accionesHtml() + edicionHtml() +
       (t.cancelado ? '<div class="mctk-canc"><b>🚫 Ticket cancelado</b>' + (t.cancelado.por ? " por " + e(t.cancelado.por) : "") + (t.cancelado.ts ? " · " + e(String(t.cancelado.ts).slice(0, 16).replace("T", " ")) : "") + (t.cancelado.motivo ? "<br>Motivo: " + e(t.cancelado.motivo) : "") + "<br><small>No suma en totales, comisiones ni dashboard. El stock de productos volvió a su bodega.</small></div>" : "") +
-      flagsHtml() + faltaHtml() + voucherThumbsHtml() +
+      flagsHtml() + faltaHtml() + sugeridasHtml() + voucherThumbsHtml() +
       (d.hidratando && !(K.L && K.L.length) ? '<p class="mctk-load" id="mctk-load">Cargando detalle…</p>' : "") +
       '<div class="mccf-card"><div class="mctk-top"><div><h1 class="mctk-num">' + e(num) + '</h1>' + ((d.info && (d.info.nombre || d.info.clienteCodigo)) ? '<div class="mctk-cli">' + e(((d.info.nombre || "") + " " + (d.info.apellido || "")).trim()) + (d.info.clienteCodigo ? ' · <a class="mctk-cod" href="#/m/clientes/c/' + encodeURIComponent(d.clienteKey || "") + '">' + e(d.info.clienteCodigo) + "</a>" : "") + "</div>" : "") + '<div class="mctk-fac" data-k="factura"><span' + ((d.puedeEditar || d.puedePedir) ? ' class="mctk-ed" data-ed="factura" tabindex="0" title="Clic para editar"' : "") + ">" + (fac ? "Factura " + e(fac) : '<span class="mccf-sub">' + ((d.chips || []).some(function (c) { return c && (c.k === "sincobro" || c.k === "pagodirecto"); }) ? ((d.chips || []).some(function (c) { return c && c.k === "pagodirecto"; }) ? "Pago directo" : "No se factura (en $0)") : "Falta factura") + "</span>") + "</span>" + (facPdf ? ' <button type="button" class="btn ghost small" data-pv="' + e(facPdf.url) + '" data-pvn="' + e(facPdf.nombre || ("Factura " + fac)) + '">📄 Ver factura</button>' : "") + (d.soloLectura ? "" : ' <button type="button" class="btn ghost small" id="mctk-ligar-fac" title="' + (fac ? "Cambiar factura" : "Asociar factura") + '">' + (fac ? "Cambiar factura" : "Asociar factura") + "</button>") + "</div></div>" + estadosHtml() + dupBannerHtml() + "</div>" +
       '<details class="mctk-det"' + (esMovilTk() ? "" : " open") + '><summary>Detalles</summary><div class="mctk-grid"><dl>' + campo("nombre", "Nombre") + campo("apellido", "Apellido") + campo("cedula", "CI") + ((d.campos || []).some(function (c) { return c[0] === "email"; }) ? campo("email", "Email") + campo("telefono", "Teléfono") : "") + campo("cosmetologa", "Atendió") + campo("notas", "Notas") + campo("recomendaciones", "Recomendaciones") + "</dl>" +
@@ -1446,6 +1455,15 @@
     main.querySelectorAll("#mctk-ligar-fac, #mctk-ligar-fac-menu").forEach(function (ligarBtn) {
       ligarBtn.onclick = function (ev) { ev.preventDefault(); ev.stopPropagation(); cerrarMenuDe(ligarBtn); editarCampo(main, "factura"); };
     });
+    main.querySelectorAll("[data-sug-fac]").forEach(function (b) {
+      b.onclick = function (ev) {
+        ev.preventDefault();
+        if (typeof window.SunsuLigarFactura !== "function" || !K.d || !K.d.clave) return;
+        window.SunsuLigarFactura(K.d.clave, function () {
+          return api("tk_get", { clave: K.d.clave }).then(function (nd) { if (nd && nd.ok) { cargarEstado(nd); repintar(main); } });
+        }, b.getAttribute("data-sug-fac"));
+      };
+    });
     var cosmSel = main.querySelector("select.mctk-cosm");
     if (cosmSel) cosmSel.onchange = function () {
       var nv = cosmSel.value.trim(), cur = val("cosmetologa");
@@ -1780,6 +1798,9 @@
     if (avisos.length) {
       h += '<ul style="margin:6px 0 8px 18px;padding:0;color:#8A6D1A;font-size:.8rem">' + avisos.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ul>";
     }
+    if (prev.diferencia) {
+      h += '<label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0;font-size:.82rem;background:#F4F9F1;border:1.5px solid #B9D8A8;border-radius:8px;padding:8px 10px"><input type="checkbox" data-dif checked style="margin-top:3px"><span>Este ticket es un canje de paquete y la factura cobra la mejora. Agregar <b>«' + esc(prev.diferencia.nombre) + '»</b> por <b>' + $m(prev.diferencia.monto) + "</b> al ticket (sin comisión).</span></label>";
+    }
     if (prev.ya_ligada) h += '<p style="color:#2E8B57;font-weight:700;margin:8px 0 0">Este ticket ya está asociado a esa factura.</p>';
     h += "</div>";
     body.innerHTML = h;
@@ -1792,7 +1813,7 @@
       }
     }
   }
-  window.SunsuLigarFactura = function (clave, onDone) {
+  window.SunsuLigarFactura = function (clave, onDone, prefac) {
     if (!clave) { toast2("No pude identificar el ticket", true); return; }
     if (document.getElementById("mctk-ligar-box")) return;
     var box = document.createElement("div");
@@ -1831,7 +1852,8 @@
       if (!ultimo || !ultimo.puede_confirmar) return;
       var btn = ev.currentTarget;
       btn.disabled = true;
-      Promise.resolve(window.api("tk_factura_ligar", { clave: clave, factura: ultimo.factura, confirmar: true })).then(function (r) {
+      var difCb = box.querySelector("[data-dif]");
+      Promise.resolve(window.api("tk_factura_ligar", { clave: clave, factura: ultimo.factura, confirmar: true, aplicar_diferencia: !!(difCb && difCb.checked && ultimo.diferencia) })).then(function (r) {
         if (!r || r.error) { toast2((r && r.error) || "No se pudo asociar", true); btn.disabled = false; return; }
         toast2(r.anterior ? "Factura cambiada a " + r.factura : "Factura " + r.factura + " asociada");
         cerrar(box);
@@ -1839,6 +1861,7 @@
         else if (window.MCTickets && typeof window.MCTickets.reload === "function") window.MCTickets.reload();
       }).catch(function (err) { toast2((err && err.message) || String(err), true); btn.disabled = false; });
     };
+    if (prefac) { inp.value = prefac; buscar(); }
     setTimeout(function () { try { inp.focus(); } catch (x) {} }, 30);
   };
 })();

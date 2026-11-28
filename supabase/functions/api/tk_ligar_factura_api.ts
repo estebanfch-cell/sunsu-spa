@@ -10,6 +10,9 @@ import { facturaNorm, fechaGye, namesMatch, type LinkCuadre } from "./migo_cuadr
 import { diasEntre, VENTANA_DIAS } from "./cuadre_ventana.ts";
 import { cuadreTrasTicket } from "./migo_cuadre_api.ts";
 import { totalValorTicket } from "./ticket_lista_card.ts";
+import { consultar } from "./query.ts";
+import { diferenciaPosible, aplicarDiferenciaMejora, canjeDelTicket } from "./canje_beta.ts";
+import { NOMBRE_DIFERENCIA_MEJORA } from "./migo_lineas.ts";
 
 const TOL = 0.05;
 const CONTACTO = /^(tel|fono|phone|correo|email|mail|direccion|dirección|address|ruc|cliente_ruc|cliente_email|cliente_telefono|cliente_direccion|docs_cliente|emails_cliente)$/i;
@@ -149,6 +152,47 @@ async function cargarTicket(ctx: Ctx, want: string): Promise<{ t: Row; cab?: Row
   return { t, cab, link };
 }
 
+function ymdMas(ymd: string, d: number): string {
+  const x = new Date(ymd + "T12:00:00Z");
+  x.setUTCDate(x.getUTCDate() + d);
+  return x.toISOString().slice(0, 10);
+}
+
+/** TK2033: facturas Migo de la MISMA clienta, ±3 días del ticket, que aún no están asociadas a otro ticket. Solo si el ticket no tiene factura. Sin datos de contacto. */
+export async function facturasSugeridas(ctx: Ctx, t: Row, cab: Row | undefined): Promise<Row[]> {
+  try {
+    if (facturaDe(t, cab, undefined)) return [];
+    if (t.anulado === true || (t.orig && typeof t.orig === "object" && (t.orig as Row).anulado === true)) return [];
+    const f0 = fechaTicket(t), nom = nombreTicket(t);
+    if (!f0 || !nom) return [];
+    const r = await consultar(ctx.db, "beta_migo_facturas_vivo", {
+      filtros: [{ col: "fecha", op: "gte", val: ymdMas(f0, -VENTANA_DIAS) }, { col: "fecha", op: "lte", val: ymdMas(f0, VENTANA_DIAS) }],
+      limite: 400,
+    });
+    const cand = (r.rows || []) as Row[];
+    const mias = cand.filter((x) => namesMatch(nom, x.cliente) >= 2 && Math.abs(diasEntre(f0, s(x.fecha).slice(0, 10))) <= VENTANA_DIAS);
+    if (!mias.length) return [];
+    const facs = mias.map((x) => facturaNorm(x.factura)).filter(Boolean) as string[];
+    const tomadas = new Set<string>();
+    try {
+      const bs = await consultar(ctx.db, "beta_migo_borradores", { filtros: [{ col: "factura", op: "in", val: facs }], limite: 400 });
+      for (const b of (bs.rows || []) as Row[]) if (s(b.ticket_clave) || n(b.ticket_id) || s(b.estado) === "vinculado") tomadas.add(facturaNorm(b.factura) || "");
+    } catch { /* sin borradores */ }
+    try {
+      const ls = await consultar(ctx.db, "beta_cuadre_link", { filtros: [{ col: "factura", op: "in", val: facs }], limite: 400 });
+      for (const L of (ls.rows || []) as Row[]) if (n(L.ticket_id) !== n(t.id)) tomadas.add(facturaNorm(L.factura) || "");
+    } catch { /* sin vínculos */ }
+    return mias.filter((x) => !tomadas.has(facturaNorm(x.factura) || ""))
+      .sort((a, b) => Math.abs(diasEntre(f0, s(a.fecha).slice(0, 10))) - Math.abs(diasEntre(f0, s(b.fecha).slice(0, 10))))
+      .slice(0, 5)
+      .map((x) => sinContacto({
+        factura: facturaNorm(x.factura), fecha: s(x.fecha).slice(0, 10), cliente: s(x.cliente), total: money(n(x.total)),
+        forma: s(x.forma || (Array.isArray(x.formas_pago) && x.formas_pago[0] ? (x.formas_pago[0] as Row).forma : "")),
+        dias: diasEntre(f0, s(x.fecha).slice(0, 10)),
+      }));
+  } catch { return []; }
+}
+
 async function preview(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
   const gate0 = esVisor(ses.rol) ? { error: "Esta cuenta solo puede consultar clientas y citas" } : null;
   if (gate0) return gate0;
@@ -201,6 +245,15 @@ async function preview(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
   if (otros.length && cerca(suma, totFac)) avisos.push("Esta factura ya cubre " + otros.map((x) => s(x.clave)).join(" + ") + ". Si confirmas, se suma este ticket (total $" + suma.toFixed(2) + ")");
   if (actual && actual !== fac) avisos.push("Este ticket hoy está asociado a " + actual + ". Si confirmas, se cambia por " + fac);
   if (actual === fac) avisos.push("Este ticket ya está asociado a " + fac);
+  // TK2033: ticket de canje de paquete + factura con el mismo facial cobrado: el admin puede agregar la «Diferencia por mejora».
+  let diferencia: Row | null = null;
+  if (esAdmin(ses.rol) && actual !== fac) {
+    const lin = (await todas(ctx, "beta_ticket_lineas")).filter((l) => s(l.ticket_clave) === claveTicket(t));
+    const cj = await canjeDelTicket(ctx, t, claveTicket(t), lin);
+    if (cj && !lin.some((l) => s(l.nombre) === NOMBRE_DIFERENCIA_MEJORA)) {
+      diferencia = diferenciaPosible({ canjeSku: s(cj.sku), totalTicket: totTk, totalFactura: totFac, lineasFactura: lineasPub(hit.vivo?.lineas || hit.borrador?.lineas) });
+    }
+  }
   const coinciden = {
     clienta: nom >= 2,
     monto_ticket: cerca(totTk, totFac),
@@ -225,6 +278,7 @@ async function preview(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
     avisos,
     ya_ligada: actual === fac,
     puede_confirmar: actual !== fac,
+    ...(diferencia ? { diferencia } : {}),
   });
 }
 
@@ -235,10 +289,24 @@ function estadoLink(diff: number): LinkCuadre["estado"] {
 }
 
 async function confirmar(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
-  const prevw = await preview(ctx, ses, p);
+  let prevw = await preview(ctx, ses, p);
   if (prevw.error) return prevw;
   if (prevw.ya_ligada) return { ok: true, ya_ligada: true, factura: prevw.factura, ticket_clave: (prevw.ticket as Row).clave, mensaje: "Este ticket ya está asociado a " + prevw.factura };
   if (!p.confirmar) return { error: "Confirma para asociar la factura" };
+  let difAplicada: Row | null = null;
+  if (p.aplicar_diferencia) {
+    if (!esAdmin(ses.rol)) return { error: "Solo administración agrega la diferencia por mejora (el personal usa «Solicitar cambio»)" };
+    const dif = prevw.diferencia as Row | undefined;
+    if (!dif) return { error: "No hay una diferencia por mejora que agregar a este ticket con esa factura" };
+    const { ticketPorClave } = await import("./tickets_beta_api.ts");
+    const r0 = await ticketPorClave(ctx, s((prevw.ticket as Row).clave));
+    if (!r0) return { error: "No encontré ese ticket" };
+    const x = await aplicarDiferenciaMejora(ctx, ses, r0, { sku: s(dif.sku), monto: n(dif.monto), factura: s(prevw.factura) });
+    if (x.error) return x;
+    difAplicada = { monto: n(dif.monto) };
+    prevw = await preview(ctx, ses, p);
+    if (prevw.error) return prevw;
+  }
   const loaded = await cargarTicket(ctx, s(p.clave || p.ticket_clave || p.ticket_id));
   if ("error" in loaded) return loaded;
   const { t, cab } = loaded;
@@ -294,6 +362,7 @@ async function confirmar(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
   return sinContacto({
     ok: true, ligado: true, factura: fac, ticket_clave: clave,
     anterior: anterior || null, avisos: prevw.avisos, coinciden: prevw.coinciden,
+    ...(difAplicada ? { diferencia_aplicada: difAplicada } : {}),
   });
 }
 

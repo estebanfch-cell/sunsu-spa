@@ -2,6 +2,7 @@
 import { esAdmin, normalizarRol } from "./permisos.ts";
 import { n, nombreEsAdmin, normNombre, s, type Row } from "./domain.ts";
 import type { Ctx, Ses } from "./lib.ts";
+import { asigDe } from "./borradores_asig.ts";
 
 export type StaffTk = { id: string; nombre: string; short: string; rol: string; etiqueta: string };
 
@@ -70,7 +71,7 @@ export function esNombreAdmin(nombre: string, staff: StaffTk[]): boolean {
 export function cosmPreferidaDeBorrador(b0: Row | null | undefined): string {
   if (!b0) return "";
   const d = (b0.datos && typeof b0.datos === "object" ? b0.datos : {}) as Row;
-  return s(d.cosmetologa) || s(b0.asignado_a) || s(d.completado_por) || s(d.atendido_por) || "";
+  return s(d.cosmetologa) || asigDe(b0) || s(d.completado_por) || s(d.atendido_por) || "";
 }
 
 /** Al crear un ticket: si un admin envía un borrador de una chica y el payload trae al admin (front viejo), se queda la chica.
