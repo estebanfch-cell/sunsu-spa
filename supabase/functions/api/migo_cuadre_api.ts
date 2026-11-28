@@ -502,6 +502,17 @@ export async function cuadreTrasTicket(ctx: Ctx, actor: string): Promise<Row> {
   catch { return { ok: false, omitido: "cuadre" }; }
 }
 
+/**
+ * 28/11 (Emilia: «envío un ticket y tiene que enviar enseguida»): el cuadre completo tardaba ~34 s DENTRO del envío
+ * (TK-SO-2037). Ahora corre en segundo plano y uno a la vez; en tests (sin EdgeRuntime) sigue en línea.
+ */
+export async function cuadreEnFondo(ctx: Ctx, actor: string): Promise<Row> {
+  const { hayFondo, enFondoUnico } = await import("./fondo.ts");
+  if (!hayFondo()) return await cuadreTrasTicket(ctx, actor);
+  void enFondoUnico("cuadre", () => cuadreTrasTicket(ctx, actor));
+  return { ok: true, en_fondo: true };
+}
+
 
 async function adjuntarPdfsMigo(ctx: Ctx, actor: string, raw: unknown): Promise<Row> {
   const items = Array.isArray(raw) ? raw as Row[] : [];

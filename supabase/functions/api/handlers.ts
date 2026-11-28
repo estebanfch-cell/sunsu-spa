@@ -863,7 +863,57 @@ async function abrirSesion(ctx: Ctx, u: R): Promise<R> {
   };
 }
 
+/** Respuesta de un envío repetido (mismo idem): igual que un alta buena, para que la app siga (generador de la gift, etc.). */
+function respuestaTicketRepetido(prev: R): R {
+  const num = s(prev.so_num) || s(prev.beta_num);
+  const cods = codigosVentaGift(prev.venta_gift);
+  return {
+    ok: true, repetido: true, ticket: s(prev.beta_num) || num, so_num: s(prev.so_num), beta_num: s(prev.beta_num), id: prev.id,
+    gc_venta: cods.length ? cods.map((c) => ({ codigo: c, accion: "vinculada" })) : undefined,
+    mensaje: "Este ticket ya quedó guardado (" + num + ").",
+  };
+}
+
+/**
+ * 28/11 (TK-SO-2037): en el reintento la app registró otro código (26-188) antes de enviar y el servidor devolvió
+ * «ya se envió»; esa gift quedó vendida sin ticket. Si el envío repetido trae códigos que el ticket original no tiene,
+ * y esas gifts se registraron hoy a la misma persona sin ticket, se liberan (vuelven a quedar en blanco).
+ */
+async function liberarGiftsDeReintento(ctx: Ctx, ses: Ses, p: R, dup: R): Promise<string[]> {
+  const nuevos = codigosVentaGift(p.colS);
+  if (!nuevos.length || ctx.db.prueba) return [];
+  const delTicket = new Set(codigosVentaGift(dup.venta_gift));
+  const sobran = nuevos.filter((c) => !delTicket.has(c));
+  if (!sobran.length) return [];
+  const ec = ecuadorParts(ctx.now);
+  const out: string[] = [];
+  const rows = await ctx.db.all("gift_cards").catch(() => [] as R[]);
+  for (const c of sobran) {
+    const g = rows.find((r) => !r.borrado_at && s(r.origin) !== "test" && normCodGc(r.codigo_gc) === c);
+    if (!g || !vendidaGc(g)) continue;
+    const go = g.orig && typeof g.orig === "object" ? g.orig as R : {};
+    if (s(go.ticket_venta) || g.usado === true || s(g.fecha_uso)) continue;
+    if (n(g.dia) !== ec.d || n(g.mes) !== ec.m || n(g.ano) !== ec.y) continue;
+    if (!mismoComprador(g, s(p.cedula), s(p.nombre), s(p.apellido))) continue;
+    const orig: R = { ...go }; delete orig.facial;
+    await ctx.db.write(actorOf(ses), "gift_cards", "update", g.id != null ? { id: g.id } : { sheet_row: g.sheet_row }, {
+      dia: null, mes: null, ano: null, cedula_comprador: null, nombre_comprador: null, apellido_comprador: null,
+      sku: null, notas: null, valor: null, orig,
+    });
+    out.push(s(g.codigo_gc));
+  }
+  return out;
+}
+
 export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
+  // 28/11: el mismo envío (misma llave idem de la app) nunca crea dos tickets; se devuelve el que ya quedó.
+  const idem = s(p.idem).trim().slice(0, 80);
+  if (idem) {
+    try {
+      const prev = (await consultar(ctx.db, "tickets", { filtros: [{ col: "orig->>idem", op: "eq", val: idem }], limite: 1 })).rows[0];
+      if (prev && !prev.borrado_at) return respuestaTicketRepetido(prev);
+    } catch { /* sin índice o vista de prueba: sigue el alta normal */ }
+  }
   // Staff Enviar (Agenda o Nuevo ticket) crea el ticket. Si hay factura Migo,
   // se vincula; no se traga el alta dejándola solo «pendiente de aprobar».
   if (s(p.vincular_borrador) && !esAdmin(ses.rol)) {
@@ -908,8 +958,13 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
       const dup = ticketRecienCreado(rec, p, ctx.now);
       if (dup) {
         const num = s(dup.so_num) || s(dup.beta_num);
+        let liberadas: string[] = [];
+        try { liberadas = await liberarGiftsDeReintento(ctx, ses, p, dup); } catch { liberadas = []; }
+        const codsDup = codigosVentaGift(dup.venta_gift);
         return {
           ok: true, duplicado: true, ticket: num, so_num: s(dup.so_num), beta_num: s(dup.beta_num),
+          gc_venta: codsDup.length ? codsDup.map((c) => ({ codigo: c, accion: "vinculada" })) : undefined,
+          gc_liberadas: liberadas.length ? liberadas : undefined,
           mensaje: "Este ticket ya se envió hace un momento (" + num + "). No se creó otro.",
         };
       }
@@ -1033,6 +1088,7 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
   (base.orig as R).timestamp = ec.stamp;
   (base.orig as R).beta = true;
   (base.orig as R).so_num = soNum;
+  if (idem) (base.orig as R).idem = idem;
   (base.orig as R).creado_por = s(ses && (ses as { name?: string; nombre?: string }).name) || s(ses && (ses as { name?: string; nombre?: string }).nombre) || s(p.cosmetologa) || actor;
   if (ses && (ses as { uid?: string }).uid) (base.orig as R).creado_por_uid = s((ses as { uid?: string }).uid);
   base.so_num = soNum;
@@ -1049,7 +1105,17 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
       if (tot > 0) base.paquete = "SI, " + (idx + 1) + "/" + tot;
     }
   }
-  const saved = await ctx.db.write(actor, "tickets", "insert", {}, base);
+  let saved: R | null;
+  try {
+    saved = await ctx.db.write(actor, "tickets", "insert", {}, base);
+  } catch (e) {
+    // Dos envíos con la misma llave a la vez: el índice único deja pasar uno solo; el otro devuelve ese ticket.
+    if (idem && /duplicate|23505|unique/i.test(e instanceof Error ? e.message : String(e))) {
+      const prev = (await consultar(ctx.db, "tickets", { filtros: [{ col: "orig->>idem", op: "eq", val: idem }], limite: 1 })).rows[0];
+      if (prev) return respuestaTicketRepetido(prev);
+    }
+    throw e;
+  }
   const ticket = ident.beta_num;
   let ventaGc: { hechos: R[]; errores: string[] } = { hechos: [], errores: [] };
   if (saved) {
@@ -1077,7 +1143,10 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
       await enriquecerGiftsDePaquete(ctx, actor, slots, paqSaved);
     }
   }
-  await logAccion(ctx.db, actor, "TICKET", ticket);
+  {
+    const { enFondo } = await import("./fondo.ts");
+    await enFondo("log_ticket", () => logAccion(ctx.db, actor, "TICKET", ticket));
+  }
   if (facCli && saved) {
     try { const { completarClienteDeFactura } = await import("./cliente_factura.ts"); await completarClienteDeFactura(ctx, ses, facCli, saved, s(p.nombre), s(p.apellido)); } catch { /* el ticket ya quedó */ }
   }
@@ -1124,8 +1193,8 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
   } catch { /* el ticket ya quedó */ }
   // TK139: «¡plac!» — cuadre al instante y la factura sale de Borradores.
   try {
-    const { cuadreTrasTicket } = await import("./migo_cuadre_api.ts");
-    out.cuadre = await cuadreTrasTicket(ctx, actor);
+    const { cuadreEnFondo } = await import("./migo_cuadre_api.ts");
+    out.cuadre = await cuadreEnFondo(ctx, actor);
   } catch { /* el ticket ya quedó */ }
   try {
     const { programarRefrescoPreRol } = await import("./rol_admin_api.ts");
@@ -1941,8 +2010,8 @@ reg("editarTicket", "any", async (p, ctx, ses) => {
   await logAccion(ctx.db, actorOf(ses), "EDITAR TICKET", leerSerie(row, "so_num") || s(row.beta_num) || ("fila " + row.sheet_row));
   let cuadre: R | undefined;
   try {
-    const { cuadreTrasTicket } = await import("./migo_cuadre_api.ts");
-    cuadre = await cuadreTrasTicket(ctx, actorOf(ses));
+    const { cuadreEnFondo } = await import("./migo_cuadre_api.ts");
+    cuadre = await cuadreEnFondo(ctx, actorOf(ses));
   } catch { /* el ticket ya quedó */ }
   return { ok: true, estimado: patch.estimado, iva: orig.iva, so_num: leerSerie(row, "so_num"), cuadre };
 });

@@ -2548,6 +2548,7 @@ window.MCFmt = (function () {
   }
   return { id: id, tel: tel, resp: resp };
 })();
+const API_LIMITE_MS = { crearTicket: 25000, registrarGC: 20000 };
 async function api(accion, body = {}) {
   const solPrueba = !!state.vista && accion === "solicitud_crear" && !!state.vistaPrueba;
   if (state.vista && accion !== "ver_como" && !lecturaEnVista(accion) && !solPrueba) {
@@ -2558,15 +2559,24 @@ async function api(accion, body = {}) {
   const payload = { accion, _fmt: 1, ...body, ...(state.vista ? { preview_uid: state.vista.uid, preview: true } : {}), ...(solPrueba ? { prueba_vista: true } : {}) };
   if (state.token) payload.token = state.token;
   let res;
+  // 28/11: nunca más «Enviando…» infinito. Si la función no contesta a tiempo se corta y se avisa (el envío de
+  // tickets lleva llave idem y se reintenta solo sin duplicar).
+  const lim = API_LIMITE_MS[accion] || 90000;
+  const ctl = typeof AbortController === "function" ? new AbortController() : null;
+  const tmo = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, lim) : null;
   try {
     res = await fetch(API, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      ...(ctl ? { signal: ctl.signal } : {}),
     });
   } catch {
+    if (tmo) clearTimeout(tmo);
+    if (ctl && ctl.signal && ctl.signal.aborted) return { error: "La conexión tardó demasiado. Inténtalo de nuevo; no se duplica nada.", red: true, transitorio: true, timeout: true };
     return { error: "No hay conexión con la función api. Inténtalo de nuevo; tu sesión se conserva.", red: true, transitorio: true };
   }
+  if (tmo) clearTimeout(tmo);
   let data;
   try { data = await res.json(); } catch {
     const trans = !res || !res.ok || res.status >= 500;
@@ -9125,7 +9135,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-11-28-GCNAV"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-11-28-ENVIO"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
