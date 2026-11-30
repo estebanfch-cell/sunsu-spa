@@ -1,7 +1,7 @@
 // Cálculo del detalle de ticket de la beta (sin imports de handlers: lo usan la API y las comisiones).
 // Precios con IVA (como el PVP del catálogo). Total de línea = cantidad × precio − descuento de línea.
 // Total del ticket = Σ líneas − promo − descuento del ticket. Subtotal = total / 1.15; IVA = total − subtotal.
-import { IVA, PACK_X3, PACK_X6, facDigitosDe, facialSku, n, netoPaqueteReal, packSesiones, round2, s, skuCode, skuSunsu, type FacialLinea, type PaqueteLinea, type Row, type TicketIn } from "./domain.ts";
+import { IVA, PACK_X3, PACK_X6, facDigitosDe, facialSku, giftAddBackPaquete, giftNetoDeLinea, motivosPaqueteComision, n, netoPaqueteReal, packSesiones, round2, s, skuCode, skuSunsu, type FacialLinea, type PaqueteLinea, type PromoPaq, type Row, type TicketIn } from "./domain.ts";
 
 export const IVA_TK = 1.15;
 export interface LineaTk { id?: string; tipo: string; sku: string; nombre?: string; cantidad: number; precio_unit: number; descuento_tipo?: string | null; descuento_valor?: number; excluir_comision?: boolean; estimado?: boolean; canje?: boolean; cortesia?: boolean; promo?: string; paqueteSesion?: string; consumoInterno?: boolean; valorNominal?: number; gcCodigo?: string }
@@ -104,19 +104,24 @@ function mergeExtras(legacy: string | undefined, L: Row[]): string {
   }
   return out.join(" | ");
 }
-function netoPaqueteLinea(l: Row, cab: Row, tipo: "pack3" | "pack6"): number {
+function netoPaqueteLinea(l: Row, cab: Row, tipo: "pack3" | "pack6", fecha?: string): number {
   const cabNeto = tipo === "pack6" && cab.neto_pack6 != null && cab.neto_pack6 !== "" ? n(cab.neto_pack6)
     : (cab.neto_pack != null && cab.neto_pack !== "" ? n(cab.neto_pack) : 0);
+  const giftNeto = giftNetoDeLinea(l);
   return netoPaqueteReal({
     ventaNeta: l.venta_neta != null && l.venta_neta !== "" ? n(l.venta_neta) : null,
     totalLinea: n(l.total_linea) > 0 ? n(l.total_linea) : null,
     catalogoSubtotal: cabNeto > 0 ? cabNeto : null,
+    giftNeto,
+    fecha,
   });
 }
 
-/** Subtotal sin IVA de cada paquete facturado en Migo, indexado por dígitos de factura + SKU. */
-export function mapaSubtotalMigoPaquetes(facturas: Row[]): Map<string, Map<string, number>> {
-  const out = new Map<string, Map<string, number>>();
+export type MigoPaqNeto = { neto: number; descuento: number };
+
+/** Subtotal y descuento sin IVA de cada paquete facturado en Migo, indexado por dígitos de factura + SKU. */
+export function mapaMigoPaquetesDet(facturas: Row[]): Map<string, Map<string, MigoPaqNeto>> {
+  const out = new Map<string, Map<string, MigoPaqNeto>>();
   for (const f of facturas) {
     const dig = facDigitosDe({ datos: { factura: f.factura } });
     if (!dig) continue;
@@ -133,62 +138,102 @@ export function mapaSubtotalMigoPaquetes(facturas: Row[]): Map<string, Map<strin
       const sub = n(l.subtotal);
       const tot = n(l.total);
       const neto = sub > 0 ? round2(sub) : (tot > 0 ? round2(tot / IVA) : 0);
+      const desc = n(l.descuento ?? l.descuento_monto ?? l.desc);
       if (neto > 0 && full) {
-        porSku.set(full, neto);
+        const prev = porSku.get(full);
+        const next = { neto: round2((prev?.neto || 0) + neto), descuento: round2((prev?.descuento || 0) + desc) };
+        porSku.set(full, next);
         const corto = skuCode(full);
-        if (corto && corto !== full) porSku.set(corto, neto);
+        if (corto && corto !== full) porSku.set(corto, next);
       }
     }
   }
   return out;
 }
 
-function netoMigoDe(mapa: Map<string, Map<string, number>> | undefined, fac: string, texto: string): number {
-  if (!mapa || !fac) return 0;
-  const por = mapa.get(fac);
-  if (!por) return 0;
-  const sku = facialSku(texto) || skuSunsu(texto);
-  if (!sku) return 0;
-  return por.get(skuCode(sku)) || por.get(sku) || 0;
+/** Subtotal sin IVA de cada paquete facturado en Migo, indexado por dígitos de factura + SKU. */
+export function mapaSubtotalMigoPaquetes(facturas: Row[]): Map<string, Map<string, number>> {
+  const out = new Map<string, Map<string, number>>();
+  for (const [dig, porSku] of mapaMigoPaquetesDet(facturas)) {
+    const nums = new Map<string, number>();
+    for (const [k, v] of porSku) nums.set(k, v.neto);
+    out.set(dig, nums);
+  }
+  return out;
 }
 
-/** Si el ticket no tiene venta_neta, usa el subtotal real de la línea Migo (después de descuentos), nunca el total con IVA. */
+export type MigoMapa = Map<string, Map<string, number | MigoPaqNeto>>;
+
+function asMigo(v: number | MigoPaqNeto | undefined): MigoPaqNeto {
+  if (v == null) return { neto: 0, descuento: 0 };
+  if (typeof v === "number") return { neto: v, descuento: 0 };
+  return { neto: n(v.neto), descuento: n(v.descuento) };
+}
+
+function migoPaqDe(mapa: MigoMapa | undefined, fac: string, texto: string): MigoPaqNeto {
+  if (!mapa || !fac) return { neto: 0, descuento: 0 };
+  const por = mapa.get(fac);
+  if (!por) return { neto: 0, descuento: 0 };
+  const sku = facialSku(texto) || skuSunsu(texto);
+  if (!sku) return { neto: 0, descuento: 0 };
+  return asMigo(por.get(skuCode(sku)) || por.get(sku));
+}
+
+function netoMigoDe(mapa: Map<string, Map<string, number>> | MigoMapa | undefined, fac: string, texto: string): number {
+  return migoPaqDe(mapa as MigoMapa, fac, texto).neto;
+}
+
+/** Cruza el subtotal Migo (o la venta neta) y, desde el ciclo abierto, suma de vuelta el gift card si se registró como descuento. */
 export function aplicarNetosRealesPaquete<T extends TicketIn>(
   t: T,
   r: Row,
-  mapa: Map<string, Map<string, number>>,
+  mapa: MigoMapa,
   cab?: Row,
+  opts?: { promos?: PromoPaq[] },
 ): T {
   const fac = facDigitosDe({ fac_7: r.fac_7, orig: r.orig, datos: cab && cab.datos }) || facDigitosDe({ datos: { factura: cab && (cab.datos as Row || {}).factura } });
   if (!fac && !(t.paquetes && t.paquetes.length) && !t.pack3 && !t.pack6) return t;
   const out = { ...t, paquetes: t.paquetes ? t.paquetes.map((p) => ({ ...p })) : t.paquetes };
-  const fix = (texto: string, actual: number) => netoPaqueteReal({
-    ventaNeta: null,
-    migoSubtotal: netoMigoDe(mapa, fac, texto) || null,
-    catalogoSubtotal: actual > 0 ? actual : null,
-  });
-  // Si ya hay venta_neta en las líneas de paquete, no la pisamos (netoPaqueteReal la prioriza vía caller).
+  const fecha = s(out.fecha) || s(cab && cab.fecha);
+  const promoCab = s(cab && (cab.promo_nombre || cab.promo));
+  const enriquecer = (texto: string, actual: number, p?: PaqueteLinea): PaqueteLinea => {
+    const migo = migoPaqDe(mapa, fac, texto);
+    const giftNeto = n(p?.giftNeto);
+    // Si no hay Migo, p.neto ya viene de netoPaqueteLinea (con gift add-back). No volver a sumar el gift.
+    const neto = migo.neto > 0
+      ? netoPaqueteReal({
+        migoSubtotal: migo.neto,
+        catalogoSubtotal: actual > 0 ? actual : null,
+        giftNeto,
+        migoDescuento: migo.descuento,
+        fecha,
+      })
+      : (actual > 0 ? actual : netoPaqueteReal({ catalogoSubtotal: actual, giftNeto, fecha }));
+    const giftAdd = giftAddBackPaquete({ fecha, giftNeto, migoDescuento: migo.descuento, usedMigo: migo.neto > 0 });
+    const motivos = motivosPaqueteComision({
+      sku: facialSku(texto) || skuCode(texto) || texto,
+      fecha,
+      promoLinea: p?.promo,
+      promoCab,
+      migoDescuento: migo.descuento,
+      giftAdd,
+      promos: opts?.promos,
+    });
+    return { tipo: p?.tipo || ( /x?6/i.test(texto) ? "pack6" : "pack3"), texto, neto, giftNeto, promo: p?.promo, motivos };
+  };
+  if ((!out.paquetes || !out.paquetes.length) && (out.pack3 || out.pack6)) {
+    const built: PaqueteLinea[] = [];
+    if (out.pack3) built.push({ tipo: "pack3", texto: s(out.pack3), neto: n(out.netoPack) });
+    if (out.pack6) built.push({ tipo: "pack6", texto: s(out.pack6), neto: n(out.netoPack6) || n(out.netoPack) });
+    out.paquetes = built;
+  }
   if (out.paquetes && out.paquetes.length) {
-    out.paquetes = out.paquetes.map((p) => ({
-      ...p,
-      neto: netoPaqueteReal({
-        migoSubtotal: netoMigoDe(mapa, fac, p.texto) || null,
-        catalogoSubtotal: n(p.neto) > 0 ? n(p.neto) : null,
-      }),
-    }));
+    out.paquetes = out.paquetes.map((p) => enriquecer(p.texto, n(p.neto), p));
     const p3 = out.paquetes.filter((p) => p.tipo === "pack3");
     const p6 = out.paquetes.filter((p) => p.tipo === "pack6");
     if (p3[0]) out.netoPack = p3[0].neto;
     if (p6[0]) out.netoPack6 = p6[0].neto;
     return out;
-  }
-  if (out.pack3) {
-    const n1 = fix(s(out.pack3), n(out.netoPack));
-    if (n1 > 0) out.netoPack = n1;
-  }
-  if (out.pack6) {
-    const n2 = fix(s(out.pack6), n(out.netoPack6) || n(out.netoPack));
-    if (n2 > 0) out.netoPack6 = n2;
   }
   return out;
 }
@@ -205,11 +250,19 @@ function tipoPackDe(l: Row): "pack3" | "pack6" {
   const sku = skuSunsu(l.sku, l.nombre);
   return packSesiones(sku, s(l.nombre)) >= 6 ? "pack6" : "pack3";
 }
-function paquetesDeLineas(L: Row[], cab: Row): PaqueteLinea[] {
+function paquetesDeLineas(L: Row[], cab: Row, fecha?: string): PaqueteLinea[] {
   const out: PaqueteLinea[] = [];
+  const dia = fecha || s(cab.fecha);
   for (const l of L.filter((x) => s(x.tipo) === "paquete" && x.excluir_comision !== true)) {
     const tipo = tipoPackDe(l);
-    out.push({ tipo, texto: (skuSunsu(l.sku, l.nombre) + " " + s(l.nombre)).trim(), neto: netoPaqueteLinea(l, cab, tipo) });
+    const promo = s(l.promo || l.promo_nombre) || undefined;
+    out.push({
+      tipo,
+      texto: (skuSunsu(l.sku, l.nombre) + " " + s(l.nombre)).trim(),
+      neto: netoPaqueteLinea(l, cab, tipo, dia),
+      giftNeto: giftNetoDeLinea(l) || undefined,
+      promo,
+    });
   }
   return out;
 }
@@ -250,7 +303,7 @@ export function overlayComision<T extends { productos: { sku: string; qty: numbe
     }
   } else if (L.some((l) => s(l.tipo) === "facial" && l.excluir_comision === true)) out.exclFacial = true;
   if (hayPaq) {
-    const pks = paquetesDeLineas(L, cab);
+    const pks = paquetesDeLineas(L, cab, s((out as { fecha?: string }).fecha) || s(cab.fecha));
     out.paquetes = pks;
     if (!pks.length) out.exclPaquete = true;
     else {

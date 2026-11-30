@@ -15,7 +15,7 @@ import {
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const file = (p: string) => readFileSync(join(root, p), "utf8");
-const CACHE = "sunsu-2026-11-28-VOUCHER3046";
+const CACHE = "sunsu-2026-11-30-PAQGC";
 
 function ctx(db: MemoryDb, rol = "admin", uid = "emi", name = "Emi") {
   const token = "t-" + uid;

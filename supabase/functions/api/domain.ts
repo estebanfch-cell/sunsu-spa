@@ -751,7 +751,7 @@ export const CFG_DEF: ComCfg = {
 };
 
 export interface FacialLinea { sku: string; cantidad: number }
-export interface PaqueteLinea { tipo: "pack3" | "pack6"; texto: string; neto?: number }
+export interface PaqueteLinea { tipo: "pack3" | "pack6"; texto: string; neto?: number; giftNeto?: number; promo?: string; motivos?: string[] }
 export interface TicketIn {
   fecha: string; cosm: string; cedula: string; facial: string;
   pack3: string; pack6: string; extras: string;
@@ -783,12 +783,12 @@ export function factorTk(t: { factor?: number } | null | undefined): number {
 }
 
 /** TK210: comisión de paquetes por tramo con factor por unidad. Cada paquete paga su marginal × factor. */
-export function comisionPaquetesTramoFactor(netos: number[], factores: number[], tramos: TramoPaquete[] = TRAMOS_PAQUETE): { monto: number; etiqueta: string } {
-  const base = comisionPaquetesTramo(netos.length, tramos, netos);
+export function comisionPaquetesTramoFactor(netos: number[], factores: number[], tramos: TramoPaquete[] = TRAMOS_PAQUETE, ciclo?: string): { monto: number; etiqueta: string } {
+  const base = comisionPaquetesTramo(netos.length, tramos, netos, ciclo);
   if (!factores.some((f) => f < 1)) return base;
   let monto = 0;
   for (let i = 0; i < netos.length; i++) {
-    const marg = comisionPaquetesTramo(i + 1, tramos, netos).monto - (i ? comisionPaquetesTramo(i, tramos, netos).monto : 0);
+    const marg = comisionPaquetesTramo(i + 1, tramos, netos, ciclo).monto - (i ? comisionPaquetesTramo(i, tramos, netos, ciclo).monto : 0);
     monto += marg * (factores[i] == null ? 1 : factores[i]);
   }
   return { monto: round2(monto), etiqueta: base.etiqueta };
@@ -815,22 +815,175 @@ export function tramosPorCiclo(ciclo: string): TramoPaquete[] {
   const base = c >= CICLO_TRAMOS_121520_DESDE ? TRAMOS_PAQUETE_121520 : TRAMOS_PAQUETE;
   return base.map((t) => ({ ...t }));
 }
+/** Desde este ciclo (el abierto 26-nov-2026) un pago con gift card no baja la base de comisión del paquete, y el % se paga al centavo. Los ciclos cerrados no cambian. */
+export const CICLO_GIFT_NO_BAJA_PAQ = "2026-11-26";
+export const CICLO_PAQ_CENTAVOS_DESDE = "2026-11-26";
+
+export function esPromoGiftCard(promo: unknown): boolean {
+  return /gift\s*card/i.test(s(promo));
+}
+
+export function giftNetoDeMonto(descuentoConIva: number): number {
+  const d = n(descuentoConIva);
+  return d > 0 ? round2(d / IVA) : 0;
+}
+
+export function giftNetoDeLinea(l: Row): number {
+  if (!esPromoGiftCard(l.promo ?? l.promo_nombre)) return 0;
+  return giftNetoDeMonto(n(l.descuento_monto ?? l.descuento));
+}
+
+function montosCercanos(a: number, b: number): boolean {
+  const x = Math.abs(n(a) - n(b));
+  if (!(x > 0)) return true;
+  return x <= Math.max(2, 0.05 * Math.max(n(a), n(b), 1));
+}
+
+/** Cuánto devolver a la base neta cuando el gift card se registró como descuento. 0 en ciclos cerrados. */
+export function giftAddBackPaquete(opts: {
+  fecha?: string | null;
+  giftNeto?: number | null;
+  migoDescuento?: number | null;
+  usedMigo?: boolean;
+}): number {
+  const dia = s(opts.fecha).slice(0, 10);
+  if (!dia || dia < CICLO_GIFT_NO_BAJA_PAQ) return 0;
+  const gc = n(opts.giftNeto);
+  if (!(gc > 0)) return 0;
+  if (opts.usedMigo) {
+    const d = n(opts.migoDescuento);
+    if (!(d > 0)) return 0;
+    if (montosCercanos(d, gc)) return round2(d);
+    return round2(Math.min(d, gc));
+  }
+  return round2(gc);
+}
+
 /**
- * Base del % de paquetes: subtotal real sin IVA, después de descuentos o ajustes (nunca el total con IVA).
- * Orden: venta neta ya guardada, subtotal de la línea Migo, total de línea / IVA, y solo al final el subtotal de catálogo.
+ * Base del % de paquetes: subtotal real sin IVA, después de descuentos comerciales (nunca el total con IVA).
+ * Orden: subtotal Migo, venta neta ya guardada, total de línea / IVA, y solo al final el subtotal de catálogo.
+ * Desde el ciclo 26-nov-2026 un gift card (pago, no promo) no baja esta base: si Migo o la venta neta ya lo restaron, se suma de vuelta.
  */
 export function netoPaqueteReal(opts: {
   ventaNeta?: number | null;
   migoSubtotal?: number | null;
   totalLinea?: number | null;
   catalogoSubtotal?: number | null;
+  giftNeto?: number | null;
+  migoDescuento?: number | null;
+  fecha?: string | null;
 }): number {
-  // Migo primero: refleja el subtotal cobrado, incluso si el descuento se aplicó después del ticket.
-  if (n(opts.migoSubtotal) > 0) return round2(n(opts.migoSubtotal));
-  if (opts.ventaNeta != null) return round2(Math.max(0, n(opts.ventaNeta)));
-  if (n(opts.totalLinea) > 0) return round2(n(opts.totalLinea) / IVA);
-  if (n(opts.catalogoSubtotal) > 0) return round2(n(opts.catalogoSubtotal));
-  return 0;
+  const usedMigo = n(opts.migoSubtotal) > 0;
+  const usedVenta = !usedMigo && opts.ventaNeta != null;
+  const usedLinea = !usedMigo && !usedVenta && n(opts.totalLinea) > 0;
+  let base = 0;
+  if (usedMigo) base = round2(n(opts.migoSubtotal));
+  else if (usedVenta) base = round2(Math.max(0, n(opts.ventaNeta)));
+  else if (usedLinea) base = round2(n(opts.totalLinea) / IVA);
+  else if (n(opts.catalogoSubtotal) > 0) return round2(n(opts.catalogoSubtotal));
+  else return 0;
+  const add = giftAddBackPaquete({
+    fecha: opts.fecha,
+    giftNeto: opts.giftNeto,
+    migoDescuento: opts.migoDescuento,
+    usedMigo,
+  });
+  return round2(base + add);
+}
+
+export type PromoPaq = {
+  nombre?: string;
+  grupo?: string;
+  codigos?: unknown;
+  codigo?: unknown;
+  valor?: number;
+  tipo?: string;
+  desde?: string;
+  hasta?: string;
+  activa?: unknown;
+};
+
+export function promoPaqAplica(p: PromoPaq, sku: string, fecha: string): boolean {
+  const act = s(p.activa);
+  if (p.activa === false || act.toUpperCase() === "NO") return false;
+  const dia = s(fecha).slice(0, 10);
+  const desde = s(p.desde).slice(0, 10);
+  const hasta = s(p.hasta).slice(0, 10);
+  if (desde && dia && dia < desde) return false;
+  if (hasta && dia && dia > hasta) return false;
+  const raw = Array.isArray(p.codigos) ? (p.codigos as unknown[]).map((c) => s(c)).join(",") : (s(p.codigos) || s(p.codigo));
+  const codes = raw.split(/[,;|]/).map((c) => skuCode(c)).filter(Boolean);
+  const want = skuCode(sku);
+  if (!want || !codes.length) return false;
+  return codes.includes(want);
+}
+
+function etiquetaMotivoPromo(p: PromoPaq): string {
+  const grupo = s(p.grupo).trim();
+  const tipo = s(p.tipo);
+  const valor = n(p.valor);
+  const esPct = tipo === "%" || tipo === "pct" || (!tipo && valor > 0 && valor <= 100);
+  const pct = esPct && valor > 0 ? `${String(round2(valor)).replace(/\.0$/, "")}%` : "";
+  const fuente = `${grupo} ${s(p.nombre)}`;
+  if (/black\s*friday/i.test(fuente)) return pct ? `Black Friday ${pct}` : "Black Friday";
+  const nom = s(p.nombre).split("·")[0].trim();
+  if (pct && nom) return `${nom} ${pct}`;
+  if (pct) return `Promo ${pct}`;
+  return nom;
+}
+
+export function motivosPaqueteComision(opts: {
+  sku?: string;
+  fecha?: string;
+  promoLinea?: string | null;
+  promoCab?: string | null;
+  migoDescuento?: number | null;
+  giftAdd?: number | null;
+  promos?: PromoPaq[];
+}): string[] {
+  const out: string[] = [];
+  const comercial = Math.max(0, round2(n(opts.migoDescuento) - n(opts.giftAdd)));
+  const hits = (opts.promos || []).filter((p) => promoPaqAplica(p, s(opts.sku), s(opts.fecha)));
+  for (const p of hits) {
+    const et = etiquetaMotivoPromo(p);
+    if (et && !out.includes(et)) out.push(et);
+  }
+  for (const raw of [s(opts.promoLinea), s(opts.promoCab)]) {
+    if (!raw || esPromoGiftCard(raw)) continue;
+    if (/black\s*friday/i.test(raw)) {
+      const m = raw.match(/(\d+(?:[.,]\d+)?)\s*%/);
+      const et = m ? `Black Friday ${m[1].replace(",", ".")}%` : "Black Friday";
+      if (!out.some((x) => /black\s*friday/i.test(x))) out.unshift(et);
+    }
+  }
+  if (!out.length && comercial > 0.009) out.push("descuento comercial");
+  return out;
+}
+
+export function notaPaqueteComision(pct: number, neto: number, motivos?: string[]): string {
+  const p = n(pct);
+  const pctTxt = Number.isInteger(p) ? String(p) : String(round2(p));
+  const base = `${pctTxt}% de $${round2(n(neto)).toFixed(2)}`;
+  const mot = (motivos || []).filter(Boolean).join(" · ");
+  return mot ? `${base} · ${mot}` : base;
+}
+
+/** Puntos porcentuales del tramo en el que cae esa unidad (0.05 → 5). */
+export function pctTramoDe(unidad: number, tramos: TramoPaquete[]): number {
+  const tarifas = normalizarTramos(tramos);
+  const u = Math.max(1, Math.floor(Number(unidad) || 0));
+  const tier = tarifas.find((x) => u >= x.desde && u <= x.hasta) || tarifas[tarifas.length - 1];
+  if (!tier || tier.modo !== "pct") return 0;
+  const v = n(tier.valor);
+  return v > 1 ? v : round2(v * 100);
+}
+
+/** Comisión de un paquete: ciclos cerrados, piso al dólar; desde 26-nov-2026, el % exacto al centavo (half-up). */
+export function comisionPaqueteMonto(neto: number, pct: number, ciclo?: string): number {
+  const bruto = n(pct) * n(neto);
+  const dia = s(ciclo).slice(0, 10);
+  if (dia && dia >= CICLO_PAQ_CENTAVOS_DESDE) return round2(bruto);
+  return Math.floor(round2(bruto) + 1e-9);
 }
 /** Nº de factura del ticket (fac_7, # FAC o datos.factura), solo dígitos, para cruzar con Migo. */
 export function facDigitosDe(r: { fac_7?: unknown; orig?: unknown; datos?: unknown } | null | undefined): string {
@@ -946,6 +1099,9 @@ export function paquetesDeTicket(t: Pick<TicketIn, "pack3" | "pack6" | "netoPack
       tipo: p.tipo === "pack6" ? "pack6" as const : "pack3" as const,
       texto: s(p.texto),
       neto: Number(p.neto) || 0,
+      giftNeto: p.giftNeto,
+      promo: p.promo,
+      motivos: p.motivos,
     }));
   }
   const out: PaqueteLinea[] = [];
@@ -986,8 +1142,8 @@ function etiquetaTramo(u: number, tier: TramoPaquete | undefined): string {
   return tier.modo === "pct" ? `${rango} · ${Math.round(tier.valor * 1000) / 10}%` : `${rango} · $${tier.valor}`;
 }
 
-/** Tramos desde el ciclo que abre el 2026-10-26. Cada paquete, x3 o x6, es 1 unidad y paga el % de su neto, redondeado hacia abajo. */
-export function comisionPaquetesTramo(unidades: number, tramos: TramoPaquete[] = TRAMOS_PAQUETE, netos: number[] = []): { monto: number; etiqueta: string } {
+/** Tramos desde el ciclo que abre el 2026-10-26. Cada paquete, x3 o x6, es 1 unidad y paga el % de su neto. Ciclos cerrados: piso al dólar. Desde 26-nov-2026: al centavo (half-up). */
+export function comisionPaquetesTramo(unidades: number, tramos: TramoPaquete[] = TRAMOS_PAQUETE, netos: number[] = [], ciclo?: string): { monto: number; etiqueta: string } {
   const u = Math.max(0, Math.floor(Number(unidades) || 0));
   const tarifas = normalizarTramos(tramos);
   let monto = 0;
@@ -998,14 +1154,14 @@ export function comisionPaquetesTramo(unidades: number, tramos: TramoPaquete[] =
     ultimo = tier;
     if (tier.modo === "pct") {
       const neto = netos[i - 1] != null ? netos[i - 1] : (netos.length ? netos[netos.length - 1] : 0);
-      monto += Math.floor(round2(tier.valor * (neto || 0)) + 1e-9);
+      monto += comisionPaqueteMonto(neto || 0, tier.valor, ciclo);
     } else monto += tier.valor;
   }
   return { monto: round2(monto), etiqueta: etiquetaTramo(u, ultimo) };
 }
 
 /** Cuántos paquetes caen en cada tramo y cuánto suman. Con factores (TK210), la suma es la de comisionPaquetesTramoFactor; si no, la de comisionPaquetesTramo. */
-export function desglosePaquetesTramo(unidades: number, tramos: TramoPaquete[] = TRAMOS_PAQUETE, netos: number[] = [], factores: number[] = []): { desde: number; hasta: number; pct: number | null; n: number; monto: number }[] {
+export function desglosePaquetesTramo(unidades: number, tramos: TramoPaquete[] = TRAMOS_PAQUETE, netos: number[] = [], factores: number[] = [], ciclo?: string): { desde: number; hasta: number; pct: number | null; n: number; monto: number }[] {
   const u = Math.max(0, Math.floor(Number(unidades) || 0));
   const tarifas = normalizarTramos(tramos);
   const orden: { desde: number; hasta: number; modo: "fijo" | "pct"; valor: number; n: number; monto: number }[] = [];
@@ -1023,7 +1179,7 @@ export function desglosePaquetesTramo(unidades: number, tramos: TramoPaquete[] =
     let add = 0;
     if (tier.modo === "pct") {
       const neto = netos[i - 1] != null ? netos[i - 1] : (netos.length ? netos[netos.length - 1] : 0);
-      add = Math.floor(round2(tier.valor * (neto || 0)) + 1e-9);
+      add = comisionPaqueteMonto(neto || 0, tier.valor, ciclo);
     } else add = tier.valor;
     const fx = factores[i - 1] == null ? 1 : factores[i - 1];
     b.monto += add * fx;
@@ -1036,8 +1192,8 @@ export function desglosePaquetesTramo(unidades: number, tramos: TramoPaquete[] =
     monto: round2(b.monto),
   }));
   const objetivo = factores.some((f) => f < 1)
-    ? comisionPaquetesTramoFactor(netos.slice(0, u), factores.slice(0, u), tarifas).monto
-    : comisionPaquetesTramo(u, tarifas, netos).monto;
+    ? comisionPaquetesTramoFactor(netos.slice(0, u), factores.slice(0, u), tarifas, ciclo).monto
+    : comisionPaquetesTramo(u, tarifas, netos, ciclo).monto;
   const suma = round2(out.reduce((a, t) => a + t.monto, 0));
   if (out.length && suma !== objetivo) out[out.length - 1].monto = round2(out[out.length - 1].monto + (objetivo - suma));
   return out;
@@ -1254,12 +1410,12 @@ export function calcularCiclo(
       nivel = "N8";
       premio = BONO_N8;
     } else if (regimen === "tramo") {
-      const tramo = comisionPaquetesTramo(es ? r.paquetes : 0, tarifas, es ? r.netos : []);
+      const tramo = comisionPaquetesTramo(es ? r.paquetes : 0, tarifas, es ? r.netos : [], ciclo);
       nivel = es ? tramo.etiqueta : "—";
       premio = es ? tramo.monto : 0;
       // TK210: un paquete de un ticket subido tarde paga el 50% de su marginal (sigue contando para el tramo).
       if (es && r.factores.some((f) => f < 1)) {
-        const conFx = comisionPaquetesTramoFactor(r.netos, r.factores, tarifas).monto;
+        const conFx = comisionPaquetesTramoFactor(r.netos, r.factores, tarifas, ciclo).monto;
         tardePaquetes = round2(premio - conFx);
         premio = conFx;
       }

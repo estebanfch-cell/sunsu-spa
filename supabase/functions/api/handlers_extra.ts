@@ -260,14 +260,16 @@ export async function comisionesDeTablas(ctx: Ctx, nombreApp: string, anio: numb
   try { await asegurarSnapshots(ctx.db, "sistema-tk114", false, rowsTk, claveTk); } catch { /* ok */ }
   const snaps = await snapsPorClave(ctx.db);
   const factVivo = await ctx.db.all("beta_migo_facturas_vivo").catch(() => [] as R[]);
-  const mapaMigo = ovMod.mapaSubtotalMigoPaquetes(factVivo);
+  const mapaMigo = ovMod.mapaMigoPaquetesDet(factVivo);
   const cabs = await ctx.db.all("beta_tickets").catch(() => [] as R[]);
   const cabBy = new Map(cabs.map((c) => [s(c.clave), c]));
+  const promos = await ctx.db.all("promos").catch(() => [] as R[]);
   const tks = rowsTk.map((r) => ovMod.aplicarNetosRealesPaquete(
     aplicarSnapsATicket(ovb(r, ticketIn(r, cmap0)), snaps.get(claveTk(r))),
     r,
     mapaMigo,
     cabBy.get(claveTk(r)),
+    { promos },
   ));
   const key = normNombre(nombreApp).split(" ")[0] || normNombre(nombreApp);
   const users = await ctx.db.all("usuarios");
