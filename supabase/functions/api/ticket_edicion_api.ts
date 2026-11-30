@@ -5,7 +5,7 @@ import { leerFecha, FECHA_NO_ENTIENDO } from "./fecha_flexible.ts";
 import { esAdmin } from "./permisos.ts";
 import {
   USO_FIELDS, cedulasCompatibles, comisionFacialLinea, cicloInicio, marcaDePersona,
-  n, pagaComisionFacial, round2, s, skuCode, toCosmMark, type Row, ymdUtc,
+  n, pagaComisionFacial, round2, s, skuCode, toCosmMark, type Row, ymdUtc, aplicarAprendiz,
 } from "./domain.ts";
 import { actorOf, logAccion, type Ctx, type Ses } from "./lib.ts";
 import { catalogoTicket, guardarTodo, ticketPorClave, vistaTicket } from "./tickets_beta_api.ts";
@@ -386,15 +386,17 @@ export async function pedirEdicionTicket(p: Row, ctx: Ctx, ses: Ses): Promise<Ro
     const fechaTk = ymdUtc(r.timestamp) || ymdUtc(ctx.now);
     const cfgTk = (await cfgAplicada(ctx.db, cicloInicio(fechaTk))).cfg;
     const marcas = (await ctx.db.all("cosmetologas").catch(() => [] as Row[])).map(toCosmMark);
-    const paga = pagaComisionFacial(marcaDePersona(marcas, s(r.atendido_por)), fechaTk);
+    const markEd = marcaDePersona(marcas, s(r.atendido_por));
+    const paga = pagaComisionFacial(markEd, fechaTk);
+    const cicloTk = cicloInicio(fechaTk);
     const cat = await catalogoTicket(ctx, ses);
     const por = new Map(cat.map((c) => [skuCode(s(c.sku)), c]));
     const nets = ventaNetaLineas(lineas.map((l) => ({ total_linea: round2(l.cantidad * l.precio_unit) })), tot.total as number);
     lineas.forEach((l, i) => {
-      if (l.tipo === "facial") comDes += comisionFacialLinea({ sku: l.sku, nombre: l.nombre, cantidad: l.cantidad, excluir: false }, cfgTk, paga);
+      if (l.tipo === "facial") comDes += aplicarAprendiz(comisionFacialLinea({ sku: l.sku, nombre: l.nombre, cantidad: l.cantidad, excluir: false }, cfgTk, paga), markEd, fechaTk, cicloTk);
       else if (l.tipo === "producto") {
         const c = por.get(skuCode(l.sku));
-        comDes += comisionUnidad(nets[i] || 0, compraParaComision(c) * l.cantidad);
+        comDes += aplicarAprendiz(comisionUnidad(nets[i] || 0, compraParaComision(c) * l.cantidad), markEd, fechaTk, cicloTk);
       }
     });
     comDes = round2(comDes);
