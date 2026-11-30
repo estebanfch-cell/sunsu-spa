@@ -79,6 +79,8 @@
       ["es_cosmetologa", "Cuenta para paquetes (es cosmetóloga)"],
       ["comision_faciales", "💆 Gana comisión de faciales"],
       ["comision_faciales_desde", "Faciales desde"],
+      ["aprendiz", "Aprendiz de cosmetología"],
+      ["fecha_inicio_aprendiz", "Inicio como aprendiz"],
     ],
     acceso: [
       ["acceso", "Acceso"],

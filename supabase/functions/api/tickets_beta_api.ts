@@ -30,7 +30,7 @@ import { asegurarPaquetesVenta } from "./paquete_venta.ts";
 import { alertaCanje } from "./canje_linea.ts";
 import { avisosDuplicado } from "./ticket_idempotencia.ts";
 import { calcularTicket, claveDe, type LineaTk, type Promo } from "./ticket_beta.ts";
-import { cicloInicio, comisionFacialLinea, compraParaComision, marcaDePersona, pagaComisionFacial, toCosmMark } from "./domain.ts";
+import { cicloInicio, comisionFacialLinea, compraParaComision, marcaDePersona, pagaComisionFacial, toCosmMark, aplicarAprendiz } from "./domain.ts";
 import { canonStaff, esNombreAdmin, listaStaffActivo } from "./tickets_staff.ts";
 import { cfgAplicada } from "./comision_cfg.ts";
 import { snapProducto, ventaNetaLineas } from "./productos.ts";
@@ -656,8 +656,13 @@ async function guardar(ctx: Ctx, ses: Ses, r: Row, p: Row): Promise<Row> {
     const fechaTk = ymdUtc(r.timestamp) || ymdUtc(ctx.now);
     const cfgTk = (await cfgAplicada(ctx.db, cicloInicio(fechaTk))).cfg;
     const marcasTk = (await ctx.db.all("cosmetologas").catch(() => [] as Row[])).map(toCosmMark);
-    const paga = !exclC && pagaComisionFacial(marcaDePersona(marcasTk, s(r.atendido_por)), fechaTk);
-    calc.lineas.forEach((l, i) => { if (l.tipo === "facial") snaps[i] = { ...snaps[i], comision: comisionFacialLinea({ sku: l.sku, nombre: l.nombre, cantidad: l.cantidad, excluir: l.excluir_comision === true }, cfgTk, paga) }; });
+    const markTk = marcaDePersona(marcasTk, s(r.atendido_por));
+    const paga = !exclC && pagaComisionFacial(markTk, fechaTk);
+    const cicloTk = cicloInicio(fechaTk);
+    calc.lineas.forEach((l, i) => {
+      if (l.tipo === "facial") snaps[i] = { ...snaps[i], comision: aplicarAprendiz(comisionFacialLinea({ sku: l.sku, nombre: l.nombre, cantidad: l.cantidad, excluir: l.excluir_comision === true }, cfgTk, paga), markTk, fechaTk, cicloTk) };
+      else snaps[i] = { ...snaps[i], comision: aplicarAprendiz(n(snaps[i].comision), markTk, fechaTk, cicloTk) };
+    });
     const staffTk = await listaStaffActivo(ctx);
     if (esNombreAdmin(s(r.atendido_por), staffTk)) snaps.forEach((sn, i) => { snaps[i] = { ...sn, comision: 0 }; });
   } catch { /* sin config: queda en 0 como antes */ }

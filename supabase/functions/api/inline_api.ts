@@ -1264,10 +1264,21 @@ async function guardarMarcaCosm(ctx: Ctx, ses: Ses, id: string, nombre: string, 
   if (rawOn != null && s(rawOn) !== "") on = siMarca(rawOn, onPrevio);
   if (on && !onPrevio) desde = s(rawDesde).slice(0, 10) || ecuadorParts(ctx.now).ymd;
   else if (rawDesde != null) desde = s(rawDesde).slice(0, 10);
+  const aprPrevio = prev ? prev.aprendiz === true : false;
+  const iniPrevio = prev && prev.fecha_inicio_aprendiz ? s(prev.fecha_inicio_aprendiz).slice(0, 10) : "";
+  const rawApr = campos.aprendiz != null ? campos.aprendiz : campos.esAprendiz;
+  const rawIni = campos.fecha_inicio_aprendiz != null ? campos.fecha_inicio_aprendiz : campos.fechaInicioAprendiz;
+  let aprendiz = aprPrevio;
+  let fechaInicio = iniPrevio;
+  if (rawApr != null && s(rawApr) !== "") aprendiz = siMarca(rawApr, aprPrevio);
+  if (rawIni != null) fechaInicio = s(rawIni).slice(0, 10);
+  if (aprendiz && !fechaInicio) return { error: "La aprendiz necesita una fecha de inicio" };
+  if (!aprendiz) fechaInicio = fechaInicio || "";
   const row: Row = {
     id, nombre, patron: prev ? s(prev.patron) || patronDe(nombre) : patronDe(nombre),
     es_cosmetologa: es, activa: true,
     comision_faciales: on, comision_faciales_desde: desde || null,
+    aprendiz, fecha_inicio_aprendiz: aprendiz ? (fechaInicio || null) : null,
   };
   const saved = prev
     ? await ctx.db.write(actorOf(ses), "cosmetologas", "update", { id: prev.id }, row)
@@ -1277,9 +1288,12 @@ async function guardarMarcaCosm(ctx: Ctx, ses: Ses, id: string, nombre: string, 
     es_cosmetologa: prev.es_cosmetologa === true ? "sí" : "no",
     comision_faciales: prev.comision_faciales === false ? "no" : "sí",
     comision_faciales_desde: desdePrevio,
+    aprendiz: aprPrevio ? "sí" : "no",
+    fecha_inicio_aprendiz: iniPrevio,
   } : null;
   await anotar(ctx, ses, "cosmetologas", id, prev ? "UPDATE" : "INSERT", antes, {
     es_cosmetologa: es ? "sí" : "no", comision_faciales: on ? "sí" : "no", comision_faciales_desde: desde,
+    aprendiz: aprendiz ? "sí" : "no", fecha_inicio_aprendiz: fechaInicio,
   });
   return null;
 }
@@ -1355,7 +1369,7 @@ export async function guardarUsuarioCampos(ctx: Ctx, ses: Ses, fila: string, cam
     patch.bloqueado = siBloqueado(campos.bloqueado);
   }
   const rolFinal = s(patch.rol || row.rol || row.role);
-  const tocaMarca = rolCabina(rolFinal) || campos.es_cosmetologa != null || campos.comision_faciales != null || campos.comFaciales != null || campos.comision_faciales_desde != null;
+  const tocaMarca = rolCabina(rolFinal) || campos.es_cosmetologa != null || campos.comision_faciales != null || campos.comFaciales != null || campos.comision_faciales_desde != null || campos.aprendiz != null || campos.esAprendiz != null || campos.fecha_inicio_aprendiz != null || campos.fechaInicioAprendiz != null;
   if (campos.es_cosmetologa != null) patch.es_cosmetologa = siMarca(campos.es_cosmetologa, false);
   if (!Object.keys(patch).length && !tocaMarca) return { error: "Nada que guardar" };
   const antes = vistaUsuario(row);
