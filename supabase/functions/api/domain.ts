@@ -901,7 +901,15 @@ export type PromoPaq = {
   desde?: string;
   hasta?: string;
   activa?: unknown;
+  orig?: unknown;
 };
+
+function grupoDePromo(p: PromoPaq): string {
+  const g = s(p.grupo);
+  if (g) return g;
+  const orig = p.orig && typeof p.orig === "object" ? p.orig as Row : {};
+  return s(orig.GRUPO || orig.grupo);
+}
 
 export function promoPaqAplica(p: PromoPaq, sku: string, fecha: string): boolean {
   const act = s(p.activa);
@@ -919,7 +927,7 @@ export function promoPaqAplica(p: PromoPaq, sku: string, fecha: string): boolean
 }
 
 function etiquetaMotivoPromo(p: PromoPaq): string {
-  const grupo = s(p.grupo).trim();
+  const grupo = grupoDePromo(p).trim();
   const tipo = s(p.tipo);
   const valor = n(p.valor);
   const esPct = tipo === "%" || tipo === "pct" || (!tipo && valor > 0 && valor <= 100);

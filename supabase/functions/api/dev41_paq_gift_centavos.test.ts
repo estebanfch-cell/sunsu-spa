@@ -146,13 +146,13 @@ describe("gift card no baja la base y el % se paga al centavo (ciclo abierto)", 
     }]);
     const promos = [{
       nombre: "Ginseng x6 · 10% adicional",
-      grupo: "Black Friday",
       tipo: "%",
       valor: 10,
       codigos: "SUNSU-54",
       desde: "2026-11-17",
       hasta: "2026-12-15",
       activa: "SI",
+      orig: { GRUPO: "Black Friday", NOMBRE: "Ginseng x6 · 10% adicional" },
     }];
     const base: TicketIn = {
       fecha: "2026-11-27", cosm: "Andrea", cedula: "0101", facial: "",
