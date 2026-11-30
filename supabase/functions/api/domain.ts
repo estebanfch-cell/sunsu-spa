@@ -1025,6 +1025,9 @@ export interface CosmMark {
   /** false = los faciales de esta persona pagan $0. Ausente = sí cobra. */
   comFac?: boolean;
   comFacDesde?: string | null;
+  /** true = rampa de aprendiz (todas las comisiones, desde CICLO_APRENDIZ_DESDE). */
+  aprendiz?: boolean;
+  fechaInicioAprendiz?: string | null;
 }
 
 export function toCosmMark(r: Row): CosmMark {
@@ -1039,6 +1042,8 @@ export function toCosmMark(r: Row): CosmMark {
     hasta: r.hasta ? s(r.hasta) : null,
     comFac: r.comision_faciales === false || r.comFac === false ? false : true,
     comFacDesde: desdeFac || null,
+    aprendiz: r.aprendiz === true || r.aprendiz === "true" || r.aprendiz === "sí" || r.aprendiz === "si",
+    fechaInicioAprendiz: s(r.fecha_inicio_aprendiz || r.fechaInicioAprendiz).slice(0, 10) || null,
   };
 }
 
@@ -1072,6 +1077,112 @@ export function pagaComisionFacial(mark: Pick<CosmMark, "comFac" | "comFacDesde"
   if (desde && dia && dia < desde) return false;
   return true;
 }
+
+/** Emilia t1012u: desde el ciclo 26-nov-2026, una aprendiz cobra un % creciente por trimestres desde su fecha de inicio, durante 2 años. */
+export const CICLO_APRENDIZ_DESDE = "2026-11-26";
+export const PCTS_APRENDIZ = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1] as const;
+
+export function addMonthsYmd(ymd: string, months: number): string {
+  const m = String(ymd || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return "";
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  const last = new Date(Date.UTC(y, mo - 1 + months + 1, 0)).getUTCDate();
+  return ymdUtc(new Date(Date.UTC(y, mo - 1 + months, Math.min(d, last))));
+}
+
+/** Trimestre 1–8 de la rampa; 9 o más = 100% (igual que las demás cosmetólogas). */
+export function trimestreAprendiz(inicio: string, fecha: string): number {
+  const ini = s(inicio).slice(0, 10);
+  const dia = s(fecha).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ini) || !/^\d{4}-\d{2}-\d{2}$/.test(dia)) return 1;
+  if (dia < ini) return 1;
+  if (dia >= addMonthsYmd(ini, 24)) return 9;
+  let q = 1;
+  while (q < 8 && dia >= addMonthsYmd(ini, q * 3)) q++;
+  return q;
+}
+
+export function pctAprendiz(trimestre: number): number {
+  const t = Math.floor(Number(trimestre) || 0);
+  if (t <= 0) return PCTS_APRENDIZ[0];
+  if (t >= 9) return 1;
+  return PCTS_APRENDIZ[t - 1];
+}
+
+export function etiquetaAprendiz(trimestre: number, pct = pctAprendiz(trimestre)): string {
+  const q = Math.max(1, Math.floor(Number(trimestre) || 1));
+  const p = round2((Number(pct) || 0) * 100);
+  const txt = Number.isInteger(p) ? String(p) : p.toFixed(1);
+  if (q >= 9) return "Aprendiz · 100%";
+  return `Aprendiz · trimestre ${q} · ${txt}%`;
+}
+
+export function factorAprendizDe(
+  mark: Pick<CosmMark, "aprendiz" | "fechaInicioAprendiz"> | undefined,
+  fecha: string,
+  ciclo?: string,
+): number {
+  if (!mark || mark.aprendiz !== true) return 1;
+  const inicio = s(mark.fechaInicioAprendiz).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(inicio)) return 1;
+  const cic = s(ciclo).slice(0, 10) || cicloInicio(s(fecha).slice(0, 10));
+  if (cic && cic < CICLO_APRENDIZ_DESDE) return 1;
+  return pctAprendiz(trimestreAprendiz(inicio, s(fecha).slice(0, 10)));
+}
+
+/** Aplica el factor de aprendiz DESPUÉS de las reglas vigentes y el redondeo a 2 decimales. */
+export function aplicarFactorAprendiz(monto: number, factor: number): number {
+  const m = n(monto);
+  const fx = Number(factor);
+  if (!Number.isFinite(fx) || fx >= 1 || fx < 0) return round2(m);
+  return round2(round2(m) * fx);
+}
+
+export function aplicarAprendiz(
+  monto: number,
+  mark: Pick<CosmMark, "aprendiz" | "fechaInicioAprendiz"> | undefined,
+  fecha: string,
+  ciclo?: string,
+): number {
+  return aplicarFactorAprendiz(monto, factorAprendizDe(mark, fecha, ciclo));
+}
+
+export function infoAprendiz(
+  mark: Pick<CosmMark, "aprendiz" | "fechaInicioAprendiz"> | undefined,
+  fecha: string,
+  ciclo?: string,
+): { aplica: boolean; trimestre: number; pct: number; factor: number; etiqueta: string } | null {
+  if (factorAprendizDe(mark, fecha, ciclo) === 1 && !(mark && mark.aprendiz === true && s(mark.fechaInicioAprendiz).slice(0, 10))) return null;
+  if (!mark || mark.aprendiz !== true) return null;
+  const inicio = s(mark.fechaInicioAprendiz).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(inicio)) return null;
+  const cic = s(ciclo).slice(0, 10) || cicloInicio(s(fecha).slice(0, 10));
+  if (cic && cic < CICLO_APRENDIZ_DESDE) return null;
+  const trimestre = trimestreAprendiz(inicio, s(fecha).slice(0, 10));
+  const pct = pctAprendiz(trimestre);
+  return { aplica: pct < 1, trimestre, pct, factor: pct, etiqueta: etiquetaAprendiz(trimestre, pct) };
+}
+
+export function etiquetaAprendizDe(
+  mark: Pick<CosmMark, "aprendiz" | "fechaInicioAprendiz"> | undefined,
+  ciclo: string,
+  fin?: string,
+  fechas: string[] = [],
+): string | null {
+  if (!mark || mark.aprendiz !== true) return null;
+  if (s(ciclo).slice(0, 10) && s(ciclo).slice(0, 10) < CICLO_APRENDIZ_DESDE) return null;
+  if (!s(mark.fechaInicioAprendiz).slice(0, 10)) return null;
+  const dias = (fechas.length ? fechas : [ciclo, fin || cicloFin(ciclo)].filter(Boolean)) as string[];
+  const etiq = new Set<string>();
+  for (const d of dias) {
+    const info = infoAprendiz(mark, d, ciclo);
+    if (info) etiq.add(info.etiqueta);
+  }
+  if (!etiq.size) return null;
+  if (etiq.size === 1) return [...etiq][0];
+  return "Aprendiz · varios trimestres";
+}
+
 
 /** SKU de facial o paquete de spa: «40» o «SUNSU-40 …» → SUNSU-40. No toca productos tipo ML-002. */
 export function skuSunsu(sku: unknown, nombre?: unknown): string {
@@ -1169,7 +1280,7 @@ export function comisionPaquetesTramo(unidades: number, tramos: TramoPaquete[] =
 }
 
 /** Cuántos paquetes caen en cada tramo y cuánto suman. Con factores (TK210), la suma es la de comisionPaquetesTramoFactor; si no, la de comisionPaquetesTramo. */
-export function desglosePaquetesTramo(unidades: number, tramos: TramoPaquete[] = TRAMOS_PAQUETE, netos: number[] = [], factores: number[] = [], ciclo?: string): { desde: number; hasta: number; pct: number | null; n: number; monto: number }[] {
+export function desglosePaquetesTramo(unidades: number, tramos: TramoPaquete[] = TRAMOS_PAQUETE, netos: number[] = [], factores: number[] = [], ciclo?: string, aprendizFx: number[] = []): { desde: number; hasta: number; pct: number | null; n: number; monto: number }[] {
   const u = Math.max(0, Math.floor(Number(unidades) || 0));
   const tarifas = normalizarTramos(tramos);
   const orden: { desde: number; hasta: number; modo: "fijo" | "pct"; valor: number; n: number; monto: number }[] = [];
@@ -1190,7 +1301,8 @@ export function desglosePaquetesTramo(unidades: number, tramos: TramoPaquete[] =
       add = comisionPaqueteMonto(neto || 0, tier.valor, ciclo);
     } else add = tier.valor;
     const fx = factores[i - 1] == null ? 1 : factores[i - 1];
-    b.monto += add * fx;
+    const apr = aprendizFx[i - 1] == null ? 1 : aprendizFx[i - 1];
+    b.monto += aplicarFactorAprendiz(add * fx, apr);
   }
   const out = orden.map((b) => ({
     desde: b.desde,
@@ -1199,9 +1311,19 @@ export function desglosePaquetesTramo(unidades: number, tramos: TramoPaquete[] =
     n: b.n,
     monto: round2(b.monto),
   }));
-  const objetivo = factores.some((f) => f < 1)
+  const baseObj = factores.some((f) => f < 1)
     ? comisionPaquetesTramoFactor(netos.slice(0, u), factores.slice(0, u), tarifas, ciclo).monto
     : comisionPaquetesTramo(u, tarifas, netos, ciclo).monto;
+  let objetivo = baseObj;
+  if (aprendizFx.some((f) => f != null && f < 1)) {
+    objetivo = 0;
+    for (let i = 0; i < u; i++) {
+      const marg = comisionPaquetesTramo(i + 1, tarifas, netos, ciclo).monto - (i ? comisionPaquetesTramo(i, tarifas, netos, ciclo).monto : 0);
+      const fx = factores[i] == null ? 1 : factores[i];
+      const apr = aprendizFx[i] == null ? 1 : aprendizFx[i];
+      objetivo = round2(objetivo + aplicarFactorAprendiz(marg * fx, apr));
+    }
+  }
   const suma = round2(out.reduce((a, t) => a + t.monto, 0));
   if (out.length && suma !== objetivo) out[out.length - 1].monto = round2(out[out.length - 1].monto + (objetivo - suma));
   return out;
@@ -1241,7 +1363,7 @@ export function compraParaComision(row: { compra_comision?: unknown; precio_comp
 }
 
 export function comisionProductos(
-  items: { venta: number; compra: number; qty: number; excluido: boolean; sku?: string; comisionFija?: number; factor?: number }[],
+  items: { venta: number; compra: number; qty: number; excluido: boolean; sku?: string; comisionFija?: number; factor?: number; aprendiz?: number }[],
   pct = PCT_COMISION_PRODUCTO,
   porSku?: ComCfg["productoSku"],
 ): number {
@@ -1252,16 +1374,16 @@ export function comisionProductos(
     const fx = factorTk(it);
     // Canje / venta 0: no genera margen. Si el snapshot trae comisión fija (ciclo abierto, detalle sin ceros), se respeta.
     if (!(it.venta > 0)) {
-      if (n(it.comisionFija) > 0) t += n(it.comisionFija) * fx;
+      if (n(it.comisionFija) > 0) t += aplicarFactorAprendiz(n(it.comisionFija) * fx, it.aprendiz ?? 1);
       continue;
     }
     const over = it.sku && porSku ? porSku[skuCode(it.sku)] : undefined;
     // TK161: piso 0, igual que comisionUnidad. Una venta descontada bajo el costo de comisión no genera comisión negativa.
     const margen = Math.max(0, (it.venta - (it.compra || 0)) * it.qty);
     if (over && (over.pct != null || over.fijo != null)) {
-      if (over.pct != null) t += margen * over.pct * fx;
-      if (over.fijo != null) t += over.fijo * it.qty * fx;
-    } else t += margen * pct * fx;
+      if (over.pct != null) t += aplicarFactorAprendiz(margen * over.pct * fx, it.aprendiz ?? 1);
+      if (over.fijo != null) t += aplicarFactorAprendiz(over.fijo * it.qty * fx, it.aprendiz ?? 1);
+    } else t += aplicarFactorAprendiz(margen * pct * fx, it.aprendiz ?? 1);
   }
   return round2(t);
 }
@@ -1362,14 +1484,14 @@ export function calcularCiclo(
   const tarifas = normalizarTramos(tramos);
   const by = new Map<string, {
     cosm: string; faciales: number; faciales2: number; faciales3: number; comFaciales: number; paquetes: number; extras: number; comExtras: number;
-    comProductos: number; totalProductos: number; comPaquetes: number; nivel: string; netos: number[]; factores: number[];
+    comProductos: number; totalProductos: number; comPaquetes: number; nivel: string; netos: number[]; factores: number[]; fechas: string[]; aprendizFx: number[];
     /** TK210: lo que se dejó de pagar por tickets subidos tarde (faciales + extras + paquetes; productos aparte). */
     tardeFaciales: number; tardeExtras: number; ticketsTarde: number;
   }>();
   const ensure = (cosm: string) => {
     let r = by.get(cosm);
     if (!r) {
-      r = { cosm, faciales: 0, faciales2: 0, faciales3: 0, comFaciales: 0, paquetes: 0, extras: 0, comExtras: 0, comProductos: 0, totalProductos: 0, comPaquetes: 0, nivel: "—", netos: [], factores: [], tardeFaciales: 0, tardeExtras: 0, ticketsTarde: 0 };
+      r = { cosm, faciales: 0, faciales2: 0, faciales3: 0, comFaciales: 0, paquetes: 0, extras: 0, comExtras: 0, comProductos: 0, totalProductos: 0, comPaquetes: 0, nivel: "—", netos: [], factores: [], fechas: [], aprendizFx: [], tardeFaciales: 0, tardeExtras: 0, ticketsTarde: 0 };
       by.set(cosm, r);
     }
     return r;
@@ -1388,22 +1510,24 @@ export function calcularCiclo(
       else if (FACIALES_3.includes(sku)) r.faciales3 += f.cantidad;
       if (cobraFacial) {
         const full = tarifaFacial(sku, cfg) * f.cantidad;
-        r.comFaciales += full * fx;
+        const markFac = marcaDePersona(marksLimpios, t.cosm);
+        r.comFaciales += aplicarAprendiz(full * fx, markFac, t.fecha, ciclo);
         if (fx < 1) r.tardeFaciales += full * (1 - fx);
       }
     }
     if (!t.exclPaquete) {
       for (const pk of paquetesDeTicket(t)) {
         const neto = Number(pk.neto) || 0;
-        if (pk.tipo === "pack6" && regimen === "nivel") { r.paquetes += 2; r.netos.push(neto, neto); r.factores.push(fx, fx); }
-        else { r.paquetes += 1; r.netos.push(neto); r.factores.push(fx); }
+        const apr = factorAprendizDe(marcaDePersona(marksLimpios, t.cosm), t.fecha, ciclo);
+        if (pk.tipo === "pack6" && regimen === "nivel") { r.paquetes += 2; r.netos.push(neto, neto); r.factores.push(fx, fx); r.fechas.push(t.fecha, t.fecha); r.aprendizFx.push(apr, apr); }
+        else { r.paquetes += 1; r.netos.push(neto); r.factores.push(fx); r.fechas.push(t.fecha); r.aprendizFx.push(apr); }
       }
     }
     if (!t.exclExtras && !esCanjeSinCobro(t)) {
       const ex = contarExtras(t.extras);
       const pagados = ex.n - ex.cortesia;
       r.extras += pagados;
-      r.comExtras += pagados * cfg.extra * fx;
+      r.comExtras += aplicarAprendiz(pagados * cfg.extra * fx, marcaDePersona(marksLimpios, t.cosm), t.fecha, ciclo);
       if (fx < 1) r.tardeExtras += pagados * cfg.extra * (1 - fx);
     }
   }
@@ -1427,6 +1551,15 @@ export function calcularCiclo(
         tardePaquetes = round2(premio - conFx);
         premio = conFx;
       }
+      if (es && r.aprendizFx.some((f) => f < 1)) {
+        let conApr = 0;
+        for (let i = 0; i < r.netos.length; i++) {
+          const marg = comisionPaquetesTramo(i + 1, tarifas, r.netos, ciclo).monto - (i ? comisionPaquetesTramo(i, tarifas, r.netos, ciclo).monto : 0);
+          const fxP = r.factores[i] == null ? 1 : r.factores[i];
+          conApr = round2(conApr + aplicarFactorAprendiz(marg * fxP, r.aprendizFx[i] ?? 1));
+        }
+        premio = conApr;
+      }
     } else if (bono && es) {
       for (const m of metas) {
         if (r.paquetes >= m.meta) { nivel = "N" + m.nivel; premio = m.premio; }
@@ -1439,9 +1572,11 @@ export function calcularCiclo(
     }
     r.comPaquetes = premio;
     r.nivel = nivel;
+    const aprendizEtiqueta = etiquetaAprendizDe(mark, ciclo, fin, r.fechas);
     return {
       ...r, es, congelado, next, comFaciales: round2(r.comFaciales), comExtras: round2(r.comExtras), comPaquetes: round2(premio),
       tardeFaciales: round2(r.tardeFaciales), tardeExtras: round2(r.tardeExtras), tardePaquetes, tardeProductos: 0,
+      aprendizEtiqueta,
     };
   });
   return { ciclo, fin, totalClientas, n, bono, metas, regimen, personas, tramos: tarifas };

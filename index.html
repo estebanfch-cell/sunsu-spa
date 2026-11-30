@@ -6340,7 +6340,8 @@ async function renderPersonalComisiones() {
   ].map(([k, v]) => `<div class="card"><div class="k">${esc(k)}</div><div class="v">${esc(v ?? 0)}</div></div>`).join("");
   const nota = state.admin ? "Elige a quién ves. Cada cosmetóloga, en su cuenta, solo ve lo suyo." : "Ves solo tu comisión.";
   const ciclo = data.cicloLabel || data.periodoLabel || "";
-  return `${sel}${hoyBlock}<p class="note">Acumulado del ciclo ${esc(ciclo)}. ${nota}</p><div class="grid">${cards}</div>`;
+  const apr = data.aprendizEtiqueta ? `<p class="note"><b>${esc(data.aprendizEtiqueta)}</b></p>` : "";
+  return `${sel}${hoyBlock}${apr}<p class="note">Acumulado del ciclo ${esc(ciclo)}. ${nota}</p><div class="grid">${cards}</div>`;
 }
 
 function clavePeriodoActual() {
@@ -7993,7 +7994,8 @@ function htmlComCard(persona, filas, detalle) {
     const valor = f.concepto === "Faciales" && d.comFac === false ? "—" : money(f.total);
     return `<details class="com-row"><summary><span class="cat"><span class="cat-txt">${esc(emoCom(f.concepto))}</span></span><span class="num">${valor}</span></summary>${htmlComDet(f.concepto, d, f.total)}</details>`;
   }).join("");
-  return `<div class="cosm-card"><div class="cosm-hdr" style="background:#3D5A7A"><span>💰 ${esc(persona || "")}</span></div><div class="cosm-body">${cabeza}${cuerpo}</div></div>`;
+  const apr = d.aprendizEtiqueta ? `<div class="com-apr" style="font-size:0.65rem;font-weight:700;opacity:0.92;margin:0 14px 6px">${esc(d.aprendizEtiqueta)}</div>` : "";
+  return `<div class="cosm-card"><div class="cosm-hdr" style="background:#3D5A7A"><span>💰 ${esc(persona || "")}</span></div><div class="cosm-body">${apr}${cabeza}${cuerpo}</div></div>`;
 }
 function htmlComTabla(data) {
   const ciclos = data.ciclos || [];
@@ -9142,7 +9144,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-11-30-PAQGC"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-11-30-APRENDIZ"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -9323,9 +9325,9 @@ window.SunsuUpdate.init();
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261120tk179"></script>
 <script src="descuento_justif.js?v=20261120tk195"></script>
-<script src="beta-screens.js?v=20261128descuadre"></script>
+<script src="beta-screens.js?v=20261130aprendiz"></script>
 <script src="mc-rol.js?v=20261126rolmod"></script>
-<script src="beta-inline.js?v=20261126tk226"></script>
+<script src="beta-inline.js?v=20261130aprendiz"></script>
 <script src="mc-productos.js?v=20261126consui"></script>
 <script src="mc-nav.js?v=20261123tk216"></script>
 <script src="mc-permisos.js?v=20261120tk179"></script>

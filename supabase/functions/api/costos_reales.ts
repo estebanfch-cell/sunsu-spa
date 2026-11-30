@@ -1,6 +1,6 @@
 // Costo real de compra (última OC, ficha beta o inventario_base) y snapshots de
 // precios en el ticket. Nunca usa precio_compra, compra_comision ni costo_promedio.
-import { cicloInicio, comisionFacialLinea, compraParaComision, marcaDePersona, n, pagaComisionFacial, productQtys, round2, s, skuCode, toCosmMark, ymdUtc, type Row, type TicketIn } from "./domain.ts";
+import { cicloInicio, comisionFacialLinea, compraParaComision, marcaDePersona, n, pagaComisionFacial, productQtys, round2, s, skuCode, toCosmMark, ymdUtc, type Row, type TicketIn, aplicarAprendiz } from "./domain.ts";
 import { cfgAplicada } from "./comision_cfg.ts";
 import { cargarOcJson, costoRealElegido, ponerPrecioOc, snapProducto, ventaNetaLineas } from "./productos.ts";
 import { IVA_TK } from "./ticket_beta.ts";
@@ -162,9 +162,14 @@ export async function asegurarSnapshots(
       const fecha = tk ? ymdUtc(tk.timestamp) : "";
       const cfg = fecha ? await cfgDe(cicloInicio(fecha)) : null;
       if (tk && cfg) {
-        const paga = cab?.excluir_cosmetologa !== true && pagaComisionFacial(marcaDePersona(marcas, s(tk.atendido_por)), fecha);
-        snap.comision = comisionFacialLinea({ sku: l.sku, nombre: l.nombre, cantidad: l.cantidad, excluir: l.excluir_comision === true }, cfg, paga);
+        const markLn = marcaDePersona(marcas, s(tk.atendido_por));
+        const paga = cab?.excluir_cosmetologa !== true && pagaComisionFacial(markLn, fecha);
+        snap.comision = aplicarAprendiz(comisionFacialLinea({ sku: l.sku, nombre: l.nombre, cantidad: l.cantidad, excluir: l.excluir_comision === true }, cfg, paga), markLn, fecha, cicloInicio(fecha));
       }
+    } else if (tkPorClave.get(s(l.ticket_clave))) {
+      const tk = tkPorClave.get(s(l.ticket_clave))!;
+      const fechaP = ymdUtc(tk.timestamp);
+      if (fechaP) snap.comision = aplicarAprendiz(n(snap.comision), marcaDePersona(marcas, s(tk.atendido_por)), fechaP, cicloInicio(fechaP));
     }
     try {
       await db.write(actor, "beta_ticket_lineas", "update", { id }, { ...snap, snapshot_at: new Date().toISOString() });
@@ -189,6 +194,8 @@ export async function asegurarSnapshots(
         costoRealUnit: costos.get(code)?.costo ?? null,
         compraComisionUnit: compraParaComision(cat),
       });
+      const fechaP = ymdUtc(r.timestamp);
+      if (fechaP) snap.comision = aplicarAprendiz(n(snap.comision), marcaDePersona(marcas, s(r.atendido_por)), fechaP, cicloInicio(fechaP));
       try {
         await db.write(actor, "beta_ticket_snaps", "insert", {}, {
           id: crypto.randomUUID(), ticket_clave: clave, sku: code, qty: pr.qty, ...snap, es_paquete: false, snapshot_at: new Date().toISOString(),
