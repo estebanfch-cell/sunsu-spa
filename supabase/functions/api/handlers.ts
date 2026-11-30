@@ -9,7 +9,7 @@ import {
   compraParaComision, desglosePaquetesTramo, listaExtrasPagados, marcaDePersona, PCT_COMISION_PRODUCTO, toCosmMark,
   cotCalcular, ecuadorParts, esCanje, esCanjeSinCobro, esInterno, estadoTicket, facialSku, hashPin, hmUtc, isAdmin, n, newSalt,
   nombreEsAdmin, normCedula, normNombre, normalizarTramos, packSesiones, puedeCotizar, prodCol, productQtys, repartirPagos, rolCalcular, round2,
-  s, skuCode, validarBitacora, validarPromo, ymdUtc, codigoPaquete, colTicket, telefonoEc, type Row, type TicketIn, esCancelado, FACIALES_2, FACIALES_3, facialesDeTicket, paquetesDeTicket, pagaComisionFacial, personaEsRecepcionista, comisionPaquetesTramo, siguienteCodigoPaq, tarifaFacial, detectarIdentificacion, factorTk } from "./domain.ts";
+  s, skuCode, validarBitacora, validarPromo, ymdUtc, codigoPaquete, colTicket, telefonoEc, type Row, type TicketIn, esCancelado, FACIALES_2, FACIALES_3, facialesDeTicket, paquetesDeTicket, pagaComisionFacial, personaEsRecepcionista, comisionPaquetesTramo, notaPaqueteComision, pctTramoDe, siguienteCodigoPaq, tarifaFacial, detectarIdentificacion, factorTk } from "./domain.ts";
 import { ETIQUETA_TARDE, factorComisionTicket } from "./fecha_atencion.ts";
 import { patchSlotsGC } from "./paquete_venta.ts";
 import { backfillSO, backfillSQ, filasSerie, leerSerie, tomarNumero } from "./series.ts";
@@ -383,14 +383,16 @@ export async function cicloDe(ctx: Ctx, fecha?: string) {
   try { const { asegurarSnapshots } = await import("./costos_reales.ts"); await asegurarSnapshots(ctx.db, "sistema-tk114", false, rowsTk, claveTk); } catch { /* columnas o tabla aún no aplicadas */ }
   const snaps = await snapsPorClave(ctx.db);
   const factVivo = await ctx.db.all("beta_migo_facturas_vivo").catch(() => [] as R[]);
-  const mapaMigo = ovMod.mapaSubtotalMigoPaquetes(factVivo);
+  const mapaMigo = ovMod.mapaMigoPaquetesDet(factVivo);
   const cabs = await ctx.db.all("beta_tickets").catch(() => [] as R[]);
   const cabBy = new Map(cabs.map((c) => [s(c.clave), c]));
+  const promos = await ctx.db.all("promos").catch(() => [] as R[]);
   const tks = rowsTk.map((r) => ovMod.aplicarNetosRealesPaquete(
     aplicarSnapsATicket(ovb(r, toIn(r, cmap)), snaps.get(claveTk(r))),
     r,
     mapaMigo,
     cabBy.get(claveTk(r)),
+    { promos },
   ));
   const ov = await ctx.db.all("ciclo_override");
   const hit = ov.find((r) => s(r.ciclo).slice(0, 10) === ciclo);
@@ -414,7 +416,7 @@ export async function cicloDe(ctx: Ctx, fecha?: string) {
     p.totalProductos = propios.reduce((a, t) => a + t.productos.reduce((b, pr) => b + pr.qty, 0), 0);
     const nombres: string[] = [];
     const facMap = new Map<string, LineaCom>();
-    const packsRaw: { sku: string; nombre: string; neto: number; fecha: string; tipo?: string; factor?: number }[] = [];
+    const packsRaw: { sku: string; nombre: string; neto: number; fecha: string; tipo?: string; factor?: number; motivos?: string[] }[] = [];
     for (const t of tks) {
       if (!enCiclo(t)) continue;
       // TK210: lo de un ticket subido tarde va en su propia línea «… · Subido tarde · 50%».
@@ -440,7 +442,7 @@ export async function cicloDe(ctx: Ctx, fecha?: string) {
       if (!t.exclPaquete) {
         for (const pk of paquetesDeTicket(t)) {
           const sku = facialSku(pk.texto) || skuCode(pk.texto) || s(pk.texto);
-          packsRaw.push({ sku, nombre: (catNombre(cmap, sku) || sku) + sufTarde, neto: Number(pk.neto) || 0, fecha: t.fecha, tipo: pk.tipo, factor: fx });
+          packsRaw.push({ sku, nombre: (catNombre(cmap, sku) || sku) + sufTarde, neto: Number(pk.neto) || 0, fecha: t.fecha, tipo: pk.tipo, factor: fx, motivos: pk.motivos });
         }
       }
     }
@@ -451,9 +453,11 @@ export async function cicloDe(ctx: Ctx, fecha?: string) {
     const packMap = new Map<string, LineaCom>();
     const esPack = !!(marcaDePersona(marcas, p.cosm)?.es);
     packsRaw.forEach((pk, i) => {
-      const monto = (esPack ? comisionPaquetesTramo(i + 1, tramos, packsRaw.map((x) => x.neto)).monto - (i ? comisionPaquetesTramo(i, tramos, packsRaw.map((x) => x.neto)).monto : 0) : 0) * (pk.factor == null ? 1 : pk.factor);
+      const monto = (esPack ? comisionPaquetesTramo(i + 1, tramos, packsRaw.map((x) => x.neto), ciclo).monto - (i ? comisionPaquetesTramo(i, tramos, packsRaw.map((x) => x.neto), ciclo).monto : 0) : 0) * (pk.factor == null ? 1 : pk.factor);
       const kPk = pk.sku + (pk.factor != null && pk.factor < 1 ? "|tarde" : "");
-      const prev = packMap.get(kPk) || { sku: pk.sku, nombre: pk.nombre, qty: 0, monto: 0, vendido: 0 };
+      const nota = notaPaqueteComision(pctTramoDe(i + 1, tramos), pk.neto, pk.motivos);
+      const prev = packMap.get(kPk) || { sku: pk.sku, nombre: pk.nombre, qty: 0, monto: 0, vendido: 0, nota };
+      if (prev.qty && prev.nota !== nota) prev.nota = undefined;
       prev.qty += 1;
       prev.monto = round2(prev.monto + monto);
       prev.vendido = round2(prev.vendido + pk.neto);
@@ -484,7 +488,7 @@ export async function cicloDe(ctx: Ctx, fecha?: string) {
   }
   return { calc, comRecep: round2(comRecep), diasRecep, vendidoRecep, lineasRecep, recepcion: rec, multas, ciclo, fin: finCiclo, admins, tramos, lineas, ymdHoy, hoyPorNombre };
 }
-type LineaCom = { sku: string; nombre: string; qty: number; monto: number; vendido: number };
+type LineaCom = { sku: string; nombre: string; qty: number; monto: number; vendido: number; nota?: string };
 type LineasPersona = {
   productos: LineaCom[]; extras: LineaCom[]; faciales: LineaCom[]; paquetes: LineaCom[];
   vendido: { faciales: number; paquetes: number; productos: number; extras: number };
@@ -561,7 +565,7 @@ function armarResumenHoy(
   const esPack = !!(mark && mark.es);
   packsRaw.forEach((pk, i) => {
     if (pk.fecha !== ymd) return;
-    const monto = (esPack ? comisionPaquetesTramo(i + 1, tramos, packsRaw.map((x) => x.neto)).monto - (i ? comisionPaquetesTramo(i, tramos, packsRaw.map((x) => x.neto)).monto : 0) : 0) * (pk.factor == null ? 1 : pk.factor);
+    const monto = (esPack ? comisionPaquetesTramo(i + 1, tramos, packsRaw.map((x) => x.neto), ciclo).monto - (i ? comisionPaquetesTramo(i, tramos, packsRaw.map((x) => x.neto), ciclo).monto : 0) : 0) * (pk.factor == null ? 1 : pk.factor);
     out.comPaquetes = round2(out.comPaquetes + monto);
   });
   out.comFaciales = round2(out.comFaciales);
@@ -2876,7 +2880,7 @@ function detallePersona(nombre: string, packs: Awaited<ReturnType<typeof cicloDe
       out.paquetesDet = juntarLineas(out.paquetesDet, extra.paquetes || []);
     }
     if (pack.calc.regimen === "tramo" && p.es) {
-      for (const t of desglosePaquetesTramo(p.paquetes, pack.tramos, p.netos || [], p.factores || [])) {
+      for (const t of desglosePaquetesTramo(p.paquetes, pack.tramos, p.netos || [], p.factores || [], pack.ciclo)) {
         const etiqueta = t.hasta >= 100000 ? `${t.desde}+` : `${t.desde}–${t.hasta}`;
         const pct = t.pct == null ? "" : `${t.pct}%`;
         const id = etiqueta + "|" + pct;

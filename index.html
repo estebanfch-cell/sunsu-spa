@@ -780,7 +780,8 @@
   .com-grid .hd { font-size: 0.55rem; line-height: 1.2; text-transform: uppercase; letter-spacing: 0.02em; color: var(--gray); padding: 2px 0 3px; }
   .com-grid .cel { display: flex; align-items: center; min-width: 0; min-height: 1.5em; padding: 2px 0; }
   .com-grid .sku { font-variant-numeric: tabular-nums; color: var(--gray); font-size: 0.6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .com-grid .nom { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; word-break: break-word; line-height: 1.25; align-self: center; }
+  .com-grid .nom { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; word-break: break-word; line-height: 1.25; align-self: center; }
+  .com-grid .nom .com-base { display: block; font-size: 0.55rem; color: var(--gray); font-weight: 600; line-height: 1.2; margin-top: 1px; }
   .com-grid .num { text-align: right; justify-content: flex-end; font-variant-numeric: tabular-nums; white-space: nowrap; }
   @media (max-width: 420px) {
     .com-det { overflow-x: hidden; }
@@ -5562,7 +5563,7 @@ async function renderComisiones() {
     </div>
     <div id="com-tabla">${htmlComTabla(data)}</div>
     ${state.admin ? `<p class="note"><a href="#/m/configuracion">Editar tarifas en Configuración general</a></p>` : ""}
-    <p class="note">Hasta el ciclo que cierra el 2026-10-25 sigue el nivel, con N = 3 cabinas. Andrea y Daniela quedan en N8 ($320) en ese ciclo. Desde el 2026-10-26 cada paquete, x3 o x6, cuenta como 1 y paga 5/8/11/14% de su neto de catálogo, redondeado hacia abajo. Un admin no entra en la cuenta ni en N.</p>`;
+    <p class="note">Hasta el ciclo que cierra el 2026-10-25 sigue el nivel, con N = 3 cabinas. Andrea y Daniela quedan en N8 ($320) en ese ciclo. Desde el 2026-10-26 cada paquete, x3 o x6, cuenta como 1 y paga 5/8/11/14% de su subtotal real sin IVA (después de descuentos comerciales; un gift card no baja la comisión). Hasta el ciclo que cierra el 2026-11-25 se redondeaba hacia abajo; desde el 2026-11-26 el % se paga al centavo. Un admin no entra en la cuenta ni en N.</p>`;
 }
 
 async function renderRol() {
@@ -7929,7 +7930,7 @@ function codigoCom(sku) {
 function htmlComGrid(lineas, vacio) {
   const filas = (lineas || []).filter((p) => p && (p.qty || p.monto || p.nombre));
   if (!filas.length) return `<div class="note">${esc(vacio || "Sin movimientos en el ciclo.")}</div>`;
-  const rows = filas.map((p) => `<div class="cel sku">${esc(codigoCom(p.sku))}</div><div class="cel nom">${esc(p.nombre || "—")}</div><div class="cel num">${esc(p.qty == null ? "—" : String(p.qty))}</div><div class="cel num">${money(p.monto)}</div>`).join("");
+  const rows = filas.map((p) => `<div class="cel sku">${esc(codigoCom(p.sku))}</div><div class="cel nom">${esc(p.nombre || "—")}${p.nota ? `<span class="com-base">${esc(p.nota)}</span>` : ""}</div><div class="cel num">${esc(p.qty == null ? "—" : String(p.qty))}</div><div class="cel num">${money(p.monto)}</div>`).join("");
   return `<div class="com-grid"><div class="cel hd">Código</div><div class="cel hd">Producto</div><div class="cel hd num">Cant.</div><div class="cel hd num">Comisión</div>${rows}</div>`;
 }
 function htmlComNiveles(d, total) {
@@ -9141,7 +9142,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-11-28-VOUCHER3046"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-11-30-PAQGC"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
