@@ -181,9 +181,77 @@ function _sinComFaciales_(nombre){
     var u=users[i];
     var un=String(u.name||'').trim().toLowerCase();
     var us=String(u.short||'').trim().toLowerCase();
-    if(un===n||us===n||(first&&un.split(/\s+/)[0]===first)) return u.comFaciales===false;
+    if(un===n||us===n||(first&&un.split(/\s+/)[0]===first)) return u.comFaciales===false || u.comision_faciales===false;
   }
   return false;
+}
+function _addMonthsYmd_(ymd, months){
+  var m=String(ymd||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(!m) return '';
+  var y=+m[1], mo=+m[2], d=+m[3];
+  var last=new Date(Date.UTC(y, mo-1+months+1, 0)).getUTCDate();
+  var dt=new Date(Date.UTC(y, mo-1+months, Math.min(d, last)));
+  var mm=String(dt.getUTCMonth()+1).padStart(2,'0'), dd=String(dt.getUTCDate()).padStart(2,'0');
+  return dt.getUTCFullYear()+'-'+mm+'-'+dd;
+}
+function _trimestreAprendiz_(inicio, fecha){
+  var ini=String(inicio||'').slice(0,10), dia=String(fecha||'').slice(0,10);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(ini)||!/^\d{4}-\d{2}-\d{2}$/.test(dia)) return 1;
+  if(dia<ini) return 1;
+  if(dia>=_addMonthsYmd_(ini,24)) return 9;
+  var q=1;
+  while(q<8 && dia>=_addMonthsYmd_(ini,q*3)) q++;
+  return q;
+}
+function _pctAprendiz_(q){
+  var t=Math.floor(Number(q)||0);
+  var p=[0.125,0.25,0.375,0.5,0.625,0.75,0.875,1];
+  if(t<=0) return p[0];
+  if(t>=9) return 1;
+  return p[t-1];
+}
+function _etiquetaAprendiz_(q){
+  var pct=_pctAprendiz_(q), n=Math.round(pct*1000)/10;
+  var txt=(n%1===0)?String(n):n.toFixed(1);
+  if(q>=9) return 'Aprendiz · 100%';
+  return 'Aprendiz · trimestre '+q+' · '+txt+'%';
+}
+function _cicloInicioAprendiz_(ymd){
+  var p=String(ymd||'').slice(0,10).split('-').map(Number);
+  if(p.length<3||!p[0]) return '';
+  var d=p[2];
+  if(d>=26) return p[0]+'-'+String(p[1]).padStart(2,'0')+'-26';
+  var m=p[1]-1, y=p[0];
+  if(m<=0){ m=12; y--; }
+  return y+'-'+String(m).padStart(2,'0')+'-26';
+}
+function _usuarioDeNombre_(nombre){
+  var n=String(nombre||'').trim().toLowerCase();
+  var first=n.split(/\s+/)[0];
+  var users=[];
+  try{ users=getUsers(); }catch(e){ users=[]; }
+  for(var i=0;i<users.length;i++){
+    var u=users[i];
+    var un=String(u.name||'').trim().toLowerCase();
+    var us=String(u.short||'').trim().toLowerCase();
+    if(un===n||us===n||(first&&un.split(/\s+/)[0]===first)) return u;
+  }
+  return null;
+}
+function _factorAprendiz_(nombre, fecha){
+  var u=_usuarioDeNombre_(nombre);
+  if(!u || (u.aprendiz!==true && u.aprendiz!=='sí' && u.aprendiz!=='si' && u.aprendiz!=='true')) return 1;
+  var ini=String(u.fecha_inicio_aprendiz||u.fechaInicioAprendiz||'').slice(0,10);
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(ini)) return 1;
+  var cic=_cicloInicioAprendiz_(fecha);
+  if(cic && cic<'2026-11-26') return 1;
+  return _pctAprendiz_(_trimestreAprendiz_(ini, String(fecha||'').slice(0,10)));
+}
+function _aplicarAprendiz_(monto, nombre, fecha){
+  var fx=_factorAprendiz_(nombre, fecha);
+  var m=Math.round((Number(monto)||0)*100)/100;
+  if(!(fx<1)) return m;
+  return Math.round(m*fx*100)/100;
 }
 function _htmlComFacial_(n, dinero, off){
   var izq='<span style="color:var(--navy);font-weight:700">'+(n||0)+'</span> · ';
@@ -215,6 +283,14 @@ function _campoComFacial_(on, desde){
     +'<div class="field"><label>Desde</label><input type="date" id="mfacd" value="'+(desde||'')+'">'
     +'<div style="font-size:0.66rem;color:var(--gray);margin-top:4px">Vacío y encendido = desde siempre. Al pasar de apagado a encendido, si dejas la fecha vacía se usa hoy (sin pago retroactivo).</div></div>';
 }
+function _campoAprendiz_(on, inicio){
+  return '<div class="field"><label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0">'
+    +'<input type="checkbox" id="mapr" '+(on?'checked':'')+' style="width:auto"> Aprendiz de cosmetología</label>'
+    +'<div style="font-size:0.66rem;color:var(--gray);margin-top:4px">Sus comisiones (faciales, paquetes y productos) suben por trimestres desde la fecha de inicio, durante 2 años, hasta el 100%.</div></div>'
+    +'<div class="field"><label>Inicio como aprendiz</label><input type="date" id="mapri" value="'+(inicio||'')+'">'
+    +'<div style="font-size:0.66rem;color:var(--gray);margin-top:4px">Obligatoria si está marcada como aprendiz. El % de cada venta sale de esta fecha (trimestre 1 = 12.5%).</div></div>';
+}
+
 function syncUsersFromServer(callback){
   fetch(APPS_SCRIPT_URL+'?action=getUsuarios')
     .then(function(r){return r.json();})
@@ -3054,7 +3130,7 @@ function updatePreview(){
   if(T.extras['otros']&&T.otroExtra) extrasDetalle.push({n:'Otro',p:0,unit:0,cant:1,cort:false});
   // Comisión extras: $1 por cada extra vendido (cada ampolla cuenta; cortesías no)
   const nExtrasVendidos=extrasDetalle.reduce(function(a,x){return a+(x.cort?0:(x.cant||1));},0);
-  const comE=nExtrasVendidos*1;
+  let comE=nExtrasVendidos*1;
 
   // Paquete
   let estPack=0, packNombre='';
@@ -3075,6 +3151,9 @@ function updatePreview(){
   const _LD=_ldAplicar();
   facialP=Math.max(0,facialP-_LD.f); extrasTotal=Math.max(0,extrasTotal-_LD.e); estPack=Math.max(0,estPack-_LD.pack); estProd=Math.max(0,estProd-_LD.prod);
   const estF=facialP+extrasTotal;
+  var _aprNom=(typeof CU!=='undefined'&&CU&&(CU.name||CU.short||CU.nombre))||'';
+  var _aprFecha=(typeof _hoyEc_==='function'?_hoyEc_():'');
+  if(_aprNom){ comF=_aplicarAprendiz_(comF,_aprNom,_aprFecha); comP=_aplicarAprendiz_(comP,_aprNom,_aprFecha); comE=_aplicarAprendiz_(comE,_aprNom,_aprFecha); }
   const totC=T.esSunsu?0:(comF+comP+comE);
   const totE=estF+estPack+estProd+gcVTotal;
 
@@ -9160,7 +9239,7 @@ function showAdd(){showModal(`<h3>Nuevo usuario</h3>
   <div class="field"><label>Rol</label><select id="mr"><option value="staff">Cosmetóloga</option><option value="reception">Recepción/Admin</option><option value="admin">Admin</option></select></div>
   <div class="field"><label>PIN (4 dígitos)</label><input type="password" inputmode="numeric" maxlength="4" id="mp" placeholder="0000"></div>
   <div class="field"><label>Color</label><input type="color" id="mc" value="#7A8FAF"></div>
-  ${_campoComFacial_(true, '')}
+  ${_campoComFacial_(true, '')}${_campoAprendiz_(false, '')}
   <div class="modal-btns"><button class="modal-btn cancel" onclick="closeModal()">Cancelar</button><button class="modal-btn primary" onclick="saveAdd()">Guardar</button></div>`);}
 function _leerComFacial_(prev){
   var on=!!(document.getElementById('mfac')&&document.getElementById('mfac').checked);
@@ -9175,8 +9254,10 @@ function saveAdd(){
   const n=document.getElementById('mn').value.trim(),s=document.getElementById('ms').value.trim(),r=document.getElementById('mr').value,p=document.getElementById('mp').value,col=document.getElementById('mc').value;
   if(!n||!s||p.length!==4){toast('Completa todos los campos con PIN de 4 dígitos','#B86B6B');return;}
   var fac=_leerComFacial_(null);
+  var apr=!!(document.getElementById('mapr')&&document.getElementById('mapr').checked);
+  var apri=document.getElementById('mapri')?document.getElementById('mapri').value:'';
   const users=getUsers().slice();
-  users.push({id:'u'+Date.now(),name:n,short:s,role:r,color:col,pin:p,pinReset:true,comFaciales:fac.comFaciales,comFacialesDesde:fac.comFacialesDesde});
+  users.push({id:'u'+Date.now(),name:n,short:s,role:r,color:col,pin:p,pinReset:true,comFaciales:fac.comFaciales,comFacialesDesde:fac.comFacialesDesde,aprendiz:apr,fecha_inicio_aprendiz:apri});
   saveUsers(users).then(function(d){
     if(!d||!d.ok){toast('❌ '+(d&&d.error?d.error:'No se guardó'),'#B86B6B');return;}
     closeModal();toast('✅ Usuario creado. En el primer ingreso debe cambiar el PIN','#6A9E7A');renderAdmin(document.getElementById('content'));
@@ -9190,7 +9271,7 @@ function showEdit(id){
     <div class="field"><label>Rol</label><select id="mr"><option value="staff" ${u.role==='staff'?'selected':''}>Cosmetóloga</option><option value="reception" ${u.role==='reception'?'selected':''}>Recepción/Admin</option><option value="admin" ${u.role==='admin'?'selected':''}>Admin</option><option value="admin_master" ${u.role==='admin_master'?'selected':''}>Admin Master</option></select></div>
     <div class="field"><label>Nuevo PIN (vacío = no cambiar)</label><input type="password" inputmode="numeric" maxlength="4" id="mp" placeholder="••••"></div>
     <div class="field"><label>Color</label><input type="color" id="mc" value="${u.color}"></div>
-    ${_campoComFacial_(u.comFaciales!==false, u.comFacialesDesde||'')}
+    ${_campoComFacial_(u.comFaciales!==false, u.comFacialesDesde||'')}${_campoAprendiz_(!!u.aprendiz, u.fecha_inicio_aprendiz||u.fechaInicioAprendiz||'')}
     <div class="modal-btns"><button class="modal-btn cancel" data-lg-desc onclick="closeModal()">Cerrar</button><button class="modal-btn primary" data-lg-save onclick="saveEdit('${id}')">Guardar</button></div>`);
   _lgMirar(document.getElementById('modal-body'));}
 function saveEdit(id){
@@ -9205,6 +9286,8 @@ function saveEdit(id){
   var fac=_leerComFacial_(prev);
   users[idx].comFaciales=fac.comFaciales;
   users[idx].comFacialesDesde=fac.comFacialesDesde;
+  users[idx].aprendiz=!!(document.getElementById('mapr')&&document.getElementById('mapr').checked);
+  users[idx].fecha_inicio_aprendiz=document.getElementById('mapri')?document.getElementById('mapri').value:'';
   saveUsers(users).then(function(d){
     if(!d||!d.ok){toast('❌ '+(d&&d.error?d.error:'No se guardó'),'#B86B6B');return;}
     closeModal();toast('✅ Actualizado','#6A9E7A');renderAdmin(document.getElementById('content'));
