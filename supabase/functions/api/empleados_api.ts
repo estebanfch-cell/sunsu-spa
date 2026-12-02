@@ -7,7 +7,7 @@ import { actorOf, nextSheet } from "./lib.ts";
 import { ecuadorParts, n, normNombre, round2, s, type Row } from "./domain.ts";
 import { enPrueba } from "./db.ts";
 import { esAdmin } from "./permisos.ts";
-import { siguienteAnual } from "./compras_beta.ts";
+import { siguienteOc } from "./compras_beta.ts";
 
 type R = Record<string, unknown>;
 
@@ -438,7 +438,7 @@ extend("emp_oc_servicios", "any", async (p, ctx, ses) => {
   if (!(total > 0) && p.forzar !== true && p.forzar !== "1") return { error: "No hay nada que facturar en ese periodo.", ...sums, periodo: ymd };
   const subtotal = round2(total / (1 + IVA));
   const iva = round2(total - subtotal);
-  const numero = siguienteAnual(ocs, "OC", anio);
+  const numero = siguienteOc(ocs, await ctx.db.all("ordenes_compra").catch(() => [] as Row[]), anio);
   const id = uid();
   const lineaNombre = rolFacturar != null ? `Servicios profesionales · ${ymd} (según su rol)` : `Servicios profesionales · comisiones ${ymd} (menos multas)`;
   const nota = rolFacturar != null

@@ -26,6 +26,13 @@
       L.map(function (x) { return "<tr><td>" + e(f(String(x.fecha).slice(0, 10))) + "</td><td>" + e(x.producto) + "</td><td>" + e(x.origen) + (x.detalle ? '<div class="mccf-sub">' + e(x.detalle) + "</div>" : "") + "</td><td>" + e(x.por) + '</td><td class="num">' + e(x.cantidad) + '</td><td class="num">' + $m(x.costo) + "</td></tr>"; }).join("") +
       "</tbody></table></div></details>";
   }
+  /** TK-OC1630: restocks anteriores que todavía no llegan (siguen abiertos en 📥 Recepciones). */
+  function pendHtml(c) {
+    var P = c.pendientes || []; if (!P.length) return "";
+    return '<div style="margin-top:10px"><b class="mccf-sub" style="color:#9a6a00">⏳ Pendiente de pedidos anteriores (no recibido)</b><div class="sheet-scroll"><table class="mcoc-t"><thead><tr><th>Pedido</th><th>SKU</th><th>Producto</th><th class="num">Pedido</th><th class="num">Recibido</th><th class="num">Pendiente</th></tr></thead><tbody>' +
+      P.map(function (x) { return "<tr><td>" + e(x.rst) + '<div class="mccf-sub">' + e(f(x.fecha)) + "</div></td><td>" + e(x.sku) + "</td><td>" + e(x.nombre) + '</td><td class="num">' + e(x.pedido) + '</td><td class="num">' + e(x.recibido) + '</td><td class="num"><b>' + e(x.pendiente) + "</b></td></tr>"; }).join("") +
+      '</tbody></table></div><p class="mcoc-sub">Va en la página 2 del PDF como pendiente; no se suma al pedido nuevo.</p></div>';
+  }
   function calcHtml() {
     var c = K.c; if (!c) return K.prov ? '<p class="mccf-sub">Calculando…</p>' : '<p class="note">Elige el proveedor y el periodo.</p>';
     var fact = c.fact || [];
@@ -53,6 +60,7 @@
       '<div class="mccf-card"><div class="mcoc-top"><div><b>2 · Pedido de restock</b><div class="mccf-sub">Pon cuánto pedir de cada producto. ' + (c.restock ? e(c.restock.numero) + " · " + e(c.restock.estado) : "Sin guardar") + "</div></div></div>" +
       '<div class="sheet-scroll" style="margin-top:8px"><table class="mcoc-t"><thead><tr><th>SKU</th><th>Producto</th><th class="num">En consignación</th><th class="num">Vendido</th><th class="num">Sugerido</th><th class="num">Restock</th></tr></thead><tbody>' + filasR + "</tbody></table></div>" +
       '<p class="err" id="cn-err"></p><div class="mcoc-acts">' + (c.restock && restAb ? '<button class="btn ghost small mcoc-cancel" type="button" id="cn-ranular">Anular pedido</button>' : "") + (restAb ? '<button class="btn small" type="button" id="cn-rsave">' + (c.restock ? "Actualizar pedido" : "Guardar pedido de restock") + "</button>" : "") + "</div>" +
+      pendHtml(c) +
       '<p class="mcoc-sub" style="margin-top:6px">El pedido aparece en 📥 Recepciones; lo que se recibe entra a la bodega Consignación.</p></div>' +
       '<div class="mccf-card"><div class="mcoc-top"><div><b>3 · Stock en Sunsu (consignación)</b>' + (c.stockNota ? '<div class="mccf-sub" style="color:#9a6a00">⚠️ ' + e(c.stockNota) + "</div>" : "") + '</div><div class="mcoc-pills"><button class="btn small" type="button" id="cn-pdf">📄 PDF (3 páginas)</button></div></div>' +
       '<div class="sheet-scroll" style="margin-top:8px"><table class="mcoc-t"><thead><tr><th>SKU</th><th>Producto</th><th class="num">En Sunsu</th><th class="num" title="Bodega Consignación (kardex nuevo)">Bodega</th><th class="num" title="Stock de Venta del sistema viejo, todavía no pasado a la bodega Consignación">Venta</th><th class="num">Cabinas</th><th class="num">Casa</th></tr></thead><tbody>' +
@@ -99,8 +107,9 @@
     };
     p1.aviso = "Vendido en consignación — periodo " + c.label + " (" + f(c.desde) + " al " + f(c.hasta) + "). Factúrese lo vendido en el periodo.";
     var p2 = { titulo: "Pedido de restock", numero: (c.restock && c.restock.numero) || "(sin guardar)", subt: "Consignación · " + c.label, info: info,
-      tabla: { cols: [{ t: "#", w: 0.4 }, { t: "SKU", w: 1.2 }, { t: "Producto", w: 4 }, { t: "Cantidad", w: 1, al: "r" }], filas: lineasR.map(function (l, i) { var it = nombres[l.producto_id] || {}; return [i + 1, it.sku || l.sku || "", it.nombre || l.nombre || "", l.cantidad]; }), vacio: "Sin productos para reponer" },
-      notas: ["Productos entregados en modalidad de consignación."] };
+      tabla: { cols: [{ t: "#", w: 0.4 }, { t: "SKU", w: 1.2 }, { t: "Producto", w: 4 }, { t: "Cantidad", w: 1, al: "r" }], filas: lineasR.map(function (l, i) { var it = nombres[l.producto_id] || {}; return [i + 1, it.sku || l.sku || "", it.nombre || l.nombre || "", l.cantidad]; })
+        .concat((c.pendientes || []).map(function (x, j) { return [lineasR.length + j + 1, x.sku, x.nombre + " — PENDIENTE " + x.rst + " (" + f(x.fecha) + ")", x.pendiente]; })), vacio: "Sin productos para reponer" },
+      notas: ["Productos entregados en modalidad de consignación."].concat((c.pendientes || []).length ? ["Las líneas «PENDIENTE» son de pedidos anteriores que todavía no se han recibido en Sunsu; no se suman a este pedido."] : []) };
     var p3 = { titulo: "Stock en Sunsu", numero: "al " + f(new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10)), subt: P.nombre, info: [["Proveedor", P.nombre], ["Periodo", c.label], ["Bodega", "Consignación + Venta"]],
       tabla: { cols: [{ t: "SKU", w: 1.2 }, { t: "Producto", w: 4 }, { t: "Unidades", w: 1, al: "r" }], filas: (c.stock || []).filter(function (s) { var n = Number(s.enSunsu != null ? s.enSunsu : Number(s.consignacion || 0) + Number(s.venta || 0)); return n !== 0; }).map(function (s) { return [s.sku, s.nombre, s.enSunsu != null ? s.enSunsu : Number(s.consignacion || 0) + Number(s.venta || 0)]; }), vacio: "Sin stock de consignación en Sunsu" } };
     return { nombre: "Consignación " + P.nombre + " " + c.label, paginas: [p1, p2, p3] };
