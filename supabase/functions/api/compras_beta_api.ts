@@ -12,7 +12,7 @@ import { runErp } from "./erp.ts";
 import { consultar } from "./query.ts";
 import { actasDeOc } from "./actas_api.ts";
 import { familiaDeFila } from "./ventas.ts";
-import { estadoOc, estadoPago, siguienteAnual, totales } from "./compras_beta.ts";
+import { estadoOc, estadoPago, siguienteAnual, siguienteOc, totales } from "./compras_beta.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
 const soloAdmin = (ses: Ses): Row | null => esAdmin(ses.rol) ? null : { error: "Solo administradores" };
@@ -118,7 +118,7 @@ export async function crearOc(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
   const conIva = p.con_iva !== false;
   const t = totales(L, conIva);
   const ocs = await todas(ctx, "erp_oc");
-  const numero = siguienteAnual(ocs, "OC", anioEc(ctx.now));
+  const numero = siguienteOc(ocs, await todas(ctx, "ordenes_compra"), anioEc(ctx.now));
   const id = uid();
   const tipo = s(p.tipo) === "consignacion" ? "consignacion" : "compra";
   await ctx.db.write(actor, "erp_oc", "insert", {}, {
@@ -214,7 +214,7 @@ extend("cmpb_cot_convertir", "any", async (p, ctx, ses) => {
     // Pre-orden vieja (erp_oc Borrador): pasa a OC aprobada con número nuevo.
     const o = (await todas(ctx, "erp_oc")).find((r) => r.id === idc.slice(3));
     if (!o || !(s(o.flujo) === "Borrador" || s(o.estado) === "borrador")) return { error: "Pre-orden no encontrada" };
-    const numero = siguienteAnual(await todas(ctx, "erp_oc"), "OC", anioEc(ctx.now));
+    const numero = siguienteOc(await todas(ctx, "erp_oc"), await todas(ctx, "ordenes_compra"), anioEc(ctx.now));
     await ctx.db.write(actorOf(ses), "erp_oc", "update", { id: o.id }, { numero, flujo: "Aprobada", estado: "abierta" });
     await logAccion(ctx.db, actorOf(ses), "OC CREAR", `${numero} desde pre-orden · ${o.id}`);
     return { ok: true, id: o.id, numero };

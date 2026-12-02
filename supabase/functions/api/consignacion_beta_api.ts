@@ -93,6 +93,9 @@ extend("cns_calc", "any", async (p, ctx, ses) => {
   const rst = (await todas(ctx, "beta_consig_restock")).filter((x) => s(x.proveedor_id) === prov.id && s(x.estado) !== "anulada");
   const restock = rst.find((x) => s(x.desde) === s(r.ini) && s(x.hasta) === s(r.fin));
   const stock = await stockConsig(ctx, ses, s(prov.familia));
+  // TK-OC1630 (Emilia t1017u): lo pedido en restocks anteriores que todavía no llega se muestra como pendiente
+  // (sigue abierto en 📥 Recepciones; no se suma al pedido nuevo para no recibirlo dos veces).
+  const pendientes = pendientesRestock(rst, s(r.ini));
   const items: Row[] = ((r.items || []) as Row[]).map((it) => ({ ...it, producto_id: idDe.get(skuCode(s(it.sku))) || "" }));
   // TK44: detalle del consumo interno del periodo (📦 Abrir producto o transferencia a cabina), a costo.
   const nomDe = new Map(prods.map((x) => [skuCode(s(x.sku)), s(x.nombre)]));
@@ -111,6 +114,7 @@ extend("cns_calc", "any", async (p, ctx, ses) => {
     ocLegacy: ocLegacy ? { numero: s(ocLegacy.numero), fecha: s(ocLegacy.fecha), total: n(ocLegacy.total), subtotal: n(ocLegacy.subtotal) } : null,
     precios: [...precios.values()].sort((a, b) => a.sku.localeCompare(b.sku)),
     restock: restock ? { id: s(restock.id), numero: s(restock.numero), lineas: restock.lineas, estado: s(restock.estado), fecha: s(restock.created_at) } : null,
+    pendientes,
     stock, stockNota: notaStock(stock), bodegaConsig: (await todas(ctx, "erp_bodegas")).some((b) => s(b.id) === BODEGA_CONSIGNACION),
     consumos, historial, restocks: rst.map((x) => ({ id: s(x.id), numero: s(x.numero), desde: s(x.desde), hasta: s(x.hasta), estado: s(x.estado), oc_id: s(x.oc_id) })),
   };
@@ -202,6 +206,18 @@ export async function restocksAbiertos(ctx: Ctx): Promise<Row[]> {
     const recibido = L.some((l) => n(l.recibido) > 0 || n(l.no_recibido) > 0);
     return { id: "rst:" + s(x.id), numero: s(x.numero), fecha: s(x.created_at).slice(0, 10), fecha_esperada: "", tipo: "restock", estado: recibido ? "Recibida parcial" : "Por recibir", proveedor: s(provs.find((p) => p.id === x.proveedor_id)?.nombre), productos: L.length, pendiente: round2(L.reduce((a, l) => a + pendienteRst(l), 0)) };
   });
+}
+/** Líneas con saldo por recibir de los restocks abiertos de periodos anteriores a `antesDe`. */
+export function pendientesRestock(rst: Row[], antesDe: string): Row[] {
+  const out: Row[] = [];
+  for (const x of rst) {
+    if (s(x.estado) !== "abierta" || !(s(x.hasta) < antesDe)) continue;
+    for (const l of (Array.isArray(x.lineas) ? x.lineas as Row[] : [])) {
+      const pend = pendienteRst(l);
+      if (pend > 0) out.push({ rst: s(x.numero), rst_id: s(x.id), desde: s(x.desde), hasta: s(x.hasta), fecha: s(x.created_at).slice(0, 10), producto_id: s(l.producto_id), sku: s(l.sku), nombre: s(l.nombre), pedido: n(l.cantidad), recibido: n(l.recibido), pendiente: pend });
+    }
+  }
+  return out.sort((a, b) => s(a.fecha).localeCompare(s(b.fecha)) || s(a.sku).localeCompare(s(b.sku)));
 }
 const pendienteRst = (l: Row) => Math.max(0, round2(n(l.cantidad) - n(l.recibido) - n(l.no_recibido)));
 export async function restockParaRecibir(ctx: Ctx, id: string): Promise<Row | null> {
