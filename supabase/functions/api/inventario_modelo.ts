@@ -122,6 +122,8 @@ export function repartirSalidaVenta(qty: number, lots: LoteStock[], consigId: st
 export function esVentaPagableProveedor(mov: Row, bodega?: Row): boolean {
   const tipo = s(mov.tipo);
   if (tipo !== "venta" && tipo !== "anulacion") return false;
+  // Deshacer una recepción también se graba como «anulacion» (delta negativo): no es una venta (VK-015 nov 2026).
+  if (tipo === "anulacion" && /^(recepcion|restock|entrada|compra|oc)$/.test(s(mov.doc_tipo))) return false;
   const due = propietarioDe(mov, "");
   if (due === PROP_SUNSU) return false;
   if (due === PROP_CONSIG) return true;
