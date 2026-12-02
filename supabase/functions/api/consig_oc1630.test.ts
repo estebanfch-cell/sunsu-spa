@@ -64,4 +64,21 @@ describe("TK-OC1630 consignación 16–30 nov", () => {
     const P = pendientesRestock(rst, "2026-11-16");
     assert.deepEqual(P.map((x) => [x.rst, x.sku, x.pendiente]), [["RST-2026-0003", "AS-003", 10], ["RST-2026-0003", "AS-006", 5]]);
   });
+  it("un alias no convierte VK-007 en HT-003 ni lo cuenta dos veces", async () => {
+    const db = new MemoryDb();
+    db.tables.set("erp_proveedores", [{ id: "pv", nombre: "Maira Fernanda Moya Rojas", activo: true, legacy_sheet_row: 5 }, { id: "ph", nombre: "Hebetronic S.A", activo: true, legacy_sheet_row: 4 }]);
+    db.tables.set("proveedores", [{ sheet_row: 5, nombre: "Maira Fernanda Moya Rojas", familia: "VK" }, { sheet_row: 4, nombre: "Hebetronic S.A", familia: "HT" }]);
+    db.tables.set("erp_productos", [{ id: "v7", sku: "VK-007", sku_proveedor: "VK-007", nombre: "Foam VK", activo: true, uso: "venta" }, { id: "h3", sku: "HT-003", sku_proveedor: "HT-003", nombre: "Foam HT", activo: true, uso: "venta" }]);
+    db.tables.set("beta_sku_alias", [{ alias: "VK-007", sku: "HT-003" }]);
+    db.tables.set("erp_bodegas", [{ id: VENTA, codigo: "VENTA", nombre: "Venta", tipo: "venta" }]);
+    db.tables.set("erp_stock", []);
+    db.tables.set("tickets", [{ id: 9, sheet_row: 1984, so_num: "TK-SO-1984", beta_num: "TK-20261124-1629", timestamp: "2026-11-24T17:41:49Z", vk_007: 1 }]);
+    db.tables.set("erp_movimientos", [{ id: 1, fecha: "2026-11-24T22:41:49Z", producto_id: "v7", bodega_id: VENTA, delta: -1, tipo: "venta", ticket_ref: "TK-20261124-1629" }]);
+    db.tables.set("erp_consignacion_consumo", []);
+    const now = new Date("2026-12-02T20:00:00Z");
+    const vk = await borradorConsig(db, now, { proveedor_id: "pv", familia: "VK", anio: 2026, mes: 11, quincena: 2, soloConsig: true });
+    const ht = await borradorConsig(db, now, { proveedor_id: "ph", familia: "HT", anio: 2026, mes: 11, quincena: 2, soloConsig: true });
+    assert.deepEqual((vk.fact as Record<string, unknown>[]).map((x) => [x.sku, x.vendido]), [["VK-007", 1]]);
+    assert.deepEqual((ht.fact as Record<string, unknown>[]).map((x) => [x.sku, x.vendido]), []);
+  });
 });
