@@ -32,8 +32,8 @@ describe("TK195 · nunca una línea DIF", () => {
   });
 
   it("cache TK195", () => {
-assert.match(html, /SUNSU_CACHE = "sunsu-2026-12-02-OC1630"/);
-    assert.match(sw, /const CACHE = "sunsu-2026-12-02-OC1630"/);
+assert.match(html, /SUNSU_CACHE = "sunsu-2026-12-02-SEGWA"/);
+    assert.match(sw, /const CACHE = "sunsu-2026-12-02-SEGWA"/);
     assert.match(html, /mc-tickets\.js\?v=20261126tk226/);
   });
 

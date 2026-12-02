@@ -5733,7 +5733,7 @@ function pintarCumples(){
     html+='<div style="padding:8px 0;border-bottom:1px solid var(--cream-d);display:flex;justify-content:space-between;align-items:center;gap:8px">'
       +'<div style="flex:1;min-width:0">'
       +'<div style="font-size:0.76rem;font-weight:700;color:var(--navy)">'+cu.nombre+' '+cu.apellido+(esHoy?' <span style="color:#C77D9E;font-weight:800">🎉 ¡HOY!</span>':'')+'</div>'
-      +'<div style="font-size:0.6rem;color:var(--gray)">🎂 '+cu.dia+' de '+mesNombre+(cu.telefono?' · 📱 '+cu.telefono:'')+'</div>'
+      +'<div style="font-size:0.6rem;color:var(--gray)">🎂 '+cu.dia+' de '+mesNombre+'</div>'
       +'</div>'
       +(telD?'<button onclick="_cumWaEnviar(\''+telD+'\',\''+waMsgC+'\',\''+claveCum(cu).replace(/'/g,'')+'\')" style="padding:6px 10px;background:'+(cu._waEnv?'#8FBF9F':'#25D366')+';color:white;border:none;border-radius:9px;font-size:0.72rem;font-weight:700;cursor:pointer;flex-shrink:0">💬'+(cu._waEnv?' ✓':'')+'</button>':'')
       +'</div>'
@@ -5821,18 +5821,21 @@ function pintarSeguimiento(){
       var retFmt=it.retorno?it.retorno.split('-').reverse().join('/'):'—';
       var visFmt=it.visita?it.visita.split('-').reverse().join('/'):'—';
       var diasTxt=dd===null?'':(dd>0?('hace '+dd+' día'+(dd===1?'':'s')):dd===0?'HOY':('en '+(-dd)+' día'+(dd===-1?'':'s')));
-      // Botón WhatsApp si Acuity tiene su teléfono
-      var telD=(it.telefono||'').replace(/[^0-9]/g,'');
-      if(telD.length===10&&telD.charAt(0)==='0') telD='593'+telD.slice(1); // 09XXXXXXXX → 5939XXXXXXXX
-      if(telD.length===9&&telD.charAt(0)==='9') telD='593'+telD;
-      // Plantilla según el grupo: atrasadas (y no-regresó) vs próximas (y a tiempo) — editables en ⚙ CONFIGURACION
+      // WhatsApp: icono oficial. El número NUNCA va al HTML (Alejandra / staff sin ver_telefonos).
+      // El backend (wa_preparar) arma wa.me; aquí solo usamos tiene_tel para habilitar el botón.
       var esAtrasadaMsg=(g.est.indexOf('Atrasada')>=0||g.est.indexOf('⛔')>=0);
-      var plantilla=esAtrasadaMsg?(window._segMsgAtr||''):(window._segMsgProx||'');
-      if(!plantilla) plantilla='Hola {nombre} 🌸 ¡Te saludamos de Sunsu Spa! Ya se acerca la fecha recomendada para tu próximo facial. ¿Te gustaría agendar tu cita? 💆‍♀️✨';
-      var waMsg=encodeURIComponent(plantilla.replace(/\{nombre\}/g,(it.nombre||'').trim()).replace(/\{fecha\}/g,retFmt));
-      // El boton abre WhatsApp Y anota "enviado" en el servidor: asi Alejandra (y todas)
-      // ven a quien ya se le escribio y a quien no, sin re-enviar dos veces.
-      var waBtn=telD?'<button onclick="_segWaEnviar('+it.tkRow+',\''+telD+'\',\''+waMsg+'\',\''+(it.cedula||'')+'\',\''+(it.nombre||'').replace(/'/g,'')+'\',\''+(it.apellido||'').replace(/'/g,'')+'\')" style="padding:6px 10px;background:'+(it.waEnviado?'#8FBF9F':'#25D366')+';color:white;border:none;border-radius:9px;font-size:0.72rem;font-weight:700;cursor:pointer;flex-shrink:0">💬'+(it.waEnviado?' ✓':'')+'</button>':'';
+      var esVisorSeg=(typeof _histEsVisor==='function'&&_histEsVisor())||(typeof CU!=='undefined'&&CU&&CU.role==='visor');
+      var icoWa=(typeof WA_ICON_SVG!=='undefined'&&WA_ICON_SVG)?WA_ICON_SVG:((window.SunsuWa&&SunsuWa.icon)||'WA');
+      var tieneTel=!!(it.tiene_tel);
+      var argsWa=it.tkRow+',\''+(it.cedula||'')+'\',\''+(it.nombre||'').replace(/'/g,'')+'\',\''+(it.apellido||'').replace(/'/g,'')+'\','+(esAtrasadaMsg?1:0);
+      var waBtn='';
+      if(!esVisorSeg){
+        if(tieneTel){
+          waBtn='<button type="button" class="mob-wa'+(it.waEnviado?' ok':'')+'" title="'+(it.waEnviado?'WhatsApp enviado':'Escribir por WhatsApp')+'" aria-label="WhatsApp" onclick="_segWaEnviar('+argsWa+')">'+icoWa+'</button>';
+        } else {
+          waBtn='<button type="button" class="mob-wa" disabled title="Sin teléfono" aria-label="Sin teléfono" style="opacity:.45;cursor:not-allowed;pointer-events:auto">'+icoWa+'</button>';
+        }
+      }
       var waTag=it.waEnviado?'<span style="font-size:0.6rem;font-weight:800;color:#2E7D52;background:#EAF6EE;border-radius:6px;padding:2px 7px;white-space:nowrap">✉️ Enviado '+((it.waFecha||'').split('-').reverse().join('/'))+(it.waPor?(' · '+it.waPor):'')+' — esperando respuesta</span>':'';
       var intentosTxt=(it.intentos&&it.intentos>0)?'<span style="color:var(--red);font-weight:700"> · 📵 '+it.intentos+' intento'+(it.intentos===1?'':'s')+' sin respuesta</span>':'';
       var argsSeg=it.tkRow+',\''+(it.cedula||'')+'\',\''+(it.nombre||'').replace(/'/g,'')+'\',\''+(it.apellido||'').replace(/'/g,'')+'\'';
@@ -5847,7 +5850,7 @@ function pintarSeguimiento(){
           +'<button onclick="resultadoSeguimiento('+argsSeg+',\'nd\')" style="padding:5px 10px;background:white;color:var(--gray);border:1.5px solid var(--gray-l);border-radius:9px;font-size:0.62rem;font-weight:700;cursor:pointer">🔕 No desea</button>';
       html+='<div id="segit-'+it.tkRow+'" style="padding:9px 0;border-bottom:1px solid var(--cream-d)'+(it.yaAgendo?';opacity:0.88':'')+'">'
         +'<div style="font-size:0.76rem;font-weight:700;color:var(--navy)">'+it.nombre+' '+it.apellido+'</div>'
-        +'<div style="font-size:0.6rem;color:var(--gray)">'+(it.cedula||'s/cédula')+(it.telefono?' · 📱 '+it.telefono:'')+' · última visita '+visFmt+' · '+it.cosmetologa+'</div>'
+        +'<div style="font-size:0.6rem;color:var(--gray)">'+(it.cedula||'s/cédula')+' · última visita '+visFmt+' · '+it.cosmetologa+'</div>'
         +'<div style="font-size:0.64rem;font-weight:700;color:'+g.color+'">Retorno: '+retFmt+(diasTxt?' · '+diasTxt:'')+intentosTxt+'</div>'
         +(waTag?'<div style="margin-top:4px">'+waTag+'</div>':'')
         +yaAg
@@ -5898,29 +5901,54 @@ function _segConfirmarTodas(){
   })
   .catch(function(){ if(btn){ btn.disabled=false; btn.textContent='✅ Confirmar todas'; } toast('❌ Sin conexión','#B86B6B'); });
 }
-// Abre WhatsApp con la plantilla y anota "enviado" en el servidor (fecha+quien).
-function _segWaEnviar(tkRow, tel, waMsg, cedula, nombre, apellido){
-  if(window.SunsuWa&&typeof SunsuWa.flujo==='function'){
-    var list=window._histData||window._histVisibles||[];
-    var t=list.filter(function(x){return String(x.tkRow)===String(tkRow);})[0];
-    var clave=t&&window.MCTickets&&MCTickets.claveDe?MCTickets.claveDe(t):(t&&t.so_num)||'';
-    SunsuWa.flujo({ ticket_clave:clave, tipo:'recordatorio', ticket:t });
-    return;
-  }
-  var _uWa=_waURL(tel,waMsg);
-  _abrirWaPestana(_uWa);
-  fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},
-    body:JSON.stringify({accion:'seguimientoWaEnviado', tkRow:tkRow, cedula:cedula, nombre:nombre, apellido:apellido, usuario:CU?CU.name:'—'})})
-  .then(function(r){return r.json();})
-  .then(function(d){
-    if(!d.ok) return; // si fallo la anotacion, no estorbar: el WhatsApp ya salio
-    (window._segItems||[]).forEach(function(x){
-      if(x.tkRow===tkRow){ x.waEnviado=true; x.waFecha=new Date().toISOString().slice(0,10); x.waPor=CU?CU.short||CU.name:''; }
-    });
-    pintarSeguimiento();
-    toast('✉️ Mensaje registrado como enviado','var(--green)');
-  })
-  .catch(function(){});
+// Abre WhatsApp por el backend (wa_preparar → wa.me) y anota "enviado".
+// Nunca recibe ni pinta el teléfono: el número se resuelve en el servidor.
+function _segWaEnviar(tkRow, cedula, nombre, apellido, atrasada){
+  if((typeof _histEsVisor==='function'&&_histEsVisor())||(typeof CU!=='undefined'&&CU&&CU.role==='visor')) return;
+  var vent=_reservarWaPestana();
+  var marcar=function(){
+    var body={tkRow:tkRow, cedula:cedula, nombre:nombre, apellido:apellido, usuario:CU?CU.name:'—'};
+    var req=(typeof api==='function')
+      ? Promise.resolve(api('seguimientoWaEnviado', body))
+      : fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(Object.assign({accion:'seguimientoWaEnviado'},body))}).then(function(r){return r.json();});
+    return req.then(function(d){
+      if(!d||!d.ok) return; // si falló la anotación, no estorbar: el WhatsApp ya salió
+      (window._segItems||[]).forEach(function(x){
+        if(x.tkRow===tkRow){ x.waEnviado=true; x.waFecha=new Date().toISOString().slice(0,10); x.waPor=CU?CU.short||CU.name:''; }
+      });
+      pintarSeguimiento();
+      toast('✉️ Mensaje registrado como enviado','var(--green)');
+    }).catch(function(){});
+  };
+  toast('⏳ Preparando WhatsApp…');
+  var payload={tkRow:tkRow, cedula:cedula, nombre:nombre, apellido:apellido, tipo:'recordatorio', atrasada:atrasada?'1':''};
+  var prepP=(typeof api==='function')
+    ? Promise.resolve(api('wa_preparar', payload))
+    : fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(Object.assign({accion:'wa_preparar'},payload))}).then(function(r){return r.json();});
+  prepP.then(function(prep){
+    if(!prep||prep.error){
+      if(vent){ try{ vent.close(); }catch(e0){} }
+      toast('❌ '+(prep&&prep.error||'No se pudo preparar el WhatsApp'),'#B86B6B');
+      return;
+    }
+    if(!prep.tiene_tel){
+      if(vent){ try{ vent.close(); }catch(e1){} }
+      toast('Sin teléfono','#C9A227');
+      return;
+    }
+    if(window.SunsuWa&&typeof SunsuWa.copiar==='function') try{ SunsuWa.copiar(prep.texto); }catch(e2){}
+    var abierto=false;
+    if(window.SunsuWa&&typeof SunsuWa.abrirUrl==='function') abierto=!!SunsuWa.abrirUrl(prep, vent);
+    else {
+      var u=prep.wa_url||prep.wa_url_web||'';
+      abierto=!!_abrirWaPestana(u, vent);
+    }
+    if(!abierto) toast('No se pudo abrir WhatsApp. El mensaje quedó copiado.','#C9A227');
+    return marcar();
+  }).catch(function(e){
+    if(vent){ try{ vent.close(); }catch(e3){} }
+    toast('❌ '+(e&&e.message||'Sin conexión'),'#B86B6B');
+  });
 }
 // Abre WhatsApp de cumpleanos y anota el envio (uno por clienta por ano).
 function _cumWaEnviar(tel, waMsg, clave){

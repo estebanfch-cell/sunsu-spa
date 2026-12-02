@@ -64,13 +64,21 @@ async function cfgMsgs(ctx: Ctx): Promise<Record<string, string>> {
   return mezclarPlantillas(m);
 }
 
+function fechaRetornoWa(v: unknown, fallback = ""): string {
+  const raw = s(v).slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw.split("-").reverse().join("/");
+  return raw || fallback;
+}
+
 async function ticketPorRef(ctx: Ctx, p: Row): Promise<Row | null> {
   const clave = s(p.ticket_clave || p.clave);
   const id = n(p.ticket_id || p.id);
   const so = s(p.so_num);
+  const rowN = n(p.tkRow || p.sheet_row);
   const rows = await ctx.db.all("tickets");
   return rows.find((r) => {
     if (r.borrado_at) return false;
+    if (rowN && n(r.sheet_row) === rowN) return true;
     if (clave && (claveDe(r, leerSerie(r, "so_num")) === clave || leerSerie(r, "so_num") === clave || s(r.beta_num) === clave)) return true;
     if (id && n(r.id) === id) return true;
     if (so && (leerSerie(r, "so_num") === so || s(r.so_num) === so)) return true;
@@ -113,7 +121,17 @@ extend("wa_preparar", "any", async (p, ctx, ses) => {
     tipos = modo === "recordatorio" || modo === "chat" ? [] : filtrarTipos(["facial", "paquete", "giftcard"], pedido);
   } else {
     const r = await ticketPorRef(ctx, p);
-    if (!r) return { error: "Ticket no encontrado" };
+    if (!r) {
+      if (modo === "recordatorio" || modo === "seguimiento") {
+        ced = s(p.cedula);
+        nombre = (s(p.nombre) + (s(p.apellido) ? " " + s(p.apellido) : "")).trim();
+        fecha = fechaRetornoWa(p.fecha || p.retorno);
+        tel = await buscarTelCliente(ctx, ced, nombre, "");
+        tipos = [];
+      } else {
+        return { error: "Ticket no encontrado" };
+      }
+    } else {
     const clave = claveDe(r, leerSerie(r, "so_num"));
     const cab = (await ctx.db.all("beta_tickets")).find((c) => s(c.clave) === clave);
     const d = (cab?.datos && typeof cab.datos === "object" ? cab.datos : {}) as Row;
@@ -121,6 +139,9 @@ extend("wa_preparar", "any", async (p, ctx, ses) => {
     nombre = s(d.nombre || r.nombre) + (s(d.apellido || r.apellido) ? " " + s(d.apellido || r.apellido) : "");
     codigo = s((r.orig as Row | undefined)?.cliente_codigo);
     fecha = s(r.timestamp).slice(0, 10);
+    if (modo === "recordatorio" || modo === "seguimiento") {
+      fecha = fechaRetornoWa(d.retorno || r.fecha_retorno, fecha);
+    }
     facial = s(r.facial_hecho);
     const paqs = { uso: /^\s*SI\b/i.test(s(r.paquete)) ? s(r.paquete).replace(/^\s*SI,?\s*/i, "") : "", compra: [s(r.compra_pack_3), s(r.compra_pack_6)].filter((x) => x && x !== "-").join(" · "), vigentes: [] as Row[], delTicket: [] as Row[] };
     try {
@@ -148,16 +169,18 @@ extend("wa_preparar", "any", async (p, ctx, ses) => {
       venta_gift: r.venta_gift,
       gift_card: r.gift_card,
     });
-    if (modo !== "chat" && modo !== "recordatorio") tipos = filtrarTipos(tipos.length ? tipos : ["facial"], pedido);
+    if (modo !== "chat" && modo !== "recordatorio" && modo !== "seguimiento") tipos = filtrarTipos(tipos.length ? tipos : ["facial"], pedido);
     tel = telefonoDeFuentes([{ telefono: d.telefono }]);
     if (!tel) tel = await buscarTelCliente(ctx, ced, nombre, codigo);
+    if (!ced) ced = s(p.cedula);
+    }
   }
 
   const msg = mensajeDe(tipos, plantillas, {
     cliente: nombre, nombre: s(nombre).split(" ")[0], facial, paquete, giftcard, fecha,
     usados, total, pend, atrasada: s(p.atrasada),
     sesiones: usados != null && total != null ? usados + "/" + total : "",
-  }, modo === "chat" || modo === "recordatorio" ? modo : undefined);
+  }, modo === "chat" ? "chat" : (modo === "recordatorio" || modo === "seguimiento" ? "recordatorio" : undefined));
 
   // Nunca devolvemos el número suelto: solo wa_url / texto / tiene_tel.
   const out = respuestaWa({ digitos: tel, texto: msg.texto, tipos, tipoMensaje: msg.tipoMensaje });
