@@ -10,10 +10,40 @@ import type { Ctx, Ses } from "./lib.ts";
 import {
   ADMIN, BETA_TABLES, addDays, b, calcularCiclo, cicloFin, cicloInicio, comisionProductos, comisionRecepcionDia,
   compraParaComision, ecuadorParts, esInterno, estadoTicket, facialSku, marcaDePersona, n, nombreEsAdmin, normCedula, normNombre, toCosmMark,
-  productQtys, rolCalcular, round2, s, skuCode, validarBitacora, ymdUtc, type Row, type TicketIn, esCancelado, personaEsRecepcionista, factorTk, factorAprendizDe } from "./domain.ts";
+  productQtys, rolCalcular, round2, s, skuCode, telefonoEc, validarBitacora, ymdUtc, type Row, type TicketIn, esCancelado, personaEsRecepcionista, factorTk, factorAprendizDe } from "./domain.ts";
 import { factorComisionTicket } from "./fecha_atencion.ts";
 import { acceso, esAdmin, esPropio, matrizDe } from "./permisos.ts";
+import { hayTelWa, telefonoDeFuentes } from "./wa_lib.ts";
 type R = Record<string, unknown>;
+
+async function mapaTelSeguimiento(ctx: Ctx): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const put = (ced: string, nom: string, row: unknown) => {
+    const d = telefonoDeFuentes([row]);
+    if (!d) return;
+    if (ced && !map.has("c:" + ced)) map.set("c:" + ced, d);
+    if (nom && !map.has("n:" + nom)) map.set("n:" + nom, d);
+  };
+  for (const t of ["clientas_registro", "beta_clientes", "clientas_antiguas", "erp_clientes"]) {
+    try {
+      for (const r of await ctx.db.all(t)) {
+        const datos = r.datos && typeof r.datos === "object" ? r.datos as R : null;
+        const ced = normCedula(r.cedula || r.ci || datos?.cedula);
+        const nom = normNombre((s(r.nombre) || s(datos?.nombres) || s(datos?.nombre)) + " " + (s(r.apellido) || s(datos?.apellido)));
+        put(ced, nom, r);
+      }
+    } catch { /* tabla ausente en tests o cutover */ }
+  }
+  return map;
+}
+
+function aplicarTelSeguimiento(o: R, telMap: Map<string, string>, verTel: boolean): void {
+  const ced = s(o.cedula);
+  const nom = normNombre(s(o.nombre) + " " + s(o.apellido));
+  const tel = (ced && telMap.get("c:" + ced)) || (nom && telMap.get("n:" + nom)) || "";
+  o.tiene_tel = !!(tel && hayTelWa(tel));
+  if (verTel && tel) o.telefono = telefonoEc(tel);
+}
 
 extend("getSeguimiento", "any", async (_p, ctx, ses) => {
   const ec = ecuadorParts(ctx.now).ymd;
@@ -46,17 +76,18 @@ extend("getSeguimiento", "any", async (_p, ctx, ses) => {
     }
     items.push(o);
   }
-  const tel = conTelefono(ses);
-  const regs = await ctx.db.all("clientas_registro");
-  const porCed = new Map(regs.map((r) => [normCedula(r.cedula), s(r.telefono)]));
-  if (tel) for (const o of items) o.telefono = porCed.get(s(o.cedula)) || "";
-  else for (const o of items) o.telefono = "";
+  const verTel = conTelefono(ses);
+  const telMap = await mapaTelSeguimiento(ctx);
+  for (const o of items) aplicarTelSeguimiento(o, telMap, verTel);
   const cumples = [];
   const mes = ecuadorParts(ctx.now).m;
+  const regs = await ctx.db.all("clientas_registro");
   for (const r of regs) {
     const fn = ymdUtc(r.fecha_de_nacimiento);
     if (!fn || Number(fn.slice(5, 7)) !== mes) continue;
-    cumples.push({ nombre: s(r.nombre), apellido: s(r.apellido), cedula: normCedula(r.cedula), dia: Number(fn.slice(8, 10)), telefono: tel ? s(r.telefono) : "" });
+    const o: R = { nombre: s(r.nombre), apellido: s(r.apellido), cedula: normCedula(r.cedula), dia: Number(fn.slice(8, 10)) };
+    aplicarTelSeguimiento(o, telMap, verTel);
+    cumples.push(o);
   }
   const msgs = await kvGet(ctx.db, "mensajes_cache");
   return {
