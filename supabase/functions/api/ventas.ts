@@ -1178,6 +1178,20 @@ export async function reporteConsumos(db: Db, p: Row): Promise<Row> {
   return { ok: true, desde, hasta, venta: vArr, cabina: cArr, faciales: fArr, totales };
 }
 
+/** Fecha (hora de Ecuador) de un ticket o movimiento para la quincena de consignación. */
+export function ymdEcConsig(v: unknown): string {
+  if (v == null || v === "") return "";
+  if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v.trim())) return v.trim();
+  const d = v instanceof Date ? v : new Date(String(v));
+  if (Number.isNaN(d.getTime())) return s(v).slice(0, 10);
+  return ecuadorParts(d).ymd;
+}
+/** Referencias con las que el kardex puede nombrar un ticket (TK-AAAAMMDD-N, TK-SO-N, TK-ROW-N). */
+export function refsTicketConsig(t: Row): string[] {
+  const out = [s(t.beta_num), s(t.so_num), t.sheet_row != null && s(t.sheet_row) ? "TK-ROW-" + s(t.sheet_row) : ""];
+  return [...new Set(out.map((x) => x.trim().toUpperCase()).filter(Boolean))];
+}
+
 export async function borradorConsig(db: Db, now: Date, p: Row): Promise<Row> {
   const provs = await db.all("erp_proveedores");
   const prov = provs.find((r) => r.id === p.proveedor_id || s(r.nombre).toLowerCase() === s(p.proveedor).toLowerCase());
@@ -1205,10 +1219,13 @@ export async function borradorConsig(db: Db, now: Date, p: Row): Promise<Row> {
     return pr ? skuCode(s(pr.sku_proveedor) || s(pr.sku)) || fallback : fallback;
   };
   const vendido = new Map<string, number>();
-  const vistosMov = new Set<string>();
+  // TK-OC1630 (Emilia t1017u): el kardex manda solo para el ticket que SÍ tiene movimiento de ese producto.
+  // Antes, si un producto tenía cualquier venta en kardex en el periodo, se descartaban todos sus tickets
+  // (y los del 17–18 nov 2026, previos al kardex de ventas, se perdían de la OC).
+  const conMov = new Set<string>();
   try {
     for (const m of await db.all("erp_movimientos")) {
-      const fecha = ymdUtc(m.fecha) || s(m.fecha).slice(0, 10);
+      const fecha = ymdEcConsig(m.fecha);
       if (!fecha || fecha < q.ini || fecha > q.fin) continue;
       const pr = prods.find((r) => s(r.id) === s(m.producto_id));
       const sku = skuPagoDe(s(m.producto_id), skuCode(s(pr?.sku) || s(m.sku)));
@@ -1218,14 +1235,17 @@ export async function borradorConsig(db: Db, now: Date, p: Row): Promise<Row> {
       const qPag = qtyPagableProveedor(m, bodDe.get(String(m.bodega_id)));
       if (!qPag && s(m.tipo) !== "venta" && s(m.tipo) !== "anulacion") continue;
       if (s(m.tipo) === "venta" || s(m.tipo) === "anulacion") {
-        vistosMov.add(s(m.producto_id) || sku);
+        const ref = s(m.ticket_ref).toUpperCase();
+        if (ref) conMov.add(ref + "|" + (s(m.producto_id) || sku));
         if (qPag) vendido.set(sku, round2((vendido.get(sku) || 0) + qPag));
       }
     }
   } catch { /* sin kardex se usa el fallback de tickets */ }
   for (const t of await db.all("tickets")) {
-    const fecha = ymdUtc(t.timestamp);
+    if (t.borrado_at || esCancelado(t)) continue;
+    const fecha = ymdEcConsig(t.timestamp);
     if (!fecha || fecha < q.ini || fecha > q.fin) continue;
+    const refs = refsTicketConsig(t);
     for (const pr of productQtys(t)) {
       const raw = skuCode(pr.sku);
       const sku = canonDe(raw);
@@ -1233,8 +1253,8 @@ export async function borradorConsig(db: Db, now: Date, p: Row): Promise<Row> {
       const skuPago = skuCode(s(prod?.sku_proveedor) || sku || raw);
       if (!skuPago.startsWith(familia + "-") && !sku.startsWith(familia + "-") && !raw.startsWith(familia + "-")) continue;
       if (vendeDesdeCabina(prod || porSkuProd.get(sku), skuPago)) continue;
-      // Si ya hay movimientos de este producto en el periodo, el kardex (con dueño) manda.
-      if (prod && vistosMov.has(s(prod.id))) continue;
+      // Si este ticket ya tiene movimiento de kardex de este producto, el kardex (con dueño) manda.
+      if (refs.some((r) => conMov.has(r + "|" + (prod ? s(prod.id) : skuPago)) || conMov.has(r + "|" + skuPago))) continue;
       vendido.set(skuPago, (vendido.get(skuPago) || 0) + pr.qty);
     }
   }

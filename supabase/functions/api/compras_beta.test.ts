@@ -44,7 +44,7 @@ describe("compras v2 (TK24)", () => {
     assert.equal(m.proveedores[0].familia, "JN");
     const r = await call(db, "cmpb_crear", { proveedor_id: "p1", lineas: [{ producto_id: "a", cantidad: 3 }, { producto_id: "b", cantidad: 2, precio: 4 }] });
     assert.equal(r.ok, true, JSON.stringify(r));
-    assert.equal(r.numero, "OC-2026-0080");
+    assert.equal(r.numero, "OC-2026-080");
     assert.equal(r.total, 43.7);
     const g = await call(db, "cmpb_get", { id: r.id });
     assert.equal(g.oc.estado, "Por recibir");
@@ -61,7 +61,7 @@ describe("compras v2 (TK24)", () => {
     assert.ok(!l.items.some((i: any) => i.estado === "Cotización"));
     assert.equal(l.cotizaciones.length, 1);
     const cv = await call(db, "cmpb_cot_convertir", { id: c.id });
-    assert.equal(cv.numero, "OC-2026-0081");
+    assert.equal(cv.numero, "OC-2026-081");
     const cc = await call(db, "cmpb_cot_get", { id: c.id });
     assert.equal(cc.cot.estado, "convertida");
     const x = await call(db, "cmpb_cancelar", { id: cv.id, motivo: "duplicada" });
