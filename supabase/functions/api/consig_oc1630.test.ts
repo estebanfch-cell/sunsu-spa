@@ -1,3 +1,4 @@
+import { qtyPagableProveedor } from "./inventario_modelo.ts";
 // TK-OC1630 (Emilia t1017u): OC de consignación 16–30 nov 2026.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -80,5 +81,10 @@ describe("TK-OC1630 consignación 16–30 nov", () => {
     const ht = await borradorConsig(db, now, { proveedor_id: "ph", familia: "HT", anio: 2026, mes: 11, quincena: 2, soloConsig: true });
     assert.deepEqual((vk.fact as Record<string, unknown>[]).map((x) => [x.sku, x.vendido]), [["VK-007", 1]]);
     assert.deepEqual((ht.fact as Record<string, unknown>[]).map((x) => [x.sku, x.vendido]), []);
+  });
+  it("deshacer una recepción (anulacion de doc recepcion) no cuenta como vendido", () => {
+    assert.equal(qtyPagableProveedor({ tipo: "anulacion", delta: -5, propietario: "consignacion", doc_tipo: "recepcion" }, { codigo: "VENTA", tipo: "venta" }), 0);
+    assert.equal(qtyPagableProveedor({ tipo: "anulacion", delta: 1, propietario: "consignacion", doc_tipo: "ticket" }, { codigo: "VENTA", tipo: "venta" }), -1);
+    assert.equal(qtyPagableProveedor({ tipo: "venta", delta: -2, propietario: "consignacion", doc_tipo: "ticket" }, { codigo: "VENTA", tipo: "venta" }), 2);
   });
 });
