@@ -1229,14 +1229,14 @@ export async function borradorConsig(db: Db, now: Date, p: Row): Promise<Row> {
       if (!fecha || fecha < q.ini || fecha > q.fin) continue;
       const pr = prods.find((r) => s(r.id) === s(m.producto_id));
       const sku = skuPagoDe(s(m.producto_id), skuCode(s(pr?.sku) || s(m.sku)));
+      // El ticket que ya bajó kardex (de cualquier familia) no se vuelve a contar por ticket.
+      if ((s(m.tipo) === "venta" || s(m.tipo) === "anulacion") && s(m.ticket_ref)) conMov.add(s(m.ticket_ref).toUpperCase() + "|" + (s(m.producto_id) || sku));
       const fam = sku.startsWith(familia + "-") || skuCode(s(pr?.sku)).startsWith(familia + "-") || skuCode(s(pr?.sku_proveedor)).startsWith(familia + "-");
       if (!fam) continue;
       if (vendeDesdeCabina(pr || porSkuProd.get(sku), sku)) continue;
       const qPag = qtyPagableProveedor(m, bodDe.get(String(m.bodega_id)));
       if (!qPag && s(m.tipo) !== "venta" && s(m.tipo) !== "anulacion") continue;
       if (s(m.tipo) === "venta" || s(m.tipo) === "anulacion") {
-        const ref = s(m.ticket_ref).toUpperCase();
-        if (ref) conMov.add(ref + "|" + (s(m.producto_id) || sku));
         if (qPag) vendido.set(sku, round2((vendido.get(sku) || 0) + qPag));
       }
     }
@@ -1248,7 +1248,8 @@ export async function borradorConsig(db: Db, now: Date, p: Row): Promise<Row> {
     const refs = refsTicketConsig(t);
     for (const pr of productQtys(t)) {
       const raw = skuCode(pr.sku);
-      const sku = canonDe(raw);
+      // Si el código del ticket es un producto que existe, manda ese producto (un alias no lo pisa: VK-007 ≠ HT-003).
+      const sku = porSkuProd.has(raw) ? raw : canonDe(raw);
       const prod = porSkuProd.get(sku) || prods.find((r) => skuCode(s(r.sku_proveedor)) === raw || skuCode(s(r.codigo_interno)) === raw);
       const skuPago = skuCode(s(prod?.sku_proveedor) || sku || raw);
       if (!skuPago.startsWith(familia + "-") && !sku.startsWith(familia + "-") && !raw.startsWith(familia + "-")) continue;
