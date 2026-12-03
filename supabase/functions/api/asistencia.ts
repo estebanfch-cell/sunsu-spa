@@ -553,21 +553,51 @@ export function validarSolicitudVacacion(saldo: SaldoVacaciones, dias: number): 
   return null;
 }
 
-/** Si pasaron `graciaHoras` (2) después de la hora de salida del horario, hay que cerrar la jornada a esa hora de salida (sin foto). */
+/** Hora (America/Guayaquil) a partir de la cual se cierra sola una salida olvidada. Nadie se queda más tarde. */
+export const CIERRE_AUTO_HORA = "21:00";
+
+/** Entradas sin una salida posterior, en orden. Si alguien marcó al día siguiente sin cerrar el anterior, quedan las dos. */
+export function turnosSinSalida<T extends { tipo: string; ts: string; anulado?: boolean }>(filas: T[]): { entrada: T; ymd: string }[] {
+  const vivos = filas.filter((r) => r.anulado !== true).slice().sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+  const abiertos: { entrada: T; ymd: string }[] = [];
+  let abierto: T | null = null;
+  for (const r of vivos) {
+    const t = String(r.tipo);
+    if (t === "entrada") {
+      if (abierto) abiertos.push({ entrada: abierto, ymd: ecuadorParts(new Date(abierto.ts)).ymd });
+      abierto = r;
+    } else if (t === "salida" && abierto && String(r.ts) >= String(abierto.ts)) {
+      abierto = null;
+    }
+  }
+  if (abierto) abiertos.push({ entrada: abierto, ymd: ecuadorParts(new Date(abierto.ts)).ymd });
+  return abiertos;
+}
+
+/**
+ * Se aplica después de las 21:00 America/Guayaquil del día de la entrada, o en cuanto corre
+ * (cron o la siguiente marca) si la entrada es de un día anterior.
+ * La salida registrada es la hora de fin del horario de ese día, nunca más tarde de las 21:00.
+ * Si no hay horario se usa `horaSalida` (p. ej. la de asistencia_config, 18:00).
+ */
 export function debeCerrarAutomaticamente(opts: {
   entradaTs: string;
   horaSalida: string;
   ahoraIso: string;
+  /** Ignorado: el cierre ya no espera 2 h después del fin del horario, sino las 21:00. */
   graciaHoras?: number;
 }): { aplicar: boolean; tsSalida: string; ymd: string } {
   const ymd = ecuadorParts(new Date(opts.entradaTs)).ymd;
-  let tsSalida = instanteEcuador(ymd, opts.horaSalida || "18:00");
+  let hora = opts.horaSalida || "18:00";
+  if (hmToMin(hora) > hmToMin(CIERRE_AUTO_HORA)) hora = CIERRE_AUTO_HORA;
+  let tsSalida = instanteEcuador(ymd, hora);
   if (new Date(tsSalida).getTime() <= new Date(opts.entradaTs).getTime()) {
     const [y, m, d] = ymd.split("-").map(Number);
     const nx = new Date(Date.UTC(y, m - 1, d + 1));
     const y2 = `${nx.getUTCFullYear()}-${pad(nx.getUTCMonth() + 1)}-${pad(nx.getUTCDate())}`;
-    tsSalida = instanteEcuador(y2, opts.horaSalida || "18:00");
+    tsSalida = instanteEcuador(y2, hora);
   }
-  const gracia = (opts.graciaHoras ?? 2) * 3600000;
-  return { aplicar: new Date(opts.ahoraIso).getTime() >= new Date(tsSalida).getTime() + gracia, tsSalida, ymd };
+  const ahora = ecuadorParts(new Date(opts.ahoraIso));
+  const aplicar = ahora.ymd > ymd || (ahora.ymd === ymd && ahora.hh >= 21);
+  return { aplicar, tsSalida, ymd };
 }

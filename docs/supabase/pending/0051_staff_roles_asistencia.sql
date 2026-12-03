@@ -125,4 +125,5 @@ alter table public.asistencia_marcajes drop constraint if exists asistencia_marc
 alter table public.asistencia_marcajes add constraint asistencia_marcajes_manual_motivo
   check (origen not in ('manual','automatica') or coalesce(btrim(motivo_manual),'') <> '');
 
--- El cierre lo dispara un cron (edge o pg_cron) cada 15 min, fuera de :00–:15, llamando asis_cierre_automatico.
+-- El cierre lo dispara pg_cron (asis-cierre-automatico) a :05/:25/:40/:55, llamando asis_cierre_automatico.
+-- Se aplica después de las 21:00 America/Guayaquil, a la hora de fin del horario (máx. 21:00).
