@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { MemoryDb } from "./db.ts";
 import { handle } from "./handlers.ts";
 import "./paquetes_beta_api.ts";
+import "./personal_api.ts";
 import { parseUso, textoUso, vistaPaquete } from "./paquetes_beta.ts";
 import type { Row } from "./domain.ts";
 
@@ -65,5 +66,40 @@ describe("Paquetes beta", () => {
     assert.match(String((await h("pq_borrar", "adm", { id: 5, motivo: "" })).error), /motivo/);
     assert.equal((await h("pq_borrar", "adm", { id: 5, motivo: "duplicado" })).ok, true);
     assert.equal((await h("pq_lista", "adm", { estado: "todos" })).total, 0);
+  });
+  it("staff busca y marca el paquete de otra vendedora (aunque el rol esté en propio)", async () => {
+    const { db, h } = semilla();
+    db.tables.get("sesiones")!.push(
+      { token: "and", uid: "u-and", rol: "cosmetologa", name: "Andrea Robles", exp: "2099-01-01T00:00:00.000Z" },
+      { token: "vis", uid: "u-vis", rol: "visor", name: "Skin Visor", exp: "2099-01-01T00:00:00.000Z" },
+    );
+    db.tables.get("usuarios")!.push(
+      { id: "u-and", nombre: "Andrea Robles", rol: "cosmetologa" },
+      { id: "u-vis", nombre: "Skin Visor", rol: "visor" },
+    );
+    db.tables.set("app_modulos", [{ rol: "cosmetologa", modulo: "paquetes", acceso: "propio" }]);
+    db.tables.get("paquetes")!.push({
+      id: 370, sheet_row: 372, codigo: "PACK-372", cedula: "1716864440.0", nombres: "Camilo", apellidos: "Cevallos",
+      sku: "SUNSU-21", paquete: "PAQUETE (3) FACIAL SUNSU PORCELANA", vendido_por: "DEJANEIRA ESPINOZA",
+      dia: 25, mes: 4, ano: 26, uso_1: true, fecha_1: "30/05/26 Facial Gold-Aging · EFCH",
+      uso_2: false, fecha_2: null, completo: false,
+    });
+    const l = await h("pq_lista", "and", { q: "Camilo Cevallos", estado: "activos" });
+    assert.equal(l.error, undefined, String(l.error));
+    assert.equal(l.total, 1);
+    const it = (l.items as Row[])[0];
+    assert.equal(it.codigo, "PACK-372");
+    assert.equal(it.vendidoPor, "DEJANEIRA ESPINOZA");
+    assert.equal(it.usados, 1);
+    assert.equal(it.total, 3);
+    const blob = JSON.stringify(l);
+    assert.equal(/telefon|whatsapp|"email"|correo|celular/i.test(blob), false);
+    const g = await h("pq_get", "and", { id: 370 });
+    assert.equal(g.ok, true, String(g.error));
+    assert.equal((g.item as Row).vendidoPor, "DEJANEIRA ESPINOZA");
+    assert.equal(g.puedeMarcar, true);
+    const old = await h("paq_list", "and", { q: "Camilo Cevallos" });
+    assert.ok((old.items as Row[]).some((x) => x.codigo === "PACK-372"), String(old.error));
+    assert.match(String((await h("pq_lista", "vis", { q: "Camilo Cevallos" })).error), /clientas y citas|permiso/);
   });
 });
