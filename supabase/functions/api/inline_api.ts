@@ -5,6 +5,7 @@ import { extend, crearTicket } from "./handlers.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { actorOf, kvGet, kvSet, logAccion, nextSheet } from "./lib.ts";
 import { resolverAvisosObsoletos } from "./avisos_auto.ts";
+import { tituloSolicitud } from "./solicitud_titulo.ts";
 import { acceso, esAdmin, esPropio, matrizDe, MODULOS, normalizarRol, puedeVerContacto, ROLES } from "./permisos.ts";
 import { runErp } from "./erp.ts";
 import { compraParaComision, ecuadorParts, IVA, n, normCedula, normNombre, PCT_COMISION_PRODUCTO, round2, s, skuCode, ymdUtc, type Row } from "./domain.ts";
@@ -1785,7 +1786,8 @@ extend("getSolicitudes", "any", async (p, ctx, ses) => {
   const pendientes = visibles.filter((r) => s(r.estado) === "pendiente");
   const historial = visibles.filter((r) => s(r.estado) !== "pendiente");
   // Por defecto solo las pendientes. El historial va en un link discreto «Ver historial».
-  const items = p && p.historial === true ? historial : pendientes;
+  const crudos = p && p.historial === true ? historial : pendientes;
+  const items = crudos.map((r) => ({ ...r, titulo: tituloSolicitud(r) }));
   return { ok: true, items, pendientes: pendientes.length, pendientesPrueba: pendientes.filter((r) => r.prueba === true).length, historial: historial.length };
 });
 
