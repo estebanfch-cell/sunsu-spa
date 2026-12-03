@@ -4,7 +4,7 @@
 import { extend } from "./handlers.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { actorOf, logAccion } from "./lib.ts";
-import { esAdmin, acceso, esPropio, matrizDe } from "./permisos.ts";
+import { esAdmin, acceso, matrizDe } from "./permisos.ts";
 import { ecuadorParts, n, normCedula, s, USO_FIELDS, ymdUtc, type Row } from "./domain.ts";
 import { consultar, type Filtro } from "./query.ts";
 import { textoUso, vistaPaquete } from "./paquetes_beta.ts";
@@ -64,11 +64,11 @@ extend("pq_lista", "any", async (p, ctx, ses) => {
   const F: Filtro[] = [{ col: "borrado_at", op: "is_null" }, { op: "or", de: [{ col: "cedula", op: "not_null" }, { col: "nombres", op: "not_null" }] }];
   const q = s(p.q).trim();
   if (q && q !== "*") F.push({ op: "palabras", cols: ["codigo", "beta_codigo", "cedula", "nombres", "apellidos", "paquete", "sku", "vendido_por"], val: q.split(/\s+/).slice(0, 5) });
-  if (perm === "propio" && ses.name) F.push({ op: "palabras", cols: ["vendido_por"], val: [s(ses.name).split(" ")[0]] });
+  // Emilia 2/12: el personal atiende el paquete de cualquier clienta, lo haya vendido o no.
+  // "propio" no filtra por vendido_por. visor ya entra como perm "no". Comisión/vendedor no se tocan.
   const rows = (await consultar(ctx.db, "paquetes", { cols: COLS, filtros: F, orden: [{ col: "sheet_row", desc: true }] })).rows;
   const AJ = await ajustes(ctx);
   let L = rows.map((r) => vistaPaquete(r, AJ.get(String(r.id)))).filter((v) => !v.borrado && (v.cedula || v.nombre));
-  if (perm === "propio") L = L.filter((v) => esPropio(s(v.vendidoPor), ses));
   // TK111: más recientes primero por fecha de compra (las filas beta tienen sheet_row negativo y quedaban al final).
   L.sort((x, y) => s(y.fechaCompra).localeCompare(s(x.fechaCompra)) || Math.abs(n(y.fila)) - Math.abs(n(x.fila)));
   const cuenta = { todos: L.length, activos: L.filter((v) => v.estado !== "completo" && v.estado !== "anulado").length, completos: L.filter((v) => v.estado === "completo").length, anulados: L.filter((v) => v.estado === "anulado").length };
@@ -92,7 +92,6 @@ extend("pq_get", "any", async (p, ctx, ses) => {
   const aj = await ajusteDe(ctx, r.id);
   const v = vistaPaquete(r, aj);
   if (v.borrado) return { error: "Este paquete fue dado de baja" + (aj && s(aj.motivo) ? ": " + s(aj.motivo) : "") };
-  if (perm === "propio" && !esPropio(s(v.vendidoPor), ses)) return { error: "No tienes permiso" };
   if (!v.clienteCodigo) v.clienteCodigo = (await codigosCliente(ctx, [s(v.cedula)])).get(normCedula(v.cedula)) || "";
   // Ticket de cada sesión: el del día con la misma cédula (si no quedó anotado al marcar).
   const ced = normCedula(v.cedula);
@@ -229,7 +228,6 @@ SOLICITUD_HOOKS["paquete_beta"] = {
     if (!r || r.borrado_at) return { error: "Paquete no encontrado" };
     const v = vistaPaquete(r, await ajusteDe(ctx, r.id));
     if (v.borrado) return { error: "El paquete está dado de baja" };
-    if (perm === "propio" && !esPropio(s(v.vendidoPor), ses)) return { error: "No tienes permiso" };
     const cli = (s(v.nombre) + " " + s(v.apellido)).trim();
     return { row: r, antes: planoPaquete(v), etiqueta: "Paquete " + s(v.codigo) + (cli ? " · " + cli : ""), enlace: "#/m/gift/paquetes/" + r.id };
   },
