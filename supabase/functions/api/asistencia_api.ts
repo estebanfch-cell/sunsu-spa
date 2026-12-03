@@ -7,6 +7,7 @@ import { acceso, esAdmin, esPropio, matrizDe } from "./permisos.ts";
 import {
   diasDeVacacion, saldoVacaciones, validarSolicitudVacacion,
   calcularDia, calcularNomina, configDesde, estadoReloj, evaluarUbicacion, instanteEcuador, validarSecuencia, hmToMin,
+  debeCerrarAutomaticamente, turnosSinSalida,
   type JibbleIn, type MarcajeIn, type NominaHoras, type PermisoIn,
 } from "./asistencia.ts";
 import { enPrueba } from "./db.ts";
@@ -301,6 +302,8 @@ extend("asis_marcar", "any", async (p, ctx, ses) => {
   const cfg = await configDe(ctx);
   const ts = ctx.now.toISOString();
   const fecha = ymdDeTs(ts);
+  // Si quedó una entrada de un día anterior sin salida, se cierra sola (a la hora del horario) antes de marcar la de hoy.
+  await aplicarCierresAutomaticos(ctx, ses, nombre).catch(() => []);
   const todos = await ctx.db.all("asistencia_marcajes");
   const mios = marcajesDe(todos, nombre).filter((m) => ymdDeTs(m.ts) === fecha);
   const seq = validarSecuencia(mios, tipo);
@@ -348,6 +351,8 @@ extend("asis_hoy", "any", async (p, ctx, ses) => {
   const nombre = esAdmin(ses.rol) && s(p.nombre) ? s(p.nombre) : ses.name;
   const cfg = await configDe(ctx);
   const fecha = ecuadorParts(ctx.now).ymd;
+  // Al abrir Mi asistencia / Asistencias: cierra salidas olvidadas de días anteriores, y las de hoy después de las 21:00.
+  await aplicarCierresAutomaticos(ctx, ses, esAdmin(ses.rol) ? undefined : nombre).catch(() => []);
   const crudos = (await ctx.db.all("asistencia_marcajes")).filter((r) => mismo(s(r.nombre), nombre) && ymdDeTs(s(r.ts)) === fecha);
   const marcajes = marcajesDe(crudos, nombre);
   const dia = calcularDia(fecha, marcajes, cfg, await feriadosDe(ctx), permisosDe(await ctx.db.all("permisos"), nombre));
@@ -955,8 +960,10 @@ extend("asis_calendario", "any", async (p, ctx, ses) => {
   };
 });
 
-extend("asis_cierre_automatico", "any", async (_p, ctx, ses) => {
-  if (!esAdmin(ses.rol)) return { error: "Solo un proceso de admin o el cron cierra las salidas automáticas." };
+type CierreAuto = { nombre: string; ts: string; hora_salida: string; fallbackHorario: boolean; ymd: string };
+
+/** Cierra entradas sin salida: las de días anteriores en cuanto corre, las de hoy después de las 21:00 Ecuador, a la hora de fin del horario (máx. 21:00). EFCH/EMI no entran. */
+async function aplicarCierresAutomaticos(ctx: Ctx, ses: Ses, soloNombre?: string): Promise<CierreAuto[]> {
   const cfg = await configDe(ctx);
   const todos = (await ctx.db.all("asistencia_marcajes").catch(() => [] as Row[])).filter((r) => r.anulado !== true);
   const porPersona = new Map<string, Row[]>();
@@ -964,53 +971,60 @@ extend("asis_cierre_automatico", "any", async (_p, ctx, ses) => {
   for (const r of todos) {
     const nomb = s(r.nombre);
     if (!nomb || esAdmC(nomb)) continue;
+    if (soloNombre && !mismo(nomb, soloNombre)) continue;
     const arr = porPersona.get(nomb) || [];
     arr.push(r);
     porPersona.set(nomb, arr);
   }
-  const { debeCerrarAutomaticamente } = await import("./asistencia.ts");
   const { cargarHorarios } = await import("./horarios_api.ts").catch(() => ({ cargarHorarios: async () => ({ horarios: [], asignaciones: [] }) }));
   const { horarioAsignado, jornadaDe } = await import("./horarios.ts").catch(() => ({ horarioAsignado: () => null, jornadaDe: () => ({ trabaja: true, desde: cfg.hora_entrada, hasta: cfg.hora_salida }) }));
   let pack: { horarios: unknown[]; asignaciones: unknown[] } | null = null;
   try { pack = await cargarHorarios(ctx) as { horarios: unknown[]; asignaciones: unknown[] }; } catch { pack = null; }
-  const cerrados: Row[] = [];
+  const cerrados: CierreAuto[] = [];
   const ahora = ctx.now.toISOString();
   for (const [nombre, filas] of porPersona) {
     const vivos = filas.slice().sort((a, b) => s(a.ts).localeCompare(s(b.ts)));
-    const lastE = [...vivos].reverse().find((r) => s(r.tipo) === "entrada");
-    const lastS = [...vivos].reverse().find((r) => s(r.tipo) === "salida");
-    if (!lastE || (lastS && s(lastS.ts) >= s(lastE.ts))) continue;
-    let hasta = cfg.hora_salida;
-    try {
-      const emp = await empleadaDe(ctx, nombre);
-      const h = pack ? horarioAsignado(pack.horarios as never, pack.asignaciones as never, [nombre, s(emp?.nombre_app), s(emp?.apellidos_y_nombres)]) : null;
-      const { ecuadorParts } = await import("./domain.ts");
-      const ymd = ecuadorParts(new Date(s(lastE.ts))).ymd;
-      const dia = h ? jornadaDe(h as never, ymd) : null;
-      if (dia && dia.hasta) hasta = dia.hasta;
-    } catch { /* usa hora de config */ }
-    const dec = debeCerrarAutomaticamente({ entradaTs: s(lastE.ts), horaSalida: hasta, ahoraIso: ahora });
-    if (!dec.aplicar) continue;
-    const despues = vivos.filter((r) => s(r.ts) > s(lastE.ts));
-    if (despues.some((r) => s(r.tipo) === "almuerzo_inicio") && !despues.some((r) => s(r.tipo) === "almuerzo_fin")) {
-      await ctx.db.write(actorOf(ses), "asistencia_marcajes", "insert", {}, {
-        usuario_id: s(lastE.usuario_id) || "", nombre, tipo: "almuerzo_fin", ts: dec.tsSalida,
+    for (const turno of turnosSinSalida(vivos)) {
+      const lastE = turno.entrada;
+      let hasta = cfg.hora_salida || "18:00";
+      let fallbackHorario = true;
+      try {
+        const emp = await empleadaDe(ctx, nombre);
+        const h = pack ? horarioAsignado(pack.horarios as never, pack.asignaciones as never, [nombre, s(emp?.nombre_app), s(emp?.apellidos_y_nombres), s(emp?.nombre_jibble)]) : null;
+        const dia = h ? jornadaDe(h as never, turno.ymd) : null;
+        if (dia && dia.hasta) { hasta = dia.hasta; fallbackHorario = false; }
+      } catch { /* usa hora de config (18:00 si no hay horario) */ }
+      const dec = debeCerrarAutomaticamente({ entradaTs: s(lastE.ts), horaSalida: hasta, ahoraIso: ahora });
+      if (!dec.aplicar) continue;
+      const delTurno = vivos.filter((r) => s(r.ts) > s(lastE.ts) && ecuadorParts(new Date(s(r.ts))).ymd === turno.ymd);
+      if (delTurno.some((r) => s(r.tipo) === "almuerzo_inicio") && !delTurno.some((r) => s(r.tipo) === "almuerzo_fin")) {
+        await ctx.db.write(actorOf(ses), "asistencia_marcajes", "insert", {}, {
+          usuario_id: s(lastE.usuario_id) || "", nombre, tipo: "almuerzo_fin", ts: dec.tsSalida,
+          origen: "automatica", motivo_manual: "Salida automática", creado_por: "sistema",
+        });
+      }
+      const saved = await ctx.db.write(actorOf(ses), "asistencia_marcajes", "insert", {}, {
+        usuario_id: s(lastE.usuario_id) || "", nombre, tipo: "salida", ts: dec.tsSalida,
         origen: "automatica", motivo_manual: "Salida automática", creado_por: "sistema",
       });
+      await auditar(ctx, ses, "salida_automatica", { nombre, marcaje_id: saved && s((saved as Row).id), motivo: "Salida automática", despues: { ts: dec.tsSalida, hora_salida: hasta, fallbackHorario } });
+      cerrados.push({ nombre, ts: dec.tsSalida, hora_salida: hasta, fallbackHorario, ymd: dec.ymd });
     }
-    const saved = await ctx.db.write(actorOf(ses), "asistencia_marcajes", "insert", {}, {
-      usuario_id: s(lastE.usuario_id) || "", nombre, tipo: "salida", ts: dec.tsSalida,
-      origen: "automatica", motivo_manual: "Salida automática", creado_por: "sistema",
-    });
-    await auditar(ctx, ses, "salida_automatica", { nombre, marcaje_id: saved && s((saved as Row).id), motivo: "Salida automática", despues: { ts: dec.tsSalida, hora_salida: hasta } });
-    cerrados.push({ nombre, ts: dec.tsSalida });
   }
-  try {
-    const { programarRefrescoPreRolRotativo } = await import("./rol_admin_api.ts");
-    // 28/11: ya no recalcula a todas en cada corrida (se pasaba de CPU y tumbaba los envíos de la app):
-    // las salidas cerradas + una persona por turno.
-    await programarRefrescoPreRolRotativo(ctx, ses, cerrados.map((c) => s(c.nombre)));
-  } catch { /* el cierre ya quedó */ }
+  if (cerrados.length) {
+    try {
+      const { programarRefrescoPreRolRotativo } = await import("./rol_admin_api.ts");
+      // 28/11: ya no recalcula a todas en cada corrida (se pasaba de CPU y tumbaba los envíos de la app):
+      // las salidas cerradas + una persona por turno.
+      await programarRefrescoPreRolRotativo(ctx, ses, cerrados.map((c) => c.nombre));
+    } catch { /* el cierre ya quedó */ }
+  }
+  return cerrados;
+}
+
+extend("asis_cierre_automatico", "any", async (_p, ctx, ses) => {
+  if (!esAdmin(ses.rol)) return { error: "Solo un proceso de admin o el cron cierra las salidas automáticas." };
+  const cerrados = await aplicarCierresAutomaticos(ctx, ses);
   return { ok: true, cerrados: cerrados.length, detalle: cerrados };
 });
 

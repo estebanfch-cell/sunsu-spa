@@ -10,7 +10,7 @@ import "./asistencia_api.ts";
 import {
   saldoVacaciones, validarSolicitudVacacion,
   CONFIG_DEF, calcularDia, calcularNomina, distanciaMetros, estadoReloj, evaluarUbicacion, instanteEcuador, validarSecuencia,
-  debeCerrarAutomaticamente,
+  debeCerrarAutomaticamente, turnosSinSalida,
   type MarcajeIn,
 } from "./asistencia.ts";
 
@@ -350,13 +350,41 @@ describe("asistencia", () => {
     assert.ok(madrugada.supl100Min >= 120);
   });
 
-  it("cierra sola 2 horas después del fin del horario, a la hora de salida (sin foto)", () => {
+  it("cierra sola después de las 21:00, a la hora de salida del horario (sin foto)", () => {
     const entra = instanteEcuador("2026-11-18", "09:00");
-    const antes = debeCerrarAutomaticamente({ entradaTs: entra, horaSalida: "18:00", ahoraIso: instanteEcuador("2026-11-18", "19:59") });
-    assert.equal(antes.aplicar, false);
-    const despues = debeCerrarAutomaticamente({ entradaTs: entra, horaSalida: "18:00", ahoraIso: instanteEcuador("2026-11-18", "20:00") });
-    assert.equal(despues.aplicar, true);
-    assert.equal(despues.tsSalida, instanteEcuador("2026-11-18", "18:00"));
+    const a2000 = debeCerrarAutomaticamente({ entradaTs: entra, horaSalida: "18:00", ahoraIso: instanteEcuador("2026-11-18", "20:00") });
+    assert.equal(a2000.aplicar, false, "antes de las 21:00 no cierra, aunque ya pasaron 2 h del fin");
+    const a2059 = debeCerrarAutomaticamente({ entradaTs: entra, horaSalida: "19:00", ahoraIso: instanteEcuador("2026-11-18", "20:59") });
+    assert.equal(a2059.aplicar, false);
+    const a2100 = debeCerrarAutomaticamente({ entradaTs: entra, horaSalida: "19:00", ahoraIso: instanteEcuador("2026-11-18", "21:00") });
+    assert.equal(a2100.aplicar, true);
+    assert.equal(a2100.tsSalida, instanteEcuador("2026-11-18", "19:00"));
+    const tope = debeCerrarAutomaticamente({ entradaTs: entra, horaSalida: "21:30", ahoraIso: instanteEcuador("2026-11-18", "21:05") });
+    assert.equal(tope.aplicar, true);
+    assert.equal(tope.tsSalida, instanteEcuador("2026-11-18", "21:00"), "nunca registra una salida más tarde de las 21:00");
+    const manana = debeCerrarAutomaticamente({ entradaTs: entra, horaSalida: "19:00", ahoraIso: instanteEcuador("2026-11-19", "09:30") });
+    assert.equal(manana.aplicar, true, "una entrada de un día anterior se cierra en cuanto corre");
+    assert.equal(manana.tsSalida, instanteEcuador("2026-11-18", "19:00"));
+    const sinHorario = debeCerrarAutomaticamente({ entradaTs: entra, horaSalida: "", ahoraIso: instanteEcuador("2026-11-18", "21:05") });
+    assert.equal(sinHorario.aplicar, true);
+    assert.equal(sinHorario.tsSalida, instanteEcuador("2026-11-18", "18:00"), "sin horario usa 18:00");
+  });
+
+  it("detecta cada entrada sin salida, aunque después hayan marcado otro día", () => {
+    const a = turnosSinSalida([
+      marca("entrada", "2026-12-01", "09:49"),
+      marca("entrada", "2026-12-02", "09:50"),
+    ]);
+    assert.equal(a.length, 2);
+    assert.equal(a[0].ymd, "2026-12-01");
+    assert.equal(a[1].ymd, "2026-12-02");
+    const b = turnosSinSalida([
+      marca("entrada", "2026-12-01", "09:49"),
+      marca("salida", "2026-12-01", "19:00"),
+      marca("entrada", "2026-12-02", "09:50"),
+    ]);
+    assert.equal(b.length, 1);
+    assert.equal(b[0].ymd, "2026-12-02");
   });
 
   it("Ver como no escribe marcas ni permisos; modo prueba solo deja origin=test", async () => {
