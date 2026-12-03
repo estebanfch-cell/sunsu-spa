@@ -54,13 +54,14 @@ const T = "todos" as const;
 export const DEFAULT_MATRIZ: Record<string, Partial<Record<Modulo, Acceso>>> = {
   cosmetologa: {
     inicio: T, tickets: P, comisiones: P, rol_pagos: P, asistencia: P, productos: T,
-    clientes: T, inventario: T, transferencias: T, paquetes: P, gift_cards: T, bitacora: T, cabina: T,
+    // Emilia 2/12: Paquetes es de todas (atender sesiones), no solo lo que vendió.
+    clientes: T, inventario: T, transferencias: T, paquetes: T, gift_cards: T, bitacora: T, cabina: T,
     compras: P, agenda: P,
     recepciones: T,
   },
   asistente_cosmetologia: {
     inicio: T, tickets: P, comisiones: P, rol_pagos: P, asistencia: P, productos: T,
-    clientes: T, inventario: T, transferencias: T, conteos: T, paquetes: P, gift_cards: T, bitacora: T, cabina: T,
+    clientes: T, inventario: T, transferencias: T, conteos: T, paquetes: T, gift_cards: T, bitacora: T, cabina: T,
     compras: P, agenda: P,
     recepciones: T,
   },
