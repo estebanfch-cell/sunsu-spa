@@ -130,13 +130,10 @@ function paqPub(r: Row) {
 
 extend("paq_list", "any", async (p, ctx, ses) => {
   const q = s(p.q).toLowerCase();
-  const matriz = await matrizDe(ctx.db);
-  const propio = !esAdmin(ses.rol) && acceso(ses.rol, "paquetes", matriz) !== "todos";
   const items = [];
   for (const r of await ctx.db.all("paquetes")) {
     if (r.borrado_at) continue;
     if (!s(r.cedula) && !s(r.nombres) && !codigoPaq(r)) continue;
-    if (propio && !esPropio(s(r.vendido_por), ses) && !esPropio(s(r.nombres), ses)) continue;
     const pub = paqPub(r);
     const blob = [pub.codigo, pub.cedula, pub.nombre, pub.apellido, pub.sku, pub.paquete].join(" ").toLowerCase();
     if (q && q !== "*" && !blob.includes(q)) continue;
@@ -148,10 +145,6 @@ extend("paq_list", "any", async (p, ctx, ses) => {
 extend("paq_detalle", "any", async (p, ctx, ses) => {
   const row = (await ctx.db.all("paquetes")).find((r) => !r.borrado_at && (codigoPaq(r).toLowerCase() === s(p.codigo).toLowerCase() || String(r.sheet_row) === s(p.fila)));
   if (!row) return { error: "Paquete no encontrado" };
-  const matriz = await matrizDe(ctx.db);
-  if (!esAdmin(ses.rol) && acceso(ses.rol, "paquetes", matriz) !== "todos" && !esPropio(s(row.vendido_por), ses)) {
-    return { error: "No tienes permiso" };
-  }
   return { ok: true, item: paqPub(row) };
 });
 
