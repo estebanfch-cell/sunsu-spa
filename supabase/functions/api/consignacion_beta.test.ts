@@ -260,4 +260,32 @@ describe("precio de consignación (TK70)", () => {
     assert.equal(c.totales.subtotal, 15);
     assert.equal(c.totales.total, 17.25);
   });
+
+  it("stock en Sunsu incluye consignación de SKUs que se venden desde cabina o inactivos (t1027u)", async () => {
+    const CONS = "66666666-6666-4666-8666-666666666666";
+    const db = semilla();
+    db.tables.set("erp_proveedores", [{ id: "at", nombre: "Atencio Aguas Francisco Javier", activo: true, legacy_sheet_row: 4 }]);
+    db.tables.set("proveedores", [{ sheet_row: 4, nombre: "Atencio Aguas Francisco Javier", familia: "ML" }]);
+    db.tables.get("erp_bodegas")!.push({ id: CONS, codigo: "CONSIGNACION", nombre: "Consignación", tipo: "consignacion", activa: true });
+    db.tables.set("erp_productos", [
+      { id: "m11", sku: "ML-011", nombre: "Moisture Cleansing Gel", activo: true, uso: "ambos" },
+      { id: "m6", sku: "ML-006", nombre: "Cica Pepta Cream", activo: false, uso: "ambos" },
+      { id: "m1", sku: "ML-001", nombre: "Ampoule", activo: true, uso: "venta" },
+    ]);
+    db.tables.set("erp_stock", [
+      { producto_id: "m11", bodega_id: CONS, cantidad: 5 },
+      { producto_id: "m6", bodega_id: CONS, cantidad: 5 },
+      { producto_id: "m1", bodega_id: "11111111-1111-4111-8111-111111111111", cantidad: 6 },
+    ]);
+    db.tables.set("tickets", []);
+    const c = await h(db, "cns_calc", { proveedor_id: "at", anio: 2026, mes: 11, quincena: 2 });
+    assert.equal(c.ok, true, JSON.stringify(c));
+    const por = Object.fromEntries((c.stock || []).map((x: { sku: string }) => [x.sku, x]));
+    assert.equal(por["ML-011"].consignacion, 5);
+    assert.equal(por["ML-011"].enSunsu, 5);
+    assert.equal(por["ML-006"].consignacion, 5);
+    assert.equal(por["ML-006"].enSunsu, 5);
+    assert.equal(por["ML-001"].venta, 6);
+    assert.equal(por["ML-001"].enSunsu, 6);
+  });
 });

@@ -49,12 +49,16 @@ export async function stockConsig(ctx: Ctx, ses: Ses, familia: string): Promise<
   const out: Row[] = [];
   for (const p of prods) {
     const sku = skuCode(s(p.sku));
-    if (!sku.startsWith(familia + "-") || p.activo === false || !consigEfectiva(p, on) || s(p.beta_eliminado_at)) continue;
+    if (!sku.startsWith(familia + "-") || s(p.beta_eliminado_at)) continue;
     const f = fila.get(s(p.id)); if (!f) continue;
     const g = (f.porGrupo || {}) as Row;
     const consignacion = round2(n(g.BCONSIG)), venta = round2(n(g.CONSIGNACION)), cabina = round2(n(g.CABINA)), casa = round2(n(g.OFICINA));
     // En Sunsu = bodega CONSIGNACION + lo que todavía está en Venta (el stock del sistema viejo).
     // La bodega CONSIGNACION empieza en 0 hasta el «Conteo inicial»; esas unidades no son «fuera» de consignación.
+    // TK-OC1630 (Emilia t1027u): lo recibido en la bodega CONSIGNACION del último pedido se muestra
+    // aunque el SKU se venda desde cabina o esté inactivo (no se suma el stock de cabina).
+    if (p.activo === false && consignacion <= 0) continue;
+    if (!consigEfectiva(p, on) && consignacion <= 0) continue;
     const enSunsu = round2(consignacion + venta);
     out.push({ producto_id: s(p.id), sku, nombre: s(p.nombre), consignacion, venta, cabina, casa, enSunsu, fuera: round2(cabina + casa), total: enSunsu, fuente: f.stockFuente || {} });
   }
