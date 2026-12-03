@@ -989,6 +989,15 @@
   .sol-estado.pendiente { color: #C9761F; }
   .sol-estado.aprobado { color: #1F8A4C; }
   .sol-estado.rechazado { color: #C62828; }
+  button.sol-card { display: block; width: 100%; text-align: left; cursor: pointer; font: inherit; color: inherit; appearance: none; -webkit-appearance: none; background: var(--white); }
+  button.sol-card:hover, button.sol-card:focus-visible { box-shadow: var(--shadow-sm), 0 0 0 2px rgba(46,74,102,.18); outline: none; }
+  button.sol-card:active { transform: scale(0.995); }
+  .sol-sheet { width: min(560px, 100%); max-height: min(88vh, 760px); overflow: auto; }
+  .sol-acc { display: flex; gap: 8px; margin-top: 14px; }
+  .sol-acc .btn { flex: 1; min-height: 44px; }
+  @media (max-width: 430px) {
+    .sol-sheet { width: 100%; max-height: 92vh; border-radius: 16px 16px 0 0; }
+  }
   @media (max-width: 860px) {
     .notif-overlay { align-items: flex-end; }
   }
@@ -8107,6 +8116,7 @@ function bind(main) {
   bindCfgPriv(main);
   bindCfgJump(main);
   bindAprobaciones(main);
+  bindMisSolicitudes(main);
   bindDataGo(main);
   const filtro = main.querySelector("#filtro");
   if (filtro) filtro.addEventListener("input", () => {
@@ -8818,20 +8828,165 @@ async function abrirNotificaciones() {
     void pintarBadgeNotif();
   }
 }
+/** Título claro de una solicitud. Mantener alineado con solicitud_titulo.ts */
+function tituloSolicitud(row) {
+  if (!row) return "Solicitud";
+  if (row.titulo) return String(row.titulo);
+  const tipo = String(row.tipo || "");
+  const tabla = String(row.tabla || "");
+  const fila = String(row.fila || "").trim();
+  const etq = String(row.etiqueta || "").trim();
+  const ticketDe = () => {
+    const m = (fila || etq).match(/TK-SO-\d+/i);
+    if (m) return m[0].toUpperCase();
+    return (fila || etq.replace(/^edici[oó]n de\s+/i, "").replace(/^eliminar(\s+ticket)?\s+/i, "").trim()).trim();
+  };
+  const giftDe = () => {
+    if (/^eliminar\s+gift card\b/i.test(etq)) return etq.replace(/^eliminar\s+/i, "").trim();
+    if (/^gift card\b/i.test(etq)) return etq;
+    const m = (etq || fila).match(/\d{2}-\d{3,}/);
+    if (m) {
+      const rest = etq.indexOf("·") >= 0 ? " " + etq.slice(etq.indexOf("·")).trim() : "";
+      return "Gift card " + m[0] + rest;
+    }
+    return etq || (fila ? "Gift card " + fila : "gift card");
+  };
+  if (tipo === "eliminacion") {
+    if (tabla === "ticket_detalle" || tabla === "tickets") {
+      const tk = ticketDe();
+      return "Eliminar ticket" + (tk ? " " + tk : "");
+    }
+    if (tabla === "gift_beta" || tabla === "gift_cards") {
+      if (/^eliminar\b/i.test(etq)) return etq.charAt(0).toUpperCase() + etq.slice(1);
+      const g = giftDe();
+      return /^Gift card\b/i.test(g) ? "Eliminar gift card" + g.slice("Gift card".length) : "Eliminar " + g;
+    }
+    if (tabla === "cliente_beta" || tabla === "clientes") return etq && /^eliminar\b/i.test(etq) ? etq : "Eliminar ficha" + (etq ? " · " + etq : "");
+    if (tabla === "paquete_beta" || tabla === "paquetes") return etq && /^eliminar\b/i.test(etq) ? etq : "Eliminar paquete" + (etq ? " · " + etq : fila ? " " + fila : "");
+    if (etq) return /^eliminar\b/i.test(etq) ? etq : "Eliminar · " + etq;
+    return "Eliminar" + (fila ? " " + fila : "");
+  }
+  if (etq) return etq;
+  if (tabla === "ticket_detalle" || tabla === "tickets") return "Edición de " + (ticketDe() || "ticket");
+  if (tabla === "gift_beta" || tabla === "gift_cards") return giftDe();
+  return fila || "Cambio";
+}
+window.tituloSolicitud = tituloSolicitud;
+
+function etiquetaEnlaceSol(s) {
+  const tabla = String((s && s.tabla) || "");
+  if (/gift/.test(tabla)) return "Abrir gift card";
+  if (/ticket/.test(tabla)) return "Abrir ticket";
+  if (/cliente/.test(tabla)) return "Abrir ficha";
+  if (/paquete/.test(tabla)) return "Abrir paquete";
+  return "Abrir";
+}
+
+function htmlResumenSol(s) {
+  if (window.SunsuInline && typeof window.SunsuInline.resumenCambios === "function") return window.SunsuInline.resumenCambios(s) || "";
+  if (s && s.tipo === "eliminacion") {
+    return `<div class="ix-diff"><div class="ix-diff-tx">Se pide ${esc(tituloSolicitud(s))}</div></div>`;
+  }
+  return "";
+}
+
 async function renderMisSolicitudes() {
   const data = await api("getSolicitudes", {});
   if (data.error) return fail(data);
   const items = data.items || [];
+  window._misSolicitudes = items;
+  window._misSolicitudesHistN = Number(data.historial || 0);
+  const admin = !!state.admin;
   const filas = items.map((s) => {
-    const cosa = s.etiqueta || ((s.tabla || "") + " " + (s.fila || ""));
+    const titulo = tituloSolicitud(s);
     const cuando = fmtNotifFecha(s.creado);
     const res = s.resuelto_at ? fmtNotifFecha(s.resuelto_at) : "";
-    const tipo = s.tipo === "eliminacion" ? "Eliminación" : "Cambio";
     const est = esc(s.estado || "");
-    return `<div class="card"><div class="name">${esc(tipo)} · ${esc(cosa)}</div><div class="note">${esc(cuando)}${s.motivo ? " · " + esc(s.motivo) : ""}</div><div class="meta"><span class="sol-estado ${est}">${est}</span>${s.comentario ? " · " + esc(s.comentario) : ""}${res ? " · " + esc(res) : ""}${s.resuelto_por ? " · " + esc(s.resuelto_por) : ""}</div></div>`;
-  }).join("") || `<p class="note">Todavía no has enviado solicitudes.</p>`;
-  return `<p class="note">Aquí ves el estado de lo que pediste: pendiente, aprobado o rechazado.</p><div class="list">${filas}</div>`;
+    const quien = admin && s.solicitante ? esc(s.solicitante) + " · " : "";
+    return `<button type="button" class="card sol-card" data-sol-id="${esc(s.id)}"><div class="name">${esc(titulo)}</div><div class="note">${quien}${esc(cuando)}${s.motivo ? " · " + esc(s.motivo) : ""}</div><div class="meta"><span class="sol-estado ${est}">${est}</span>${s.comentario ? " · " + esc(s.comentario) : ""}${res ? " · " + esc(res) : ""}${s.resuelto_por ? " · " + esc(s.resuelto_por) : ""}</div></button>`;
+  }).join("") || `<p class="note">${admin ? "No hay solicitudes pendientes." : "Todavía no has enviado solicitudes."}</p>`;
+  const intro = admin
+    ? "Toca una tarjeta para ver el detalle y, si está pendiente, aprobarla o rechazarla."
+    : "Aquí ves el estado de lo que pediste: pendiente, aprobado o rechazado. Toca una tarjeta para ver el detalle.";
+  const hist = Number(data.historial || 0) ? `<p class="note" style="margin-top:12px"><button class="btn ghost small" type="button" id="mis-sol-hist">Ver historial</button></p><div id="mis-sol-hist-box" hidden></div>` : "";
+  return `<p class="note">${intro}</p><div class="list" id="mis-sol-list">${filas}</div>${hist}`;
 }
+
+function bindMisSolicitudes(main) {
+  main.querySelectorAll("[data-sol-id]").forEach((b) => {
+    b.onclick = () => abrirDetalleSolicitud(b.getAttribute("data-sol-id"));
+  });
+  const histBtn = main.querySelector("#mis-sol-hist");
+  if (histBtn) histBtn.onclick = async () => {
+    const box = main.querySelector("#mis-sol-hist-box");
+    if (!box) return;
+    if (box.getAttribute("data-on") === "1") {
+      box.hidden = true; box.setAttribute("data-on", "0"); histBtn.textContent = "Ver historial"; return;
+    }
+    histBtn.disabled = true;
+    box.innerHTML = `<p class="note">Cargando historial…</p>`;
+    box.hidden = false;
+    const h = await api("getSolicitudes", { historial: true }).catch(() => null);
+    const items = (h && h.items) || [];
+    window._misSolicitudesHist = items;
+    const filas = items.map((s) => {
+      const titulo = tituloSolicitud(s);
+      const cuando = fmtNotifFecha(s.creado);
+      const res = s.resuelto_at ? fmtNotifFecha(s.resuelto_at) : "";
+      const est = esc(s.estado || "");
+      return `<button type="button" class="card sol-card" data-sol-id="${esc(s.id)}"><div class="name">${esc(titulo)}</div><div class="note">${esc(cuando)}${s.motivo ? " · " + esc(s.motivo) : ""}</div><div class="meta"><span class="sol-estado ${est}">${est}</span>${s.comentario ? " · " + esc(s.comentario) : ""}${res ? " · " + esc(res) : ""}${s.resuelto_por ? " · " + esc(s.resuelto_por) : ""}</div></button>`;
+    }).join("") || `<p class="note">No hay solicitudes anteriores.</p>`;
+    box.innerHTML = filas;
+    box.setAttribute("data-on", "1");
+    histBtn.textContent = "Ocultar historial";
+    histBtn.disabled = false;
+    box.querySelectorAll("[data-sol-id]").forEach((b) => {
+      b.onclick = () => abrirDetalleSolicitud(b.getAttribute("data-sol-id"), true);
+    });
+  };
+}
+
+function abrirDetalleSolicitud(id, hist) {
+  const pool = [].concat(window._misSolicitudes || [], window._misSolicitudesHist || []);
+  const s = pool.find((x) => String(x.id) === String(id));
+  if (!s) { if (typeof toast === "function") toast("No se encontró la solicitud"); return; }
+  const admin = !!state.admin;
+  const pend = String(s.estado || "") === "pendiente";
+  const titulo = tituloSolicitud(s);
+  const cuando = fmtNotifFecha(s.creado);
+  const quien = s.solicitante ? `<div class="note">Pedida por ${esc(s.solicitante)}${cuando ? " · " + esc(cuando) : ""}</div>` : (cuando ? `<div class="note">${esc(cuando)}</div>` : "");
+  const mot = s.motivo ? `<div class="ix-sol-mot"><i>Motivo:</i> ${esc(s.motivo)}</div>` : "";
+  const link = s.enlace ? `<p class="note"><button type="button" class="btn ghost small" data-sol-abrir="${esc(s.enlace)}">${esc(etiquetaEnlaceSol(s))}</button></p>` : "";
+  const estado = `<div class="meta"><span class="sol-estado ${esc(s.estado || "")}">${esc(s.estado || "")}</span>${s.comentario ? " · " + esc(s.comentario) : ""}${s.resuelto_por ? " · " + esc(s.resuelto_por) : ""}${s.resuelto_at ? " · " + esc(fmtNotifFecha(s.resuelto_at)) : ""}</div>`;
+  const acc = admin && pend
+    ? `<div class="sol-acc"><button type="button" class="btn small" data-sol-ok="${esc(s.id)}">Aprobar</button><button type="button" class="btn ghost small" data-sol-no="${esc(s.id)}">Rechazar</button></div>`
+    : "";
+  const overlay = document.createElement("div");
+  overlay.className = "ix-overlay";
+  overlay.innerHTML = `<div class="ix-sheet sol-sheet" role="dialog" aria-label="${esc(titulo)}"><div class="ix-line"><b>${esc(titulo)}</b><button type="button" id="sol-x" aria-label="Cerrar">×</button></div>${quien}${mot}${htmlResumenSol(s)}${estado}${link}${acc}</div>`;
+  document.body.appendChild(overlay);
+  const cerrar = () => overlay.remove();
+  overlay.addEventListener("click", (ev) => { if (ev.target === overlay) cerrar(); });
+  const x = overlay.querySelector("#sol-x");
+  if (x) x.onclick = cerrar;
+  const ab = overlay.querySelector("[data-sol-abrir]");
+  if (ab) ab.onclick = () => { const h = ab.getAttribute("data-sol-abrir"); cerrar(); if (h) go(h); };
+  overlay.querySelectorAll("[data-sol-ok],[data-sol-no]").forEach((btn) => {
+    btn.onclick = async () => {
+      const aprobar = btn.hasAttribute("data-sol-ok");
+      const sid = btn.getAttribute(aprobar ? "data-sol-ok" : "data-sol-no");
+      const comentario = aprobar ? "" : (prompt("Comentario (opcional)") || "");
+      btn.disabled = true;
+      const res = await api("solicitud_resolver", { id: sid, aprobar, comentario });
+      if (res && res.error) { btn.disabled = false; toast(res.error); return; }
+      if (typeof toast === "function") toast(aprobar ? "Solicitud aprobada" : "Solicitud rechazada");
+      if (typeof pintarBadgeNotif === "function") pintarBadgeNotif();
+      cerrar();
+      go(location.hash || "#/m/solicitudes");
+    };
+  });
+}
+
 
 async function marcarAsistencia(tipo, foto) {
   const err = document.getElementById("reloj-err");
@@ -9144,7 +9299,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-02-ASIS21"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-02-SOLDET"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -9327,7 +9482,7 @@ window.SunsuUpdate.init();
 <script src="descuento_justif.js?v=20261120tk195"></script>
 <script src="beta-screens.js?v=20261202segwa"></script>
 <script src="mc-rol.js?v=20261126rolmod"></script>
-<script src="beta-inline.js?v=20261130aprendiz"></script>
+<script src="beta-inline.js?v=20261202soldet"></script>
 <script src="mc-productos.js?v=20261126consui"></script>
 <script src="mc-nav.js?v=20261123tk216"></script>
 <script src="mc-permisos.js?v=20261120tk179"></script>

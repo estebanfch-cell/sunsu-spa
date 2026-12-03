@@ -2,6 +2,7 @@
 // solicitudes de cambio, borradores Migo pendientes de aprobar, permisos/vacaciones
 // y ajustes de stock pendientes. Sin cédulas, teléfonos ni correos.
 import { resumenSolicitudTicket } from "./propuesta_edicion.ts";
+import { tituloAprobacion, tituloSolicitud } from "./solicitud_titulo.ts";
 import { extend } from "./handlers.ts";
 import { esAdmin } from "./permisos.ts";
 import { s, type Row } from "./domain.ts";
@@ -51,8 +52,8 @@ export async function recaudarAprobaciones(ctx: Ctx, ses: Ses): Promise<{ total:
       return {
         tipo: "solicitud",
         id: s(r.id),
-        titulo: (s(r.solicitante) || "Alguien") + (s(r.tabla) === "cliente_beta" ? (s(r.tipo) === "eliminacion" ? " pide eliminar una clienta" : " pide cambiar la ficha de una clienta") : "") + (r.prueba === true ? " · PRUEBA" : ""),
-        detalle: (s(r.etiqueta) || (s(r.tipo) === "eliminacion" ? "pide eliminar" : "pide un cambio") + (s(r.tabla) ? " · " + s(r.tabla) : "")) + ((s(r.tabla) === "ticket_detalle" || s(r.tabla) === "cliente_beta") && s(r.motivo) ? " · Motivo: " + s(r.motivo) : ""),
+        titulo: tituloAprobacion(r),
+        detalle: s(r.motivo) ? "Motivo: " + s(r.motivo) : "",
         // TK183 (Emilia t800u): ficha de clienta → campo, antes → después, quién y por qué.
         cambios: s(r.tabla) === "cliente_beta" && Array.isArray(prop._cambios) ? (prop._cambios as Row[]).map((c) => ({ etiqueta: s(c.etiqueta || c.campo), antes: s(c.antes), despues: s(c.despues) })) : undefined,
         motivo: s(r.motivo) || undefined,
