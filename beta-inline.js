@@ -408,7 +408,20 @@
       if (h) out.push(h);
     }
     if (s && s.tipo === "eliminacion") {
-      return '<div class="ix-diff"><div class="ix-diff-tx">Se pide eliminar ' + esc(s.etiqueta || s.fila || "este registro") + "</div></div>";
+      var tit = (typeof window.tituloSolicitud === "function" ? window.tituloSolicitud(s) : ("Eliminar " + (s.etiqueta || s.fila || "este registro")));
+      var extra = "";
+      var av = (s.antes && typeof s.antes === "object") ? s.antes : {};
+      var P0 = (prop.propuesta && typeof prop.propuesta === "object") ? prop.propuesta : null;
+      var antTk = (P0 && P0.antes && typeof P0.antes === "object") ? P0.antes : av;
+      if (antTk && Array.isArray(antTk.lineas) && antTk.lineas.length) {
+        extra += antTk.lineas.map(function (l) {
+          return (l.nombre || l.sku || "Ítem") + " ×" + (l.cantidad != null ? l.cantidad : 1);
+        }).join(", ");
+        if (antTk.totales && antTk.totales.total != null) extra += " · total " + ixMoney(antTk.totales.total);
+      } else if (av.codigo || av.ticketVenta) {
+        extra = [av.codigo ? "Código " + av.codigo : "", av.ticketVenta ? "venta en " + av.ticketVenta : "", av.fechaVenta ? "el " + av.fechaVenta : ""].filter(Boolean).join(" · ");
+      }
+      return '<div class="ix-diff"><div class="ix-diff-tx">Se pide ' + esc(tit) + (extra ? " · " + esc(extra) : "") + "</div></div>";
     }
     if (Array.isArray(prop._cambios)) {
       prop._cambios.forEach(function (c) {
@@ -461,12 +474,19 @@
   }
   function ixTipo(s) {
     if (!s) return "Cambio";
-    if (s.tipo === "eliminacion") return s.tabla === "cliente_beta" ? "Eliminar ficha" : "Eliminar ticket";
+    if (typeof window.tituloSolicitud === "function") return window.tituloSolicitud(s);
+    if (s.tipo === "eliminacion") {
+      if (s.tabla === "cliente_beta") return "Eliminar ficha";
+      if (s.tabla === "gift_beta" || s.tabla === "gift_cards") return "Eliminar gift card";
+      return "Eliminar ticket";
+    }
     if (s.tabla === "cliente_beta") return "Cambio de ficha";
     if (s.tabla === "ticket_detalle") return "Edición de ticket";
     return "Cambio";
   }
   function ixCosa(s) {
+    if (typeof window.tituloSolicitud === "function") return "";
+    if (s.tipo === "eliminacion" && s.etiqueta && /^edici[oó]n de\s+/i.test(s.etiqueta) && s.fila) return s.fila;
     if (s.etiqueta) return s.etiqueta;
     if (s.fila) return String(s.fila);
     return "";
@@ -586,7 +606,7 @@
     };
   }
 
-  window.SunsuInline = { edita: edita, pide: pide, campo: campo, lineas: lineas, borrar: borrar, pedir: pedir, mas: mas, contar: contar, panel: panel, aplicar: aplicar };
+  window.SunsuInline = { edita: edita, pide: pide, campo: campo, lineas: lineas, borrar: borrar, pedir: pedir, mas: mas, contar: contar, panel: panel, aplicar: aplicar, resumenCambios: resumenCambios, tarjetaSol: tarjetaSol };
   document.addEventListener("click", function (ev) {
     if (ev.target && ev.target.id === "btn-solicitudes") panel();
   });
