@@ -132,7 +132,7 @@ extend("staff_home", "any", async (p, ctx, ses) => {
     }
   }
 
-  const TK_SLIM = ["id", "timestamp", "nombre", "apellido", "facial_hecho", "notas", "notas_generales", "so_num", "beta_num", "sheet_row", "borrado_at", "id_3"];
+  const TK_SLIM = ["id", "timestamp", "nombre", "apellido", "facial_hecho", "notas_generales", "so_num", "beta_num", "sheet_row", "borrado_at", "id_3"];
   const REG_SLIM = ["id", "cedula", "nombre", "apellido", "sheet_row", "borrado_at", "timestamp", "telefono"];
   const PAQ_SLIM = ["id", "cedula", "nombres", "apellidos", "completo", "borrado_at", "sku", "paquete", "codigo", "beta_codigo", "factura", "ano", "mes", "dia", "orig",
     "uso_1", "fecha_1", "uso_2", "fecha_2", "uso_3", "fecha_3", "uso4", "fecha_4", "uso_5", "fecha_5", "uso_6", "fecha_6"];

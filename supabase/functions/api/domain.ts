@@ -239,24 +239,28 @@ export function siguienteCodigoPaq(rows: Row[], prueba = false): string {
   return prueba ? `TEST-PQ-${n}` : `PQ-${n}`;
 }
 
+/**
+ * Fecha y hora de pared en Ecuador (America/Guayaquil = UTC−5 fijo, sin horario de verano desde 1993).
+ * 04/12 (CPU time exceeded): antes creaba un Intl.DateTimeFormat en cada llamada (~1 s de CPU en asis_hoy).
+ * Mismo resultado con aritmética.
+ */
+const GYE_OFFSET_MS = -5 * 3600 * 1000;
 export function ecuadorParts(d = new Date()) {
-  const fmt = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Guayaquil",
-    year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", second: "2-digit",
-    hourCycle: "h23", weekday: "short",
-  });
-  const p = Object.fromEntries(fmt.formatToParts(d).map((x) => [x.type, x.value]));
-  const y = Number(p.year), m = Number(p.month), day = Number(p.day);
-  const dt = new Date(Date.UTC(y, m - 1, day));
+  const t = d.getTime();
+  if (Number.isNaN(t)) throw new RangeError("Invalid time value");
+  const w = new Date(t + GYE_OFFSET_MS);
+  const y = w.getUTCFullYear(), m = w.getUTCMonth() + 1, day = w.getUTCDate();
+  const hh = w.getUTCHours(), mm = w.getUTCMinutes(), ss = w.getUTCSeconds();
+  const p2 = (x: number) => String(x).padStart(2, "0");
+  const Y = String(y).padStart(4, "0"), M = p2(m), D = p2(day), H = p2(hh), MI = p2(mm), S = p2(ss);
   return {
     y, m, d: day,
-    hh: Number(p.hour), mm: Number(p.minute), ss: Number(p.second),
-    ymd: `${p.year}-${p.month}-${p.day}`,
-    hm: `${p.hour}:${p.minute}`,
-    dow: dt.getUTCDay(),
-    isoWall: `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}Z`,
-    stamp: `${p.month}/${p.day}/${p.year} ${p.hour}:${p.minute}:${p.second}`,
+    hh, mm, ss,
+    ymd: `${Y}-${M}-${D}`,
+    hm: `${H}:${MI}`,
+    dow: w.getUTCDay(),
+    isoWall: `${Y}-${M}-${D}T${H}:${MI}:${S}Z`,
+    stamp: `${M}/${D}/${Y} ${H}:${MI}:${S}`,
   };
 }
 

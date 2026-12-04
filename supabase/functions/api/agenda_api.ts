@@ -15,6 +15,10 @@ import { autorizaDe, autorizaFotosCorregidas } from "./consent_override.ts";
 import { leerSerie } from "./series.ts";
 import { claveDe } from "./ticket_beta.ts";
 import { aplicarPlantilla, aislarLinkRegistro, conSaltoTrasRegistro, digitosWa, mezclarPlantillas, plantillasDefault, respuestaWa, telefonoDeFuentes } from "./wa_lib.ts";
+// 04/12 (CPU): un solo formateador por proceso, no uno por cita.
+let _fmtDia: Intl.DateTimeFormat | null = null, _fmtHora: Intl.DateTimeFormat | null = null;
+const fmtDia = () => _fmtDia ||= new Intl.DateTimeFormat("es-EC", { weekday: "long", day: "numeric", month: "long", timeZone: "America/Guayaquil" });
+const fmtHora = () => _fmtHora ||= new Intl.DateTimeFormat("es-EC", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "America/Guayaquil" });
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
 const hoyEc = (ctx: Ctx) => new Date(ctx.now.getTime() - 5 * 3600000).toISOString().slice(0, 10);
@@ -72,8 +76,8 @@ export function fmtCitaWa(iso: unknown): { dia: string; hora: string } {
   const raw = s(iso).replace(/([+-]\d{2})(\d{2})$/, "$1:$2");
   const dt = new Date(raw);
   if (isNaN(dt.getTime())) return { dia: "", hora: "" };
-  const dia = new Intl.DateTimeFormat("es-EC", { weekday: "long", day: "numeric", month: "long", timeZone: "America/Guayaquil" }).format(dt);
-  const hora = new Intl.DateTimeFormat("es-EC", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: "America/Guayaquil" }).format(dt);
+  const dia = fmtDia().format(dt);
+  const hora = fmtHora().format(dt);
   return { dia, hora };
 }
 function visitasPrevias(tks: Row[], nombre: string, apellido: string, antesDe: string, ced?: string): boolean {

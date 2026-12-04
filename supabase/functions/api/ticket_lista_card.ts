@@ -260,7 +260,7 @@ export async function enriquecerItemsLista(
   if (!filas.length || !items.length) return;
   const claves = filas.map((r) => claveDe(r, leerSerie(r, "so_num")));
   let lineas = await consultarSafe(db, "beta_ticket_lineas", {
-    cols: ["ticket_clave", "tipo", "sku", "nombre", "cantidad", "precio_unit", "total_linea", "canje", "descuento_tipo", "descuento_valor", "excluir_comision", "estimado", "promo", "cortesia", "paquete_sesion", "valor_nominal"],
+    cols: ["ticket_clave", "tipo", "sku", "nombre", "cantidad", "precio_unit", "total_linea", "descuento_tipo", "descuento_valor", "excluir_comision", "estimado", "promo"],
     filtros: [{ col: "ticket_clave", op: "in", val: claves }],
   });
   if (!lineas.length && claves.length) {
@@ -286,7 +286,7 @@ export async function enriquecerItemsLista(
   const skuList = [...skus].slice(0, 400);
   const prods = skuList.length
     ? await consultarSafe(db, "erp_productos", {
-      cols: ["sku", "codigo_interno", "foto_thumb", "foto_url", "foto"],
+      cols: ["sku", "codigo_interno", "foto_thumb", "foto_url"],
       filtros: [{ col: "sku", op: "in", val: skuList }],
     })
     : [];

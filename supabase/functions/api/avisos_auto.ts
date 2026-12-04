@@ -5,6 +5,7 @@
 // y su aviso (incluido el virtual sol:) también se apagan. No se toca el ticket.
 import type { Ctx } from "./lib.ts";
 import { s, type Row } from "./domain.ts";
+import { consultar } from "./query.ts";
 
 /** Avisos informativos: se quedan hasta que la persona los lea o los descarte con ×. */
 export const AVISOS_FYI = new Set([
@@ -77,21 +78,35 @@ async function todas(ctx: Ctx, t: string): Promise<Row[]> {
   try { return await ctx.db.all(t); } catch { return []; }
 }
 
-export async function cargarTicketsInactivos(ctx: Ctx): Promise<Set<string>> {
-  const out = new Set<string>();
-  const add = (v: string) => { if (v) out.add(v); };
-  for (const r of await todas(ctx, "beta_ticket_cancelados")) {
-    add(s(r.clave)); add(s(r.so_num));
-  }
-  for (const t of ["tickets", "beta_tickets"]) {
-    for (const r of await todas(ctx, t)) {
-      const o = r.orig && typeof r.orig === "object" ? r.orig as Row : {};
-      if (o.anulado === true || o.cancelado === true || r.anulado === true || r.cancelado === true) {
-        add(s(r.clave)); add(s(r.so_num));
-      }
+const INACTIVOS = new WeakMap<object, Promise<Set<string>>>();
+
+/**
+ * Claves/SO de tickets cancelados o anulados. 04/12 (app lenta, 546): antes bajaba la tabla tickets entera
+ * (~7 MB, hasta 3 veces por pedido de notif_mias/getSolicitudes) solo para mirar orig.anulado/cancelado.
+ * Ahora pide solo las filas marcadas y solo so_num, y se calcula una vez por pedido.
+ * beta_tickets no tiene orig ni anulado: las cancelaciones de la beta están en beta_ticket_cancelados.
+ */
+export function cargarTicketsInactivos(ctx: Ctx): Promise<Set<string>> {
+  const key = ctx.db as unknown as object;
+  const hit = INACTIVOS.get(key);
+  if (hit) return hit;
+  const p = (async () => {
+    const out = new Set<string>();
+    const add = (v: string) => { if (v) out.add(v); };
+    for (const r of await todas(ctx, "beta_ticket_cancelados")) {
+      add(s(r.clave)); add(s(r.so_num));
     }
-  }
-  return out;
+    try {
+      const { rows } = await consultar(ctx.db, "tickets", {
+        cols: ["so_num"],
+        filtros: [{ op: "or", de: [{ col: "orig->>anulado", op: "eq", val: "true" }, { col: "orig->>cancelado", op: "eq", val: "true" }] }],
+      });
+      for (const r of rows) add(s(r.so_num));
+    } catch { /* sin tickets: solo los cancelados de la beta */ }
+    return out;
+  })();
+  INACTIVOS.set(key, p);
+  return p;
 }
 
 export async function cargarDatosAvisos(ctx: Ctx): Promise<DatosAvisos> {
@@ -210,7 +225,8 @@ async function actualDeSolicitud(ctx: Ctx, sol: Row): Promise<Row | null> {
       const tot = d.totales && typeof d.totales === "object" ? d.totales as Row : {};
       return { ...d, datos: d, total: tot.total ?? d.total ?? cab.estimado, clave: s(cab.clave) };
     }
-    const tks = await todas(ctx, "tickets");
+    // Solo esa fila (antes bajaba la tabla tickets entera por cada solicitud pendiente).
+    const tks = (await consultar(ctx.db, "tickets", { filtros: [{ col: "so_num", op: "eq", val: fila }], limite: 5 }).catch(() => ({ rows: [] as Row[] }))).rows;
     const tk = tks.find((r) => s(r.clave) === fila || s(r.so_num) === fila);
     return tk || null;
   }
