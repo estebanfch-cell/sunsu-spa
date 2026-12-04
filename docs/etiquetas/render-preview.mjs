@@ -44,8 +44,8 @@ const ejemplos = [
 ];
 
 mkdirSync(outDir, { recursive: true });
-const pxW = Math.round(50 / 25.4 * 96);
-const pxH = Math.round(20 / 25.4 * 96);
+const pxW = Math.round(51 / 25.4 * 96);
+const pxH = Math.round(19 / 25.4 * 96);
 for (const ex of ejemplos) {
   const htmlPath = join(outDir, ex.file);
   const pngPath = join(outDir, ex.png);

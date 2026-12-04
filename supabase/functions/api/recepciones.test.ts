@@ -112,8 +112,9 @@ describe("recepciones (TK25)", () => {
     assert.match(js, /data-print/);
     assert.match(js, /Etiquetas pegadas/);
     assert.match(js, /MCEtiquetas/);
-    assert.match(etq, /50mm/);
-    assert.match(etq, /20mm/);
+    assert.match(etq, /51mm/);
+    assert.match(etq, /19mm/);
+    assert.doesNotMatch(etq, /50 mm × 20 mm/);
     assert.match(etq, /\\u2605/);
     assert.match(etq, /white-space:normal/);
     assert.doesNotMatch(etq, />cons</);

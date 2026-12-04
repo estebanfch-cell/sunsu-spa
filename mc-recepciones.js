@@ -10,7 +10,7 @@
   function fh(iso) { try { return new Date(iso).toLocaleString("es-EC", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "America/Guayaquil" }); } catch (x) { return String(iso || ""); } }
   function toast2(msg, bad) { if (typeof toast === "function") toast(msg, bad ? "var(--red, #c0392b)" : "var(--green)"); }
   function num(v) { var x = Number(String(v == null ? "" : v).replace(",", ".")); return isFinite(x) ? x : 0; }
-  // Emilia confirmó el rollo: 5 cm × 2 cm. El dibujo vive en mc-etiquetas.js.
+  // Rollo confirmado: DYMO White Return Address, 51 mm × 19 mm. El dibujo vive en mc-etiquetas.js.
   function esPistola(v) {
     var t = String(v || "").trim();
     if (/^SUNSU-/i.test(t)) return true;

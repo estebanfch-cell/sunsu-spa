@@ -45,11 +45,11 @@ export function barrasFabrica(p: Row | undefined, cab?: Row | undefined): string
   return out;
 }
 
-/** Etiqueta confirmada por Emilia: 5 cm × 2 cm. */
+/** Rollo DYMO White Return Address: 2 in × 3/4 in. */
 export const ETIQUETA_DYMO = {
-  rollo: "50x20",
-  nombre: "5 cm × 2 cm",
-  ancho: "50mm",
-  alto: "20mm",
-  pulgadas: "1.97 × 0.79 in",
+  rollo: "return-address",
+  nombre: "DYMO White Return Address",
+  ancho: "51mm",
+  alto: "19mm",
+  pulgadas: "2 × 3/4 in",
 };

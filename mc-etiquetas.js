@@ -1,9 +1,9 @@
-// Etiqueta de producto 50 mm × 20 mm (Emilia: 5 cm × 2 cm).
+// Etiqueta de producto 51 mm × 19 mm (rollo DYMO White Return Address: 2 in × 3/4 in).
 // El código de barras y el texto SUNSU-HT-001 ocupan casi toda la etiqueta.
 // Orden, secuencia y nombre van centrados. Consignación: una estrella en la esquina, no la palabra.
 (function () {
   "use strict";
-  var W = "50mm", H = "20mm";
+  var W = "51mm", H = "19mm";
   function esc(v) {
     return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
@@ -42,7 +42,7 @@
       ".meta{text-align:center;font-weight:700;font-size:6pt;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
       ".nm{text-align:center;font-weight:700;font-size:6.5pt;line-height:1.1;white-space:normal}" +
       ".l.con .meta,.l.con .nm{padding:0 2.4mm;box-sizing:border-box}" +
-      ".bars{flex:1;min-height:6.5mm;margin:0.15mm 0 0}.bars svg{width:100%;height:100%;display:block}" +
+      ".bars{flex:1;min-height:6mm;margin:0.15mm 0 0}.bars svg{width:100%;height:100%;display:block}" +
       ".cod{text-align:center;font:700 11pt ui-monospace,Menlo,Consolas,monospace;letter-spacing:.03em;line-height:1}";
   }
   function una(o) {
@@ -83,7 +83,7 @@
     var w = window.open("", "_blank");
     if (!w) { alert("Permite ventanas emergentes para imprimir"); return false; }
     w.document.write(pagina(
-      "<div class='hint'><b>Imprimir etiqueta</b>Elige la impresora DYMO LabelWriter. Papel: 50 mm × 20 mm (5 cm × 2 cm). En la computadora tiene que estar instalado DYMO Connect para que la impresora aparezca. Son " + n + " etiqueta(s).</div>" + cuerpo +
+      "<div class='hint'><b>Imprimir etiqueta</b>Elige la impresora DYMO LabelWriter. Papel: 51 mm × 19 mm (2 in × 3/4 in, White Return Address). En la computadora tiene que estar instalado DYMO Connect para que la impresora aparezca. Son " + n + " etiqueta(s).</div>" + cuerpo +
       "<script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script>",
       "Etiquetas " + cod
     ));
