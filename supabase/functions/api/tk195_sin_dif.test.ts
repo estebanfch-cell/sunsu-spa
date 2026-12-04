@@ -23,7 +23,7 @@ describe("TK195 · nunca una línea DIF", () => {
   it("el backend ya no inserta «Diferencia sin explicar» y avisa en faltan", () => {
     assert.doesNotMatch(api, /out\.push\(\{ tipo: "diferencia", sku: "DIF"/);
     assert.match(api, /function alertaDescuadreCobrado/);
-    assert.match(api, /function asignarCobradoGift/);
+    assert.match(api, /asignarCobradoGift\(out, cobrado\)/);
     assert.match(api, /function facturaMigoDeTicket/);
     assert.match(api, /no se añade una línea «Diferencia sin explicar»/);
     assert.match(prod, /NUNCA usar SUNSU-34/);

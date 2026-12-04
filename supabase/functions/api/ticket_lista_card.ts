@@ -6,6 +6,8 @@ import { leerSerie } from "./series.ts";
 import { lineasTicket, precioLineaTicket } from "./productos.ts";
 import { tipoSinCobro } from "./sin_cobro.ts";
 import { round2, skuCode } from "./domain.ts";
+import { asignarCobradoGift, cortesiasDe } from "./ticket_lineas_reglas.ts";
+import { tipoSinCobro } from "./sin_cobro.ts";
 
 export type ResumenTk = {
   faciales: number;
@@ -259,7 +261,9 @@ export function lineasSinteticas(r: Row, map: Map<string, Row> | undefined, canj
   const oD = r.orig && typeof r.orig === "object" ? r.orig as Row : {};
   const dl = new Map((Array.isArray(oD.desc_lineas) ? oD.desc_lineas as Row[] : []).map((x) => [skuCode(s(x.sku)), x]));
   for (const [k, x] of dl) if (L0.some((l) => skuCode(l.codigo) === k && !(canje && l.tipo === "facial"))) cobrado = Math.max(0, round2(cobrado - (n(x.bruto) - n(x.monto))));
-  const cobrables = L0.filter((x) => !(canje && x.tipo === "facial") && !dl.has(skuCode(x.codigo)));
+  // Emilia 04/12 (TK-SO-2103): las cortesías [CORTESIA…] van en $0 y no se reparten lo cobrado, igual que en el detalle.
+  const cort = cortesiasDe(r);
+  const cobrables = L0.filter((x) => !(canje && x.tipo === "facial") && !cort.has(skuCode(x.codigo)) && !dl.has(skuCode(x.codigo)));
   const out: Row[] = [];
   const vistos = new Set<string>();
   for (const l of L0) {
@@ -272,6 +276,10 @@ export function lineasSinteticas(r: Row, map: Map<string, Row> | undefined, canj
       out.push({ tipo: l.tipo, sku: l.codigo, nombre, cantidad: qty, precio_unit: 0, total_linea: 0, canje: true, estimado: false, previa: true });
       continue;
     }
+    if (cort.has(skuCode(l.codigo)) && l.tipo !== "facial") {
+      out.push({ tipo: l.tipo, sku: l.codigo, nombre, cantidad: qty, precio_unit: 0, total_linea: 0, cortesia: true, canje: false, estimado: false, previa: true });
+      continue;
+    }
     const dx = dl.get(skuCode(l.codigo));
     if (dx) {
       const bruto = n(dx.bruto), monto = n(dx.monto);
@@ -282,6 +290,17 @@ export function lineasSinteticas(r: Row, map: Map<string, Row> | undefined, canj
     const unit = !pr.estimado && pr.unit != null ? pr.unit : (l.lista > 0 ? l.lista : (pr.unit ?? 0));
     out.push({ tipo: l.tipo, sku: l.codigo, nombre, cantidad: qty, precio_unit: round2(unit), total_linea: round2(unit * qty), canje: false, estimado: pr.estimado || !(l.lista > 0), previa: true });
   }
+  // Emilia 04/12: venta de gift card = lo cobrado que no explican las otras líneas (no $3 de la caja), igual que el detalle.
+  const gifts = out.filter((l) => l.tipo === "gift");
+  if (gifts.length === 1) {
+    const g = gifts[0];
+    const antes = n(g.precio_unit);
+    asignarCobradoGift(out, Math.max(0, round2(n(r.estimado))));
+    if (n(g.precio_unit) !== antes) g.total_linea = round2(n(g.precio_unit) * n(g.cantidad));
+  }
+  // Tickets sin cobro (canje de paquete, consumo interno): todo en $0, igual que el detalle (sin_cobro.ts).
+  const sc = tipoSinCobro(r);
+  if (sc === "canje" || sc === "interno") for (const l of out) { l.precio_unit = 0; l.total_linea = 0; l.descuento_tipo = null; l.descuento_valor = 0; l.estimado = false; }
   return out;
 }
 
