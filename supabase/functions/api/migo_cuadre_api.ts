@@ -5,7 +5,7 @@ import { ADMIN, ecuadorParts, n, s, skuCode, type Row } from "./domain.ts";
 import { actorOf, guardarArchivo, logAccion, type Ctx, type Ses } from "./lib.ts";
 import { claveDe } from "./ticket_beta.ts";
 import { leerSerie } from "./series.ts";
-import { consultar } from "./query.ts";
+import { consultar, type Filtro } from "./query.ts";
 import { esAdmin } from "./permisos.ts";
 import {
   abiertoSinTicket, asigDe, asignarBorradoresAbiertos, cosmDeCita,
@@ -79,8 +79,30 @@ function ticketsDeBorrador(b0: Row, tickets: Row[], candidatos?: { clave?: strin
 
 function puedeVerBorrador(ses: Ses, b0: Row, hoy?: string): boolean { return puedeVerBorradorAsig(ses, b0, hoy); }
 
-async function ticketsParaCuadre(ctx: Ctx): Promise<Row[]> {
-  const tickets = (await todas(ctx, "tickets")).filter((t) => !t.borrado_at);
+type VentanaTickets = { desde: string; claves: string[]; ids: number[] };
+
+/**
+ * 04/12 (app lenta, 546): la lista de borradores solo necesita los tickets cercanos a sus facturas y los ya
+ * vinculados. Antes bajaba la tabla tickets entera (~7 MB) en cada carga. Si algo falla, baja todo como antes.
+ */
+async function ticketsVentana(ctx: Ctx, v: VentanaTickets): Promise<Row[]> {
+  const claves = [...new Set(v.claves.filter(Boolean))];
+  const ids = [...new Set(v.ids.filter((x) => Number.isFinite(x) && x > 0))];
+  if (claves.length > 300 || ids.length > 300) return (await todas(ctx, "tickets")).filter((t) => !t.borrado_at);
+  const sheets = claves.map((k) => /^r(\d+)$/.exec(k)).filter(Boolean).map((m) => Number(m![1]));
+  const de: Filtro[] = [{ col: "timestamp", op: "gte", val: v.desde }];
+  if (claves.length) { de.push({ col: "so_num", op: "in", val: claves }); de.push({ col: "beta_num", op: "in", val: claves }); }
+  if (ids.length) de.push({ col: "id", op: "in", val: ids });
+  if (sheets.length) de.push({ col: "sheet_row", op: "in", val: sheets });
+  try {
+    return (await consultar(ctx.db, "tickets", { filtros: [{ op: "or", de }, { col: "borrado_at", op: "is_null" }] })).rows;
+  } catch {
+    return (await todas(ctx, "tickets")).filter((t) => !t.borrado_at);
+  }
+}
+
+async function ticketsParaCuadre(ctx: Ctx, ventana?: VentanaTickets): Promise<Row[]> {
+  const tickets = ventana ? await ticketsVentana(ctx, ventana) : (await todas(ctx, "tickets")).filter((t) => !t.borrado_at);
   const canc = new Set((await todas(ctx, "beta_ticket_cancelados")).filter((c) => c.revertido !== true).map((c) => n(c.ticket_id)));
   const cabs = new Map((await todas(ctx, "beta_tickets")).map((c) => [s(c.clave), c]));
   const lineasAll = await todas(ctx, "beta_ticket_lineas");
@@ -673,7 +695,16 @@ extend("migo_borradores_lista", "any", async (_p, ctx, ses) => {
     .filter((b0) => ["vinculado", "aprobado"].includes(s(b0.estado)) && s(b0.ticket_clave) && s(b0.vinculado_at || b0.aprobado_at || b0.updated_at || b0.assigned_at).slice(0, 10) >= fechasDias(hoy, -2)) // TK94: «Vinculadas» solo 2 días; después se ocultan (no se borran)
     .sort((a, b) => s(b.updated_at).localeCompare(s(a.updated_at)))
     .slice(0, 30);
-  const tickets = await ticketsParaCuadre(ctx);
+  const pendientes = gestiona ? vivas.filter(sinTicket) : mias;
+  const mostrados = [...mias, ...bandeja, ...vinculados, ...pendientes];
+  const fechas = mostrados.map((b0) => s(b0.fecha).slice(0, 10)).filter((f) => /^\d{4}-\d{2}-\d{2}$/.test(f)).sort();
+  // Ventana: 10 días antes de la factura más vieja que se muestra (los candidatos miran ±3 días).
+  const desde = fechasDias(fechas[0] || hoy, -10);
+  const tickets = await ticketsParaCuadre(ctx, {
+    desde,
+    claves: mostrados.flatMap((b0) => clavesDeBorrador(b0)),
+    ids: mostrados.map((b0) => n(b0.ticket_id)).filter((x) => x > 0),
+  });
   const vivos = new Map(facturasDeFilas(await todas(ctx, "beta_migo_facturas_vivo")).map((f) => [f.factura, f]));
   const catB = await catalogoBorradores(ctx);
   const conPub = (b0: Row, conCand = false) => {
@@ -689,7 +720,7 @@ extend("migo_borradores_lista", "any", async (_p, ctx, ses) => {
     mias: mias.map((b0) => conPub(b0)),
     bandeja: bandeja.map((b0) => conPub(b0, true)),
     vinculados: vinculados.map((b0) => conPub(b0)),
-    pendientes: (gestiona ? vivas.filter(sinTicket) : mias).map((b0) => conPub(b0)),
+    pendientes: pendientes.map((b0) => conPub(b0)),
   };
 });
 
