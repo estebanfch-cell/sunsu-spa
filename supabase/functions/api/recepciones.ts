@@ -1,7 +1,8 @@
 // 📥 Recepciones (TK25, Emilia 17/11): reglas puras. Origen del producto (Consignación | Propio), uso
 // (Vendible | Insumo cabina), a qué bodega entra lo recibido, y líneas repetidas de la misma OC agrupadas.
 import { n, round2, s, skuCode, type Row } from "./domain.ts";
-import { familiaConsignacion, vendeDesdeCabina } from "./ventas.ts";
+import { codigoSunsuDe } from "./etiquetas.ts";
+import { familiaConsignacion, familiaDeFila, vendeDesdeCabina } from "./ventas.ts";
 
 export const BOD_VENTA = "11111111-1111-4111-8111-111111111111";
 export const BOD_CASA = "44444444-4444-4444-8444-444444444444";
@@ -22,6 +23,23 @@ export function origenDe(p: Row | undefined, on?: Set<string>): "consignacion" |
 /** Vendible (venta / ambos) o Insumo cabina (cabina). */
 export const usoDe = (p: Row | undefined): "vendible" | "insumo" => s(p?.uso) === "cabina" ? "insumo" : "vendible";
 
+/** Lo que puede ver el personal en Recepciones: el código (HT, ML), nunca la razón social. */
+export function codigoProveedorStaff(prov: Row | undefined, hoja: Row[] = [], skus: unknown[] = []): string {
+  const fam = familiaDeFila(prov, hoja).toUpperCase();
+  if (/^[A-Z]{2,3}$/.test(fam)) return fam;
+  const prefs = [...new Set(skus.map((x) => (skuCode(x).match(/^([A-Z]{2,3})-/) || [])[1] || "").filter((x) => x && x !== "INV"))];
+  return prefs.length === 1 ? prefs[0] : "";
+}
+
+/** Admin ve la razón social. El personal solo el código. */
+export function proveedorVisible(prov: Row | undefined, hoja: Row[] = [], skus: unknown[] = [], admin = false): string {
+  if (admin) {
+    const nom = s(prov?.nombre);
+    if (nom) return nom;
+  }
+  return codigoProveedorStaff(prov, hoja, skus);
+}
+
 /** Bodega a la que entra lo recibido. Propio+Vendible → Venta; Insumo → Casa (o la cabina que se elija);
  *  Consignación (TK27) → bodega CONSIGNACION. Las máscaras que se venden desde Cabina siguen yendo a Cabina. */
 export function destinoDe(p: Row | undefined, on?: Set<string>): { bodega_id: string } {
@@ -36,7 +54,7 @@ export function agrupar(lineas: Row[], prods: Map<string, Row>, now: Date, on?: 
   for (const l of lineas) {
     const k = s(l.producto_id);
     const p = prods.get(k);
-    const x = g.get(k) || { producto_id: k, sku: skuCode(s(p?.sku)), nombre: s(p?.nombre), uso: usoDe(p), origen: origenDe(p, on), pedido: 0, recibido: 0, no_recibido: 0, lineas: [] as string[], deshacer: 0, deshacerHasta: "" };
+    const x = g.get(k) || { producto_id: k, sku: skuCode(s(p?.sku)), codigoSunsu: codigoSunsuDe(p?.sku), nombre: s(p?.nombre), uso: usoDe(p), origen: origenDe(p, on), pedido: 0, recibido: 0, no_recibido: 0, lineas: [] as string[], deshacer: 0, deshacerHasta: "" };
     x.pedido = round2(n(x.pedido) + n(l.cantidad));
     x.recibido = round2(n(x.recibido) + n(l.recibido));
     x.no_recibido = round2(n(x.no_recibido) + n(l.no_recibido));

@@ -24,7 +24,7 @@ extend("barras_resumen", "any", async (_p, ctx, ses) => {
   const prob = revisarBarras(prods);
   const items = prods.map((p) => {
     const barras = [...new Set(((p.barras as unknown[]) || []).map(codigoBarrasNorm).filter(Boolean))];
-    return { id: p.id, sku: p.sku, skuVisible: p.skuVisible, nombre: p.nombre, marca: p.marca, pvp: p.pvp, activo: p.activo !== false, archivado: !!p.archivado, stock: p.stock, barras, problemas: prob.get(s(p.id)) || [] };
+    return { id: p.id, sku: p.sku, skuVisible: p.skuVisible, codigoSunsu: s(p.codigoSunsu), nombre: p.nombre, marca: p.marca, pvp: p.pvp, activo: p.activo !== false, archivado: !!p.archivado, stock: p.stock, barras, problemas: prob.get(s(p.id)) || [] };
   });
   const cuenta = (t: string) => items.filter((i) => i.problemas.some((x) => x.tipo === t)).length;
   return { ok: true, admin: esAdmin(ses.rol), items, total: items.length, sinCodigo: cuenta("sin_codigo"), invalidos: cuenta("ean_invalido"), repetidos: cuenta("repetido") };

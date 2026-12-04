@@ -32,6 +32,10 @@ describe("buscador común (mc-buscar.js)", () => {
     assert.equal(B.filtrar(L, "88099373", f)[0].sku, "ML-014");
     assert.equal(B.filtrar(L, "LÍMPIADOR", f)[0].sku, "INV-037");
     assert.equal(B.filtrar(L, "zzz", f).length, 0);
+    assert.equal(B.filtrar(L, "SUNSU-HT-004", f)[0].sku, "HT-004");
+    assert.equal(B.mismo("SUNSU-HT-004", "HT-004"), true);
+    assert.equal(B.mismo("8809937360834.0", "8809937360834"), true);
+    assert.equal(B.mismo("SUNSU-HT-004", "ML-001"), false);
     assert.deepEqual(JSON.parse(JSON.stringify(B.partes("ML-009 · Mask"))), [["ML-009"], ["ML-009 · Mask"]]);
   });
 

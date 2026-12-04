@@ -880,7 +880,11 @@
   function norm(c) { return String(c || "").trim().replace(/\.0+$/, "").replace(/\s+/g, ""); }
   function porBarras(code) {
     var c = norm(code); if (!c) return null;
-    return (K.cat || []).find(function (p) { return (p.barras || []).some(function (b) { return norm(b) === c; }); }) || null;
+    var mismo = window.MCBuscar && window.MCBuscar.mismo;
+    return (K.cat || []).find(function (p) {
+      var codes = [p.sku, p.skuVisible, p.codigoSunsu].concat(p.barras || [], p.aliases || []);
+      return codes.some(function (b) { return mismo ? mismo(b, c) : norm(b) === c; });
+    }) || null;
   }
   function agregar(p, flashBad) {
     if (!p) return false;

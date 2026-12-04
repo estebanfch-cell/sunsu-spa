@@ -8,6 +8,8 @@ import type { Ctx, Ses } from "./lib.ts";
 import { actorOf, logAccion } from "./lib.ts";
 import { esAdmin } from "./permisos.ts";
 import { n, round2, s, skuCode, type Row } from "./domain.ts";
+import { barrasFabrica, codigoSunsuDe } from "./etiquetas.ts";
+import { proveedorVisible } from "./recepciones.ts";
 import { borradorConsig, familiaDeFila, quincenaDe, vendeDesdeCabina } from "./ventas.ts";
 import { hojaProveedores } from "./compras_flujo.ts";
 import { crearOc } from "./compras_beta_api.ts";
@@ -203,12 +205,13 @@ extend("cns_restock_anular", "any", async (p, ctx, ses) => {
 });
 
 /** Pedidos de restock abiertos para 📥 Recepciones (TK27: se reciben a la bodega CONSIGNACION). */
-export async function restocksAbiertos(ctx: Ctx): Promise<Row[]> {
-  const [rs, provs] = await Promise.all([todas(ctx, "beta_consig_restock"), todas(ctx, "erp_proveedores")]);
+export async function restocksAbiertos(ctx: Ctx, admin = false): Promise<Row[]> {
+  const [rs, provs, hoja] = await Promise.all([todas(ctx, "beta_consig_restock"), todas(ctx, "erp_proveedores"), hojaProveedores(ctx.db)]);
   return rs.filter((x) => s(x.estado) === "abierta").map((x) => {
     const L = Array.isArray(x.lineas) ? x.lineas as Row[] : [];
     const recibido = L.some((l) => n(l.recibido) > 0 || n(l.no_recibido) > 0);
-    return { id: "rst:" + s(x.id), numero: s(x.numero), fecha: s(x.created_at).slice(0, 10), fecha_esperada: "", tipo: "restock", estado: recibido ? "Recibida parcial" : "Por recibir", proveedor: s(provs.find((p) => p.id === x.proveedor_id)?.nombre), productos: L.length, pendiente: round2(L.reduce((a, l) => a + pendienteRst(l), 0)) };
+    const prov = provs.find((p) => p.id === x.proveedor_id);
+    return { id: "rst:" + s(x.id), numero: s(x.numero), fecha: s(x.created_at).slice(0, 10), fecha_esperada: "", tipo: "restock", estado: recibido ? "Recibida parcial" : "Por recibir", proveedor: proveedorVisible(prov, hoja, L.map((l) => l.sku), admin), productos: L.length, pendiente: round2(L.reduce((a, l) => a + pendienteRst(l), 0)) };
   });
 }
 /** Líneas con saldo por recibir de los restocks abiertos de periodos anteriores a `antesDe`. */
@@ -224,20 +227,24 @@ export function pendientesRestock(rst: Row[], antesDe: string): Row[] {
   return out.sort((a, b) => s(a.fecha).localeCompare(s(b.fecha)) || s(a.sku).localeCompare(s(b.sku)));
 }
 const pendienteRst = (l: Row) => Math.max(0, round2(n(l.cantidad) - n(l.recibido) - n(l.no_recibido)));
-export async function restockParaRecibir(ctx: Ctx, id: string): Promise<Row | null> {
+export async function restockParaRecibir(ctx: Ctx, id: string, admin = false): Promise<Row | null> {
   const x = (await todas(ctx, "beta_consig_restock")).find((r) => s(r.id) === id);
   if (!x) return null;
-  const [provs, bods, actas] = await Promise.all([todas(ctx, "erp_proveedores"), todas(ctx, "erp_bodegas"), todas(ctx, "beta_actas")]);
+  const [provs, bods, actas, prods, hoja] = await Promise.all([todas(ctx, "erp_proveedores"), todas(ctx, "erp_bodegas"), todas(ctx, "beta_actas"), todas(ctx, "erp_productos"), hojaProveedores(ctx.db)]);
   const prov = provs.find((p) => p.id === x.proveedor_id);
+  const porId = new Map(prods.map((p) => [s(p.id), p]));
   const L = Array.isArray(x.lineas) ? x.lineas as Row[] : [];
   const cons = bods.find((b) => s(b.id) === BODEGA_CONSIGNACION);
   const recibido = L.some((l) => n(l.recibido) > 0 || n(l.no_recibido) > 0);
   const estado = s(x.estado) === "abierta" ? (recibido ? "Recibida parcial" : "Por recibir") : s(x.estado) === "recibida" ? "Recibida" : "Anulada";
   return {
-    ok: true, admin: false,
-    oc: { id: "rst:" + s(x.id), numero: s(x.numero), fecha: s(x.created_at).slice(0, 10), tipo: "restock", estado, proveedor: s(prov?.nombre), recibible: s(x.estado) === "abierta" && !!cons },
+    ok: true, admin,
+    oc: { id: "rst:" + s(x.id), numero: s(x.numero), fecha: s(x.created_at).slice(0, 10), tipo: "restock", estado, proveedor: proveedorVisible(prov, hoja, L.map((l) => l.sku), admin), recibible: s(x.estado) === "abierta" && !!cons },
     bloqueado: !cons ? "Falta la bodega CONSIGNACION (20261117_beta_bodega_consignacion.sql)." : s(x.estado) === "anulada" ? "Este pedido de restock está anulado." : "",
-    grupos: L.map((l) => ({ producto_id: s(l.producto_id), sku: s(l.sku), nombre: s(l.nombre), pedido: n(l.cantidad), recibido: n(l.recibido), no_recibido: n(l.no_recibido), pendiente: pendienteRst(l), lineas: [s(l.producto_id)], uso: "vendible", origen: "consignacion", deshacer: 0, bodega_id: BODEGA_CONSIGNACION })),
+    grupos: L.map((l) => {
+      const p = porId.get(s(l.producto_id));
+      return { producto_id: s(l.producto_id), sku: skuCode(s(l.sku) || s(p?.sku)), codigoSunsu: codigoSunsuDe(s(p?.sku) || s(l.sku), s(p?.codigo_sunsu)), nombre: s(l.nombre) || s(p?.nombre), pedido: n(l.cantidad), recibido: n(l.recibido), no_recibido: n(l.no_recibido), pendiente: pendienteRst(l), lineas: [s(l.producto_id)], uso: "vendible", origen: "consignacion", deshacer: 0, bodega_id: BODEGA_CONSIGNACION, barras: barrasFabrica(p) };
+    }),
     bodegas: cons ? [{ id: s(cons.id), codigo: s(cons.codigo), nombre: s(cons.nombre), tipo: s(cons.tipo) }] : [],
     recepciones: actas.filter((a) => s(a.restock_id) === s(x.id)).map((a) => ({ id: s(a.id), numero: s(a.numero), fecha: s(a.created_at), por: s(a.creado_por) })),
   };

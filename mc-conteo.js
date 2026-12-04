@@ -182,7 +182,8 @@
   function lineaHtml(l, can, cab) {
     var cls = clsLinea(l), bl = ciego();
     var sub = cab ? '<select class="mccf-sel" data-cf-sub="' + e(l.id) + '"' + (can ? "" : " disabled") + '>' + opt("", l.sububicacion ? "Igual (" + nomSub(l.sububicacion) + ")" : "—", l.subContada) + C.meta.subsCabina.map(function (x) { return opt(x.id, x.nombre, l.subContada); }).join("") + opt("SIN", "Sin cabina", l.subContada) + "</select>" : "";
-    return '<tr class="mccf-ln' + cls + '" data-cf-ln="' + e(l.id) + '"><td><span class="mccf-sku">' + e(l.sku) + "</span>" + (l.agregado ? ' <span class="mccf-chip a">agregado</span>' : "") + '<div class="mccf-sub">' + e(l.nombre) + "</div></td>" +
+    var etq = window.MCEtiquetas ? window.MCEtiquetas.boton({ sku: l.codigoSunsu || l.sku, nombre: l.nombre, origen: l.origen, beta_origen: l.beta_origen }) : "";
+    return '<tr class="mccf-ln' + cls + '" data-cf-ln="' + e(l.id) + '"><td>' + etq + ' <span class="mccf-sku">' + e(l.sku) + "</span>" + (l.agregado ? ' <span class="mccf-chip a">agregado</span>' : "") + '<div class="mccf-sub">' + e(l.nombre) + "</div></td>" +
       (bl ? "" : '<td class="num">' + q2(l.sistema) + "</td>") +
       '<td class="num">' + (can ? '<input class="mccf-in" inputmode="decimal" data-cf-cant="' + e(l.id) + '" value="' + (l.contado == null ? "" : e(l.contado)) + '" placeholder="—"' + (l.estado === "no_encontrado" ? " disabled" : "") + ">" : l.estado === "no_encontrado" ? "0" : l.contado == null ? "—" : q2(l.contado)) + "</td>" +
       "<td>" + (can ? '<button type="button" class="mccf-ne' + (l.estado === "no_encontrado" ? " on" : "") + '" data-cf-ne="' + e(l.id) + '">No está</button>' : l.estado === "no_encontrado" ? '<span class="mccf-chip r">No está</span>' : "") + "</td>" +
@@ -629,7 +630,7 @@
   function lineasFiltradas() {
     var L = (C.sec && C.sec.lineas) || [], q = String(C.filtro || "").trim();
     if (!q) return L;
-    if (window.MCBuscar) return window.MCBuscar.filtrar(L, q, function (l) { return [[l.sku, l.skuVisible, l.codigo, l.codigoBarras].concat(l.barras || []), [l.nombre, l.marca, l.fromSub, l.sububicacion, l.subContada]]; });
+    if (window.MCBuscar) return window.MCBuscar.filtrar(L, q, function (l) { return [[l.sku, l.skuVisible, l.codigo, l.codigoBarras, l.codigoSunsu].concat(l.barras || []), [l.nombre, l.marca, l.fromSub, l.sububicacion, l.subContada]]; });
     var n = q.toLowerCase();
     return L.filter(function (l) { return (l.sku + " " + l.nombre + " " + (l.fromSub || "")).toLowerCase().indexOf(n) >= 0; });
   }
@@ -665,7 +666,7 @@
   function keysProd(p) {
     var pres = [].concat(p.presentaciones || p.subcodigos || []).map(function (x) { return typeof x === "string" ? x : (x && (x.sku || x.skuVisible || x.codigo || x.nombre)); });
     var antes = [].concat(p.skuAntes || []);
-    return [[p.sku, p.skuVisible, p.skuAlias, p.skuProveedor, p.codigoCabina, p.codigo_barras].concat(p.barras || []).concat(pres).concat(antes), [p.nombre, p.marca, p.categoria]];
+    return [[p.sku, p.skuVisible, p.skuAlias, p.skuProveedor, p.codigoCabina, p.codigo_barras, p.codigoSunsu].concat(p.barras || []).concat(pres).concat(antes), [p.nombre, p.marca, p.categoria]];
   }
   function yaEnConteo() {
     var ya = {};
@@ -770,8 +771,9 @@
   function lineaSecHtml(l) {
     var v = valLinea(l), op = C.menu === l.id, otra = C.otra === l.id;
     var badge = (l.buscar ? ' <span class="cc-skb">🔎 buscar después</span>' : "") + (l.otraSub ? ' <span style="color:var(--navy)">📍 ' + e(l.otraSub) + (l.otraQty != null ? " · " + e(l.otraQty) : "") + "</span>" : "");
+    var etq = window.MCEtiquetas ? window.MCEtiquetas.boton({ sku: l.codigoSunsu || l.sku, nombre: l.nombre, origen: l.origen, beta_origen: l.beta_origen }) : "";
     var h = '<div class="cc-ln' + (l.buscar ? " cc-skip" : "") + '" id="cc-l' + e(l.id) + '">' +
-      '<div style="flex:1;min-width:0"><div class="cc-nm">' + e(l.nombre) + "</div>" + badge + '<div class="cc-cd">' + e(l.sku) + (function(ori, nom){ nom = nom || (ori === "propio" ? "Propio/Nuestro" : ori ? "Consignación" : ""); return nom ? ' <span class="cc-ori ' + (ori === "propio" ? "propio" : "consig") + '">' + e(nom) + "</span>" : ""; })(l.origen, l.origenNombre) + "</div></div>" +
+      '<div style="flex:1;min-width:0"><div class="cc-nm">' + etq + " " + e(l.nombre) + "</div>" + badge + '<div class="cc-cd">' + e(l.sku) + (function(ori, nom){ nom = nom || (ori === "propio" ? "Propio/Nuestro" : ori ? "Consignación" : ""); return nom ? ' <span class="cc-ori ' + (ori === "propio" ? "propio" : "consig") + '">' + e(nom) + "</span>" : ""; })(l.origen, l.origenNombre) + "</div></div>" +
       '<div class="cc-sub">' + e(l.fromSub || "—") + (C.cur && C.cur.ciego ? "" : "<div>esp. " + e(l.esperado) + "</div>") + "</div>" +
       '<input class="cc-q' + (v === "" ? " cc-vacio" : "") + '" id="cc-c' + e(l.id) + '" data-cf-cant="' + e(l.id) + '" type="text" inputmode="' + (C.pad ? "none" : "decimal") + '" autocomplete="off" value="' + e(v) + '"' + (C.sec && C.sec.puedeOperar ? "" : " disabled") + ">" +
       '<button class="cc-mn" type="button" data-cf-menu="' + e(l.id) + '" aria-label="Más">···</button></div>';
@@ -964,6 +966,37 @@
       var btns = hits0 ? hits0.querySelectorAll("[data-cf-add]") : [];
       if (btns.length === 1) btns[0].click();
     };
+    if (!C.wedge) {
+      C.wedge = true;
+      var buf = "", last = 0;
+      document.addEventListener("keydown", function (ev) {
+        var box = document.getElementById("mccf-f");
+        if (!box || ev.target === box) return;
+        var tg = ev.target;
+        var enCampo = tg && (tg.tagName === "INPUT" || tg.tagName === "TEXTAREA" || tg.tagName === "SELECT" || tg.isContentEditable);
+        if (enCampo && !(tg.getAttribute && tg.getAttribute("data-cf-cant"))) return;
+        var now = Date.now();
+        if (now - last > 80) buf = "";
+        last = now;
+        if (ev.key === "Enter" && buf.length >= 4) {
+          var code = buf;
+          buf = "";
+          if (tg && tg.getAttribute && tg.getAttribute("data-cf-cant")) {
+            var cur = String(tg.value || "");
+            tg.value = cur.slice(-code.length) === code ? cur.slice(0, -code.length) : (cur === code ? "" : cur);
+            tg.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          box.value = code;
+          C.filtro = code;
+          box.focus();
+          box.dispatchEvent(new Event("input", { bubbles: true }));
+          box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+          ev.preventDefault();
+          return;
+        }
+        if (ev.key.length === 1) buf += ev.key;
+      });
+    }
     var hits = main.querySelector("#mccf-hits");
     if (hits) hits.onclick = async function (ev) {
       var b = ev.target.closest("[data-cf-add]"); if (!b) return;
