@@ -34,8 +34,6 @@
   }
   function css() {
     return "@page{size:" + W + " " + H + ";margin:0}html,body{margin:0;padding:0}" +
-      ".hint{font:14px/1.4 Arial,sans-serif;padding:12px 16px;max-width:420px}.hint b{display:block;margin-bottom:4px}" +
-      "@media print{.hint{display:none}}" +
       ".l{position:relative;width:" + W + ";height:" + H + ";box-sizing:border-box;padding:0.35mm 0.4mm 0.25mm;font-family:Arial,Helvetica,sans-serif;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;break-after:page}" +
       ".l:last-child{page-break-after:auto;break-after:auto}" +
       ".star{position:absolute;top:0.15mm;right:0.4mm;font:700 7pt Arial,sans-serif;line-height:1}" +
@@ -61,6 +59,26 @@
     return "<!doctype html><html><head><meta charset='utf-8'><title>" + esc(titulo) + "</title><style>" + css() +
       "</style></head><body>" + html + "</body></html>";
   }
+  var ESPERA_MS = 30000, CADA_MS = 1500;
+  function apiFn() {
+    if (typeof api === "function") return api;
+    if (typeof window !== "undefined" && typeof window.api === "function") return window.api;
+    return null;
+  }
+  function pausa(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
+  /** Espera a que el puente de recepción marque el trabajo. Devuelve "printed", "error" o "timeout". */
+  async function esperar(llamar, id) {
+    var fin = Date.now() + ESPERA_MS, ultimo = null;
+    while (Date.now() < fin) {
+      await pausa(CADA_MS);
+      var r = await llamar("etiqueta_estado", { id: id });
+      if (r && r.status === "printed") return { estado: "printed" };
+      if (r && r.status === "error") return { estado: "error", error: r.error || "" };
+      ultimo = r;
+    }
+    return { estado: "timeout", ultimo: ultimo };
+  }
+  /** Manda UN trabajo (cantidad = n) a la cola de impresión; el puente de recepción imprime en la DYMO. */
   function imprimir(opts) {
     opts = opts || {};
     var cod = codigoDe(opts.codigo || opts.sku || opts.codigoSunsu);
@@ -73,21 +91,17 @@
     } else n = Math.round(Number(n));
     if (!(n >= 1)) { toast2("La cantidad tiene que ser 1 o más", true); return false; }
     n = Math.min(300, n);
-    var P = window.MCProductos;
-    if (!P || !P.code128) { toast2("No se pudo armar el código de barras", true); return false; }
-    var svg = P.code128(cod);
-    var cuerpo = "";
-    for (var i = 1; i <= n; i++) {
-      cuerpo += una({ codigo: cod, nombre: opts.nombre, consig: !!opts.consig, orden: opts.orden || "", i: i, n: n, svg: svg });
-    }
-    var w = window.open("", "_blank");
-    if (!w) { alert("Permite ventanas emergentes para imprimir"); return false; }
-    w.document.write(pagina(
-      "<div class='hint'><b>Imprimir etiqueta</b>Elige la impresora DYMO LabelWriter. Papel: 51 mm × 19 mm (2 in × 3/4 in, White Return Address). En la computadora tiene que estar instalado DYMO Connect para que la impresora aparezca. Son " + n + " etiqueta(s).</div>" + cuerpo +
-      "<script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script>",
-      "Etiquetas " + cod
-    ));
-    w.document.close();
+    var llamar = apiFn();
+    if (!llamar) { toast2("No se pudo conectar con la impresora", true); return false; }
+    toast2("Imprimiendo " + n + " etiqueta(s)…");
+    (async function () {
+      var env = await llamar("etiqueta_imprimir", { codigo: cod, nombre: opts.nombre || "", consig: !!opts.consig, orden: opts.orden || "", cantidad: n });
+      if (!env || env.error || !env.id) { toast2((env && env.error) || "No se pudo enviar a la impresora", true); return; }
+      var fin = await esperar(llamar, env.id);
+      if (fin.estado === "printed") toast2("Etiquetas impresas");
+      else if (fin.estado === "error") toast2("No se imprimió" + (fin.error ? ": " + fin.error : ""), true);
+      else toast2("La impresora de recepción no respondió", true);
+    })().catch(function () { toast2("No se pudo enviar a la impresora", true); });
     return true;
   }
   function boton(p) {
