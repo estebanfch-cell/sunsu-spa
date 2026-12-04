@@ -262,6 +262,7 @@ export async function enriquecerItemsLista(
   let lineas = await consultarSafe(db, "beta_ticket_lineas", {
     cols: ["ticket_clave", "tipo", "sku", "nombre", "cantidad", "precio_unit", "total_linea", "descuento_tipo", "descuento_valor", "excluir_comision", "estimado", "promo"],
     filtros: [{ col: "ticket_clave", op: "in", val: claves }],
+    orden: [{ col: "orden" }, { col: "id" }], // el orden de las líneas del ticket; sin esto salía en el orden que diera la base
   });
   if (!lineas.length && claves.length) {
     lineas = await consultarSafe(db, "beta_ticket_lineas", {
