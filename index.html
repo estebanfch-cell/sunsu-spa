@@ -4649,10 +4649,14 @@ function pintarInventario() {
   body.innerHTML = rows.map((p) => {
     const foto = String(p.foto_url || "");
     const img = /^https?:|^data:/.test(foto) ? `<img src="${esc(foto)}" alt="">` : `<span class="prod-ph" aria-hidden="true"></span>`;
-    return `<tr class="desk-row" data-inv="${esc(p.id)}"><td class="prod-mini">${img}</td><td>${esc(p.nombre || "")}</td><td class="tk-sku">${esc(p.sku || "")}</td><td>${esc(p.uso || p.clase || "")}</td><td>${esc(p.categoria || "")}</td><td>${esc(p.marca || "")}</td><td class="num">${esc(stockTotal(p))}</td></tr>`;
+    const etq = window.MCEtiquetas ? window.MCEtiquetas.boton(p) : "";
+    return `<tr class="desk-row" data-inv="${esc(p.id)}"><td class="prod-mini">${img}</td><td>${etq} ${esc(p.nombre || "")}</td><td class="tk-sku">${esc(p.sku || "")}</td><td>${esc(p.uso || p.clase || "")}</td><td>${esc(p.categoria || "")}</td><td>${esc(p.marca || "")}</td><td class="num">${esc(stockTotal(p))}</td></tr>`;
   }).join("") || `<tr><td colspan="7">Sin productos.</td></tr>`;
   body.querySelectorAll("[data-inv]").forEach((tr) => {
-    tr.onclick = () => go("#/m/inventario/prod/" + encodeURIComponent(tr.getAttribute("data-inv")));
+    tr.onclick = (ev) => {
+      if (ev.target.closest && ev.target.closest("[data-etq]")) return;
+      go("#/m/inventario/prod/" + encodeURIComponent(tr.getAttribute("data-inv")));
+    };
   });
   if (window.SunsuListaPos) window.SunsuListaPos.restore("inventario", { inplace: true });
 }
@@ -4725,8 +4729,9 @@ async function renderInventarioFicha(route, soloFicha) {
   const dinero = state.mega;
   const ocRows = ocs.map(({ o, ln }) => `<tr><td>${esc(o.numero || "Borrador")}</td><td>${esc(o.flujo || "")}</td><td class="num">${esc(ln.pedido)}</td><td class="num">${esc(ln.recibido)}</td>${dinero ? `<td class="num">${money(ln.subtotal || 0)}</td>` : ""}</tr>`).join("");
   const movs = kardex.map((m) => `<tr><td>${esc(m.tipo || "")}</td><td class="num">${esc(m.delta)}</td><td class="num">${esc(m.saldo ?? "")}</td><td>${esc(m.nota || m.ticket_ref || "")}</td></tr>`).join("");
+  const etqFicha = (!nuevo && window.MCEtiquetas) ? window.MCEtiquetas.boton(p) : "";
   const ficha = `<div id="inv-ficha"><div class="desk-actions"><button class="btn ghost small" type="button" data-go="#/m/inventario">← Inventario</button></div>
-    <div class="prod-hero">${img}<div><div class="card-title">${esc(p.nombre || "Nuevo producto")}</div><div class="tk-sku">${esc(p.sku || "Sin código")}</div></div></div>
+    <div class="prod-hero">${img}<div><div class="card-title">${etqFicha} ${esc(p.nombre || "Nuevo producto")}</div><div class="tk-sku">${esc(p.sku || "Sin código")}</div></div></div>
     <div class="desk-tabs">
       <button type="button" data-inv-tab="resumen" class="on">Resumen</button>
       <button type="button" data-inv-tab="prov">Proveedores</button>
@@ -9483,11 +9488,12 @@ window.SunsuUpdate.init();
 <script src="beta-screens.js?v=20261202segwa"></script>
 <script src="mc-rol.js?v=20261126rolmod"></script>
 <script src="beta-inline.js?v=20261202soldet"></script>
-<script src="mc-productos.js?v=20261204etq"></script>
+<script src="mc-productos.js?v=20261204etq2"></script>
+<script src="mc-etiquetas.js?v=20261204etq2"></script>
 <script src="mc-nav.js?v=20261123tk216"></script>
 <script src="mc-permisos.js?v=20261120tk179"></script>
 <script src="mc-protocolos.js?v=20261120tk179"></script>
-<script src="mc-conteo.js?v=20261204etq"></script>
+<script src="mc-conteo.js?v=20261204etq2"></script>
 <script src="mc-transferencias.js?v=20261120tk179"></script>
 <script src="mc-ajustes.js?v=20261120tk179"></script>
 <script src="vendor-qrcode.js?v=20261120tk179"></script>
@@ -9509,7 +9515,7 @@ window.SunsuUpdate.init();
 <script src="mc-compras.js?v=20261120tk179"></script>
 <script src="mc-consignacion.js?v=20261202mlstk"></script>
 <script src="mc-proveedores.js?v=20261120tk179"></script>
-<script src="mc-recepciones.js?v=20261204etq"></script>
+<script src="mc-recepciones.js?v=20261204etq2"></script>
 <script src="mc-movil.js?v=20261120tk179"></script>
 <script src="mc-promociones.js?v=20261120tk179"></script>
 <script src="mc-agenda.js?v=20261124tk217"></script>

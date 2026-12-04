@@ -10,8 +10,7 @@
   function fh(iso) { try { return new Date(iso).toLocaleString("es-EC", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "America/Guayaquil" }); } catch (x) { return String(iso || ""); } }
   function toast2(msg, bad) { if (typeof toast === "function") toast(msg, bad ? "var(--red, #c0392b)" : "var(--green)"); }
   function num(v) { var x = Number(String(v == null ? "" : v).replace(",", ".")); return isFinite(x) ? x : 0; }
-  // Rollo no confirmado: DYMO 30252 Address (1-1/8" × 3-1/2"). Cambiar w/h aquí si Emilia manda la foto del rollo.
-  var ETIQUETA = { rollo: "30252", nombre: "DYMO 30252 Address", w: "89mm", h: "28mm" };
+  // Emilia confirmó el rollo: 5 cm × 2 cm. El dibujo vive en mc-etiquetas.js.
   function esPistola(v) {
     var t = String(v || "").trim();
     if (/^SUNSU-/i.test(t)) return true;
@@ -116,33 +115,9 @@
     toast2((g.codigoSunsu || g.sku) + " · " + (g.nombre || ""));
   }
   function imprimirEtiquetas(g, n, orden) {
-    var P = window.MCProductos, cod = String(g.codigoSunsu || "");
-    if (!cod || !P || !P.code128) { toast2("No se pudo armar el código de barras", true); return false; }
-    var svg = P.code128(cod);
-    var consig = g.origen === "consignacion";
-    var uno = function (i) {
-      return "<div class='l'><div class='top'><span>Orden " + e(orden || "") + "</span><b>" + i + " de " + n + "</b></div>" +
-        (consig ? "<div class='tag'>CONSIGNACIÓN</div>" : "") +
-        "<div class='nm'>" + e(g.nombre || "") + "</div><div class='bars'>" + svg + "</div><div class='cod'>" + e(cod) + "</div></div>";
-    };
-    var html = "";
-    for (var i = 1; i <= n; i++) html += uno(i);
-    var w = window.open("", "_blank");
-    if (!w) { alert("Permite ventanas emergentes para imprimir"); return false; }
-    var W = ETIQUETA.w, H = ETIQUETA.h;
-    w.document.write("<!doctype html><html><head><meta charset='utf-8'><title>Etiquetas " + e(cod) + "</title><style>" +
-      "@page{size:" + W + " " + H + ";margin:0}html,body{margin:0;padding:0}" +
-      ".hint{font:14px/1.4 Arial,sans-serif;padding:12px 16px;max-width:520px} .hint b{display:block;margin-bottom:4px}" +
-      "@media print{.hint{display:none}}" +
-      ".l{width:" + W + ";height:" + H + ";box-sizing:border-box;padding:1.1mm 2.4mm;font-family:Arial,Helvetica,sans-serif;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;break-after:page}" +
-      ".l:last-child{page-break-after:auto;break-after:auto}" +
-      ".top{display:flex;justify-content:space-between;font-size:7pt;font-weight:700;line-height:1.1}.tag{font-size:7pt;font-weight:800;letter-spacing:.04em}" +
-      ".nm{font-size:7.5pt;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.bars{flex:1;min-height:0}.bars svg{width:100%;height:100%;display:block}" +
-      ".cod{font:700 8pt ui-monospace,Menlo,Consolas,monospace;text-align:center;letter-spacing:.02em}</style></head><body>" +
-      "<div class='hint'><b>Imprimir en la DYMO</b>Elige la impresora DYMO LabelWriter. Papel: " + e(ETIQUETA.nombre) + " (" + W + " × " + H + "). En la computadora tiene que estar instalado DYMO Connect para que la impresora aparezca. Son " + n + " etiqueta(s).</div>" +
-      html + "<script>window.onload=function(){setTimeout(function(){window.print()},300)}<\/script></body></html>");
-    w.document.close();
-    return true;
+    var E = window.MCEtiquetas;
+    if (!E) { toast2("No se pudo armar la etiqueta", true); return false; }
+    return E.imprimir({ codigo: g.codigoSunsu, nombre: g.nombre, consig: g.origen === "consignacion", orden: orden || "", n: n });
   }
   function pintar(main) { main.innerHTML = detHtml(); wireDet(main); }
   function wireDet(main) {

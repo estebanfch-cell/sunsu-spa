@@ -283,7 +283,8 @@
     MC.vis = rows.map(function (p) { return p.id; });
     if (!rows.length) return '<tr><td colspan="' + (cols.length + 2) + '" class="mcp-sub" style="padding:18px">Sin productos con ese filtro.</td></tr>';
     return rows.map(function (p) {
-      return '<tr class="mcp-row" data-mcp-id="' + e(p.id) + '">' + (MC.admin ? '<td class="mcp-ck"><input type="checkbox" data-mcp-sel="' + e(p.id) + '"' + (MC.sel && MC.sel[p.id] ? " checked" : "") + ' aria-label="Elegir"></td>' : "") + '<td class="mcp-main"><div class="mcp-pn">' + thumb(p) + "<div><b>" + e(p.nombre) + "</b>" + revBadge(p.revisar) + '<span class="mcp-sub">' + e(filaMeta(p)) + "</span></div></div></td>" +
+      var etq = window.MCEtiquetas ? window.MCEtiquetas.boton(p) : "";
+      return '<tr class="mcp-row" data-mcp-id="' + e(p.id) + '">' + (MC.admin ? '<td class="mcp-ck"><input type="checkbox" data-mcp-sel="' + e(p.id) + '"' + (MC.sel && MC.sel[p.id] ? " checked" : "") + ' aria-label="Elegir"></td>' : "") + '<td class="mcp-main"><div class="mcp-pn">' + thumb(p) + "<div><b>" + e(p.nombre) + "</b> " + etq + revBadge(p.revisar) + '<span class="mcp-sub">' + e(filaMeta(p)) + "</span></div></div></td>" +
         cols.map(function (c) { return celda(p, c); }).join("") + "</tr>";
     }).join("");
   }
@@ -309,8 +310,9 @@
       }
     }
     var right = p.tipo === "servicio" ? money(p.pvp) : (money(p.pvp) + (p.stock != null ? " · " + q2(p.stock) : ""));
+    var etq = window.MCEtiquetas ? window.MCEtiquetas.boton(p) : "";
     return '<div class="mob-card ss-card mcp-card-row" role="button" tabindex="0" data-mcp-id="' + e(p.id) + '">' +
-      '<div class="mob-l1"><span class="mob-num">' + e(p.nombre || "—") + (sku ? ' <span class="ss-code">' + e(sku) + "</span>" : "") + revBadge(p.revisar) + "</span>" +
+      '<div class="mob-l1"><span class="mob-num">' + etq + " " + e(p.nombre || "—") + (sku ? ' <span class="ss-code">' + e(sku) + "</span>" : "") + revBadge(p.revisar) + "</span>" +
       '<span class="ss-amt">' + right + "</span></div>" +
       (l2.length ? '<div class="mob-l2 ss-meta">' + e(l2.join(" · ")) + "</div>" : "") + "</div>";
   }
@@ -549,11 +551,12 @@
     var el = main.querySelector("#mcp-elim");
     if (el) el.onclick = function () { MC.verElim = !MC.verElim; MC.listAt = 0; go("#/m/productos"); };
     body.addEventListener("click", function (ev) {
-      if (ev.target.closest(".mcp-ck")) return;
+      if (ev.target.closest(".mcp-ck") || ev.target.closest("[data-etq]")) return;
       var tr = ev.target.closest("tr[data-mcp-id]");
       if (tr) go("#/m/productos/p/" + encodeURIComponent(tr.getAttribute("data-mcp-id")));
     });
     if (cards) cards.addEventListener("click", function (ev) {
+      if (ev.target.closest("[data-etq]")) return;
       var el = ev.target.closest("[data-mcp-id]");
       if (el) go("#/m/productos/p/" + encodeURIComponent(el.getAttribute("data-mcp-id")));
     });
@@ -769,7 +772,7 @@
     var h = '<div class="mcp-card"><div class="mcp-head">' +
       '<div class="mcp-ph' + (can ? " can" : "") + '" id="mcp-foto">' + foto + (can ? '<span class="mcp-phh">' + (p.foto_data ? "Cambiar foto" : "Subir foto") + "</span>" : "") + "</div>" +
       '<input type="file" accept="image/*" id="mcp-file" hidden>' +
-      '<div style="flex:1;min-width:0"><h2 class="mcp-tt">' + V("nombre") + "</h2>" +
+      '<div style="flex:1;min-width:0"><h2 class="mcp-tt">' + (window.MCEtiquetas && p.tipo !== "servicio" ? window.MCEtiquetas.boton(p) + " " : "") + V("nombre") + "</h2>" +
       (r.revisar && r.revisar.length ? '<div class="mcp-revbox">🔴 <b>Por revisar</b> · falta: ' + e(revTxt(r.revisar)) + "</div>" : "") + sugHtml() +
       identificacion() +
       (r.archivado ? '<p class="note"><span class="mcp-tag bajo">Archivado</span> por ' + e(r.archivadoPor) + " · " + e(fecha(r.archivadoAt)) + ". No aparece en la lista activa ni en buscadores.</p>" : "") +

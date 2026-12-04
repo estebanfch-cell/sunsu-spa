@@ -182,7 +182,8 @@
   function lineaHtml(l, can, cab) {
     var cls = clsLinea(l), bl = ciego();
     var sub = cab ? '<select class="mccf-sel" data-cf-sub="' + e(l.id) + '"' + (can ? "" : " disabled") + '>' + opt("", l.sububicacion ? "Igual (" + nomSub(l.sububicacion) + ")" : "—", l.subContada) + C.meta.subsCabina.map(function (x) { return opt(x.id, x.nombre, l.subContada); }).join("") + opt("SIN", "Sin cabina", l.subContada) + "</select>" : "";
-    return '<tr class="mccf-ln' + cls + '" data-cf-ln="' + e(l.id) + '"><td><span class="mccf-sku">' + e(l.sku) + "</span>" + (l.agregado ? ' <span class="mccf-chip a">agregado</span>' : "") + '<div class="mccf-sub">' + e(l.nombre) + "</div></td>" +
+    var etq = window.MCEtiquetas ? window.MCEtiquetas.boton({ sku: l.codigoSunsu || l.sku, nombre: l.nombre, origen: l.origen, beta_origen: l.beta_origen }) : "";
+    return '<tr class="mccf-ln' + cls + '" data-cf-ln="' + e(l.id) + '"><td>' + etq + ' <span class="mccf-sku">' + e(l.sku) + "</span>" + (l.agregado ? ' <span class="mccf-chip a">agregado</span>' : "") + '<div class="mccf-sub">' + e(l.nombre) + "</div></td>" +
       (bl ? "" : '<td class="num">' + q2(l.sistema) + "</td>") +
       '<td class="num">' + (can ? '<input class="mccf-in" inputmode="decimal" data-cf-cant="' + e(l.id) + '" value="' + (l.contado == null ? "" : e(l.contado)) + '" placeholder="—"' + (l.estado === "no_encontrado" ? " disabled" : "") + ">" : l.estado === "no_encontrado" ? "0" : l.contado == null ? "—" : q2(l.contado)) + "</td>" +
       "<td>" + (can ? '<button type="button" class="mccf-ne' + (l.estado === "no_encontrado" ? " on" : "") + '" data-cf-ne="' + e(l.id) + '">No está</button>' : l.estado === "no_encontrado" ? '<span class="mccf-chip r">No está</span>' : "") + "</td>" +
@@ -770,8 +771,9 @@
   function lineaSecHtml(l) {
     var v = valLinea(l), op = C.menu === l.id, otra = C.otra === l.id;
     var badge = (l.buscar ? ' <span class="cc-skb">🔎 buscar después</span>' : "") + (l.otraSub ? ' <span style="color:var(--navy)">📍 ' + e(l.otraSub) + (l.otraQty != null ? " · " + e(l.otraQty) : "") + "</span>" : "");
+    var etq = window.MCEtiquetas ? window.MCEtiquetas.boton({ sku: l.codigoSunsu || l.sku, nombre: l.nombre, origen: l.origen, beta_origen: l.beta_origen }) : "";
     var h = '<div class="cc-ln' + (l.buscar ? " cc-skip" : "") + '" id="cc-l' + e(l.id) + '">' +
-      '<div style="flex:1;min-width:0"><div class="cc-nm">' + e(l.nombre) + "</div>" + badge + '<div class="cc-cd">' + e(l.sku) + (function(ori, nom){ nom = nom || (ori === "propio" ? "Propio/Nuestro" : ori ? "Consignación" : ""); return nom ? ' <span class="cc-ori ' + (ori === "propio" ? "propio" : "consig") + '">' + e(nom) + "</span>" : ""; })(l.origen, l.origenNombre) + "</div></div>" +
+      '<div style="flex:1;min-width:0"><div class="cc-nm">' + etq + " " + e(l.nombre) + "</div>" + badge + '<div class="cc-cd">' + e(l.sku) + (function(ori, nom){ nom = nom || (ori === "propio" ? "Propio/Nuestro" : ori ? "Consignación" : ""); return nom ? ' <span class="cc-ori ' + (ori === "propio" ? "propio" : "consig") + '">' + e(nom) + "</span>" : ""; })(l.origen, l.origenNombre) + "</div></div>" +
       '<div class="cc-sub">' + e(l.fromSub || "—") + (C.cur && C.cur.ciego ? "" : "<div>esp. " + e(l.esperado) + "</div>") + "</div>" +
       '<input class="cc-q' + (v === "" ? " cc-vacio" : "") + '" id="cc-c' + e(l.id) + '" data-cf-cant="' + e(l.id) + '" type="text" inputmode="' + (C.pad ? "none" : "decimal") + '" autocomplete="off" value="' + e(v) + '"' + (C.sec && C.sec.puedeOperar ? "" : " disabled") + ">" +
       '<button class="cc-mn" type="button" data-cf-menu="' + e(l.id) + '" aria-label="Más">···</button></div>';

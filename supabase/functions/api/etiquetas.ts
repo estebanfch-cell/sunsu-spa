@@ -45,11 +45,11 @@ export function barrasFabrica(p: Row | undefined, cab?: Row | undefined): string
   return out;
 }
 
-/** DYMO LabelWriter Wireless, rollo más común de dirección. Se cambia en un solo lugar. */
+/** Etiqueta confirmada por Emilia: 5 cm × 2 cm. */
 export const ETIQUETA_DYMO = {
-  rollo: "30252",
-  nombre: "DYMO 30252 Address",
-  ancho: "89mm",
-  alto: "28mm",
-  pulgadas: "1-1/8 × 3-1/2 in",
+  rollo: "50x20",
+  nombre: "5 cm × 2 cm",
+  ancho: "50mm",
+  alto: "20mm",
+  pulgadas: "1.97 × 0.79 in",
 };
