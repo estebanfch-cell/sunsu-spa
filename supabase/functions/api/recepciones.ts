@@ -31,6 +31,15 @@ export function codigoProveedorStaff(prov: Row | undefined, hoja: Row[] = [], sk
   return prefs.length === 1 ? prefs[0] : "";
 }
 
+/** Admin ve la razón social. El personal solo el código. */
+export function proveedorVisible(prov: Row | undefined, hoja: Row[] = [], skus: unknown[] = [], admin = false): string {
+  if (admin) {
+    const nom = s(prov?.nombre);
+    if (nom) return nom;
+  }
+  return codigoProveedorStaff(prov, hoja, skus);
+}
+
 /** Bodega a la que entra lo recibido. Propio+Vendible → Venta; Insumo → Casa (o la cabina que se elija);
  *  Consignación (TK27) → bodega CONSIGNACION. Las máscaras que se venden desde Cabina siguen yendo a Cabina. */
 export function destinoDe(p: Row | undefined, on?: Set<string>): { bodega_id: string } {

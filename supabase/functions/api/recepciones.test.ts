@@ -93,8 +93,12 @@ describe("recepciones (TK25)", () => {
     const h = mk("2026-11-17T20:00:00Z");
     const oc = await h(db, "cmpb_crear", { proveedor_id: "p1", lineas: [{ producto_id: "a", cantidad: 5 }] });
     const d = await h(db, "rcp_get", { id: oc.id });
-    assert.equal(d.oc.proveedor, "JN");
-    assert.equal(JSON.stringify(d).includes("Judith"), false);
+    assert.equal(d.oc.proveedor, "Judith", "el admin ve la razón social");
+    db.tables.get("sesiones")!.push({ token: "cos", uid: "u-ana", rol: "cosmetologa", name: "Ana", exp: "2099-01-01T00:00:00.000Z" });
+    db.tables.get("usuarios")!.push({ id: "u-ana", nombre: "Ana", rol: "cosmetologa" });
+    const staff = await h(db, "rcp_get", { id: oc.id, token: "cos" });
+    assert.equal(staff.oc.proveedor, "JN", "el personal solo ve el código");
+    assert.equal(JSON.stringify(staff).includes("Judith"), false);
     const g = d.grupos.find((x: Row) => x.producto_id === "a");
     assert.equal(g.codigoSunsu, "SUNSU-JN-001");
     assert.deepEqual(g.barras, ["8809937360834"]);
@@ -110,7 +114,9 @@ describe("recepciones (TK25)", () => {
     assert.match(js, /MCEtiquetas/);
     assert.match(etq, /50mm/);
     assert.match(etq, /20mm/);
-    assert.match(etq, />cons</);
+    assert.match(etq, /\\u2605/);
+    assert.match(etq, /white-space:normal/);
+    assert.doesNotMatch(etq, />cons</);
     assert.match(etq, /text-align:center/);
     assert.doesNotMatch(etq, /CONSIGNACIÓN/);
     assert.doesNotMatch(etq, /89mm/);

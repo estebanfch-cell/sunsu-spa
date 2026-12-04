@@ -1,6 +1,6 @@
 // Etiqueta de producto 50 mm × 20 mm (Emilia: 5 cm × 2 cm).
 // El código de barras y el texto SUNSU-HT-001 ocupan casi toda la etiqueta.
-// Orden, secuencia y nombre van centrados. «cons» solo en una esquina, y solo si es consignación.
+// Orden, secuencia y nombre van centrados. Consignación: una estrella en la esquina, no la palabra.
 (function () {
   "use strict";
   var W = "50mm", H = "20mm";
@@ -38,11 +38,11 @@
       "@media print{.hint{display:none}}" +
       ".l{position:relative;width:" + W + ";height:" + H + ";box-sizing:border-box;padding:0.35mm 0.4mm 0.25mm;font-family:Arial,Helvetica,sans-serif;display:flex;flex-direction:column;overflow:hidden;page-break-after:always;break-after:page}" +
       ".l:last-child{page-break-after:auto;break-after:auto}" +
-      ".cons{position:absolute;top:0.25mm;right:0.5mm;font-size:5.5pt;font-weight:800;line-height:1;letter-spacing:.02em}" +
-      ".meta,.nm{text-align:center;font-weight:700;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
-      ".meta{font-size:6pt}.nm{font-size:6.5pt}" +
-      ".l.con .meta,.l.con .nm{padding:0 4.5mm;box-sizing:border-box}" +
-      ".bars{flex:1;min-height:7.5mm;margin:0.15mm 0 0}.bars svg{width:100%;height:100%;display:block}" +
+      ".star{position:absolute;top:0.15mm;right:0.4mm;font:700 7pt Arial,sans-serif;line-height:1}" +
+      ".meta{text-align:center;font-weight:700;font-size:6pt;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
+      ".nm{text-align:center;font-weight:700;font-size:6.5pt;line-height:1.1;white-space:normal}" +
+      ".l.con .meta,.l.con .nm{padding:0 2.4mm;box-sizing:border-box}" +
+      ".bars{flex:1;min-height:6.5mm;margin:0.15mm 0 0}.bars svg{width:100%;height:100%;display:block}" +
       ".cod{text-align:center;font:700 11pt ui-monospace,Menlo,Consolas,monospace;letter-spacing:.03em;line-height:1}";
   }
   function una(o) {
@@ -51,7 +51,7 @@
     if (o.orden || n > 1) partes.push(i + " de " + n);
     var meta = partes.join(" · ");
     return "<div class='l" + (o.consig ? " con" : "") + "'>" +
-      (o.consig ? "<div class='cons'>cons</div>" : "") +
+      (o.consig ? "<div class='star'>\u2605</div>" : "") +
       (meta ? "<div class='meta'>" + esc(meta) + "</div>" : "") +
       "<div class='nm'>" + esc(o.nombre || "") + "</div>" +
       "<div class='bars'>" + (o.svg || "") + "</div>" +

@@ -114,6 +114,7 @@
     if (q) { q.value = K.sel[g.producto_id] && K.sel[g.producto_id].cantidad != null ? K.sel[g.producto_id].cantidad : g.pendiente; q.focus(); try { q.select(); } catch (x) {} }
     toast2((g.codigoSunsu || g.sku) + " · " + (g.nombre || ""));
   }
+  // n es la cantidad de ESE producto en ESTA orden (lo contado en la línea), no el total de la orden.
   function imprimirEtiquetas(g, n, orden) {
     var E = window.MCEtiquetas;
     if (!E) { toast2("No se pudo armar la etiqueta", true); return false; }
