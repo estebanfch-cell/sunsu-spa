@@ -2017,6 +2017,8 @@ function _paqPintarConfirm(){
   if(T.paqPick&&T.paqConfirmado){
     var etq=T.paqPick.fila==='nuevo'?'Paquete nuevo de este ticket (sesión 1)':T.paqPick.fila==='luego'?'Lo marco después en Paquetes':((T.paqPick.codigo||T.paqPick.nombre||'Paquete')+' · sesión '+(Number(T.paqPick.idx)+1)+'/'+T.paqPick.total);
     h+='<div style="background:#E8F5EC;border:1.5px solid var(--green);border-radius:10px;padding:8px 10px;font-size:0.76rem;color:var(--green);font-weight:700;display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap"><span>✓ Confirmado: se descargará '+_tkEsc(etq)+'</span><button type="button" onclick="_paqDesconfirmar()" style="background:white;border:1.5px solid var(--green);color:var(--green);border-radius:8px;padding:4px 9px;font-size:0.68rem;font-weight:800;cursor:pointer">Cambiar</button></div>';
+  } else if(window._tkEdicion&&T._canjeYaMarcado&&!T.canjeOtro){
+    h+='<div style="background:#E8F5EC;border:1.5px solid var(--green);border-radius:10px;padding:8px 10px;font-size:0.76rem;color:var(--green);font-weight:700">✓ Ya marcado en este ticket'+(T.usoPaq?' (sesión '+_tkEsc(T.usoPaq)+')':'')+': no hace falta marcar el paquete otra vez. Solo elige uno abajo si quieres cambiar la sesión.</div>';
   } else if(!T.canjeOtro){
     h+='<div style="font-size:0.72rem;color:#B86B6B;font-weight:700">Marca el paquete y pulsa «Descargar sesión #…». El recomendado es solo una guía; no se elige solo.</div>';
   }
@@ -3639,7 +3641,7 @@ function enviarTicket(){
   if(!tieneAlgo){toast('Agrega al menos un servicio o producto','#B86B6B');return;}
   if(T.facial&&!T.cobro){toast('Indica cómo se cobra el facial','#B86B6B');return;}
   // Canje con paquete: hay que confirmar SIEMPRE de qué paquete sale la sesión (TK58).
-  if(T.facial&&T.cobro==='paquete'&&!T.canjeOtro&&!(T.paqPick&&T.paqConfirmado)&&!window._esCotizacion){
+  if(T.facial&&T.cobro==='paquete'&&!T.canjeOtro&&!(T.paqPick&&T.paqConfirmado)&&!(window._tkEdicion&&T._canjeYaMarcado)&&!window._esCotizacion){
     if(typeof _paqHayVenta==='function'&&_paqHayVenta()){
       T._paqOmitirNuevo=false;
       if(typeof _paqElegirSesionNuevo==='function') _paqElegirSesionNuevo();
@@ -21384,6 +21386,13 @@ function _tkCargarEdicion(d, clave){
     }
   });
   if(!T.cobro && /^\s*SI\b/i.test(String(t.paquete||d.paquete||''))) T.cobro='paquete';
+  // DEV-64: si el ticket YA es un canje con la sesión marcada («SI, 2/3»), al editar no se vuelve a pedir el paquete:
+  // queda como está (el servidor no la marca otra vez ni consume otra sesión).
+  var _qCanje=String(t.paquete||(d.paquete&&d.paquete.uso)||'');
+  if(T.cobro==='paquete' && /^\s*SI\b/i.test(_qCanje)){
+    T._canjeYaMarcado=_qCanje;
+    var _mq=/(\d+)\s*\/\s*(\d+)/.exec(_qCanje); if(_mq) T.usoPaq=_mq[1]+'/'+_mq[2];
+  }
   window._tkEdicion={clave:clave||t.clave||t.soNum||d.clave, vista:d};
   window._ticketOrigen='edicion';
   if(typeof go==='function') go('#/doc/ov');

@@ -34,6 +34,15 @@ export function paqPickDe(p: Row): Row | null {
   return x;
 }
 
+/**
+ * DEV (Emilia 2026-12-04): editar un ticket que YA es canje de paquete no obliga a volver a elegir paquete y sesión.
+ * La sesión se marcó al crear el ticket; mientras la edición no traiga otra elección (paqPick), el canje se conserva tal cual
+ * (no se revierte, no se vuelve a marcar y no consume otra sesión).
+ */
+export function conservaCanje(form: Row, paqueteActual: unknown): boolean {
+  return cobroEsCanjePaquete(form) && !paqPickDe(form) && /^\s*SI\b/i.test(s(paqueteActual));
+}
+
 function skuDeTexto(txt: string): string {
   const m = /SUNSU-?[A-Z]*-?\d+/i.exec(txt);
   return m ? skuCode(m[0]) : skuCode(txt);
@@ -258,7 +267,7 @@ export function diffEdicion(antes: Row, form: Row, lineas: LinProp[], totDes: Ro
     const ses = pick && pick.fila !== "luego" && pick.fila !== "nuevo" ? ("Canje " + (s(pick.codigo) || s(pick.nombre) || "paquete") + " · Sesión " + (n(pick.idx) + 1) + "/" + (n(pick.total) || 3)) : (cobroEsCanjePaquete(form) ? "Canje paquete" : "");
     cabecera.push({ campo: "Facial", antes: s(antes.facial) || "—", despues: facNuevo ? (facNuevo + (ses ? " (" + ses + ")" : "")) : "—" });
   }
-  const q = colQDePick(pick) || s(form.colQ);
+  const q = colQDePick(pick) || (conservaCanje(form, antes.paquete) ? s(antes.paquete) : s(form.colQ));
   if (s(antes.paquete) !== q && (s(antes.paquete) || q)) cabecera.push({ campo: "Paquete", antes: s(antes.paquete) || "—", despues: q || "—" });
   const extras = s(form.extras);
   if (s(antes.extras) !== extras) cabecera.push({ campo: "Extras", antes: s(antes.extras) || "—", despues: extras || "—" });
@@ -336,6 +345,15 @@ export function conservarProrrateo(nuevas: LinProp[], antes: Row[]): LinProp[] {
   });
 }
 
+/** El facial de un canje ya marcado conserva su nombre «· Canje PQ-xxxx · Sesión n/N» (el formulario no sabe qué sesión fue). */
+export function conservarNombreCanje(nuevas: LinProp[], antes: Row[]): LinProp[] {
+  return nuevas.map((l) => {
+    if (l.tipo !== "facial") return l;
+    const old = (antes || []).find((o) => s(o.tipo) === "facial" && skuCode(s(o.sku) || s(o.nombre)) === skuCode(s(l.sku) || s(l.nombre)) && /canje/i.test(s(o.nombre)));
+    return old ? { ...l, nombre: s(old.nombre) } : l;
+  });
+}
+
 /** TK185: de los datos del formulario, solo los que cambian (como en el comparativo). Vacío sin intención explícita = sin cambio. */
 export function datosCambiados(antes: Row, des: Row, explicitos: boolean): Row {
   const out: Row = {};
@@ -357,8 +375,8 @@ export async function pedirEdicionTicket(p: Row, ctx: Ctx, ses: Ses): Promise<Ro
   const form = (p.form && typeof p.form === "object" ? p.form : p) as Row;
   if (cobroEsCanjePaquete(form) && !form.canjeOtro) {
     const pick = paqPickDe(form);
-    if (!pick) return { error: "Elige el paquete y la sesión que vas a descargar" };
-    if (pick.fila !== "luego" && pick.fila !== "nuevo" && !(n(pick.idx) >= 0)) return { error: "Marca qué sesión del paquete se descarga" };
+    if (!pick && !conservaCanje(form, r.paquete)) return { error: "Elige el paquete y la sesión que vas a descargar" };
+    if (pick && pick.fila !== "luego" && pick.fila !== "nuevo" && !(n(pick.idx) >= 0)) return { error: "Marca qué sesión del paquete se descarga" };
   }
   const antes = await snapshotTicket(ctx, ses, r);
   let lineas = Array.isArray(p.lineas) ? p.lineas as LinProp[] : formALineas(form);
@@ -371,6 +389,7 @@ export async function pedirEdicionTicket(p: Row, ctx: Ctx, ses: Ses): Promise<Ro
   });
   if (!lineas.length) return { error: "Agrega al menos un servicio o producto" };
   lineas = conservarProrrateo(lineas, (antes.lineas || []) as Row[]);
+  if (conservaCanje(form, r.paquete)) lineas = conservarNombreCanje(lineas, (antes.lineas || []) as Row[]);
   {
     const dRaw = (form.datos && typeof form.datos === "object" ? (form.datos as Row).retorno : form.fechaRetorno);
     if (s(dRaw).trim() && !leerFecha(dRaw)) return { error: FECHA_NO_ENTIENDO };
@@ -414,7 +433,7 @@ export async function pedirEdicionTicket(p: Row, ctx: Ctx, ses: Ses): Promise<Ro
     propuestos: {
       // TK185: solo los datos que de verdad cambian (antes iba factura "" y al aprobar borraba la factura).
       edicion_form: true, form, lineas, datos: datosCambiados((antes.datos || {}) as Row, (form.datos || { nombre: form.nombre, apellido: form.apellido, cedula: form.cedula, factura: form.factura, notas: form.notas, recomendaciones: form.recomendaciones, retorno: form.fechaRetorno }) as Row, !!form.datos),
-      colQ: colQDePick(paqPickDe(form)) || s(form.colQ), facial_hecho: s(form.facial), servicios_adicionales: s(form.extras), paqPick: paqPickDe(form), diff,
+      colQ: colQDePick(paqPickDe(form)) || (conservaCanje(form, r.paquete) ? "" : s(form.colQ)), facial_hecho: s(form.facial), servicios_adicionales: s(form.extras), paqPick: paqPickDe(form), diff,
       // TK154: propuesta estructurada (antes / después / diff legible). Se aplica tal cual al aprobar.
       propuesta: propuestaEdicion(antes, { lineas, totales: tot, datos: form.datos || null, descuento: p.descuento ?? null }, diff, motivo),
       _via: "edición de ticket",
@@ -501,7 +520,9 @@ export async function aplicarEdicionTicket(ctx: Ctx, ses: Ses, fila: string, pro
   const pick = paqPickDe(form) || paqPickDe(propuestos);
   const canjeNuevo = cobroEsCanjePaquete(form) && pick && pick.fila !== "luego" && pick.fila !== "nuevo";
   const canjeAntes = /^SI\b/i.test(s(r.paquete));
-  if (canjeAntes && !canjeNuevo) {
+  // Canje ya marcado al crear el ticket y la edición no trae otra elección: se deja tal cual (ni revertir, ni marcar de nuevo).
+  const canjeIntacto = conservaCanje(form, r.paquete);
+  if (canjeAntes && !canjeNuevo && !canjeIntacto) {
     await revertirUsoDeTicket(ctx, actor, s(r.so_num) || fila);
   }
   // TK185: si las líneas quedan iguales (solo cambian notas/recomendaciones/fecha), no se reescriben: así no se piden
@@ -521,8 +542,8 @@ export async function aplicarEdicionTicket(ctx: Ctx, ses: Ses, fila: string, pro
   const patch: Row = {};
   if (s(form.facial) || s(propuestos.facial_hecho)) patch.facial_hecho = s(form.facial || propuestos.facial_hecho);
   if (s(form.extras) || s(propuestos.servicios_adicionales)) patch.servicios_adicionales = s(form.extras || propuestos.servicios_adicionales);
-  const q = s(propuestos.colQ) || colQDePick(pick);
-  if (q || canjeAntes) patch.paquete = q;
+  const q = canjeIntacto ? "" : (s(propuestos.colQ) || colQDePick(pick));
+  if (!canjeIntacto && (q || canjeAntes)) patch.paquete = q;
   if (Object.keys(patch).length) {
     const match = r.id != null ? { id: r.id } : { sheet_row: r.sheet_row };
     await ctx.db.write(actor, "tickets", "update", match, patch);
