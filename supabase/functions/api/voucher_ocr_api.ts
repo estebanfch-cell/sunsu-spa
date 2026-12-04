@@ -11,7 +11,7 @@ import { leerSerie } from "./series.ts";
 import { claveDe } from "./ticket_beta.ts";
 import { veTicket } from "./inline_api.ts";
 import { OCR_HOOK, archivoIdDe, compsVivos, ticketPorClave, canjeFacial, FALTA_DESDE, hayFactura, faltaFacturaTicket, esPagoDirecto } from "./tickets_beta_api.ts";
-import { MODELO_OCR, cruzarTicketVouchers, cruzarVoucherConTicket, claveRefVoucher, leerVoucherConClaude, montoAtribuibleDe, resumenOcr, type ContextoCruce, type OcrVoucher } from "./voucher_ocr.ts";
+import { MODELO_OCR, cruzarTicketVouchers, cruzarVoucherConTicket, claveRefVoucher, clavesMismoVoucher, leerVoucherConClaude, montoAtribuibleDe, resumenOcr, type ContextoCruce, type OcrVoucher } from "./voucher_ocr.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
 const env = (ctx: Ctx) => (ctx.env || {}) as Record<string, string | undefined>;
@@ -62,6 +62,27 @@ export async function contextoVoucher(ctx: Ctx, r: Row, cab: Row | undefined, it
       }
     } catch { /* sin vínculos: se compara solo este ticket */ }
   }
+  // Emilia 04/12 (TK-SO-2093/2094): el MISMO voucher subido en varios tickets (aunque aún no tengan factura asociada)
+  // se compara una sola vez contra la suma de esos tickets.
+  let compartidoCon: string[] = [];
+  try {
+    const claveAct = claveDe(r, leerSerie(r, "so_num"));
+    compartidoCon = clavesMismoVoucher(await todas(ctx, "beta_tickets"), claveAct, item, compsVivos);
+    let mapV: Map<string, Row> | null = null;
+    for (const cl of compartidoCon) {
+      if (hermanos.includes(cl)) continue;
+      const h = await ticketPorClave(ctx, cl);
+      if (!h || h.borrado_at) continue;
+      const oh = (h.orig && typeof h.orig === "object" ? h.orig : {}) as Row;
+      if (oh.anulado === true) continue;
+      const cabH = (await consultar(ctx.db, "beta_tickets", { filtros: [{ col: "clave", op: "eq", val: cl }], limite: 1 })).rows[0];
+      if (!mapV) mapV = await catMap(ctx);
+      const tot = totalValorTicket(h, { cab: cabH, map: mapV, canje: canjeFacial(h) });
+      if (!(tot > 0)) continue;
+      hermanosTotal = round2(hermanosTotal + tot);
+      hermanos.push(cl);
+    }
+  } catch { /* sin otros tickets con este voucher */ }
   let montoPago: number | null = null;
   if (s(item.pago_id)) {
     const pg = (await todas(ctx, "beta_pagos")).find((x) => s(x.id) === s(item.pago_id) && x.anulado !== true);
@@ -89,7 +110,7 @@ export async function contextoVoucher(ctx: Ctx, r: Row, cab: Row | undefined, it
     otrosMontos.push(n(a.monto));
   }
   const montoAtribuible = montoAtribuibleDe({ ...item, ocr: item.ocr || {} });
-  return { totalTicket: round2(totalTicket), totalFacturaMigo, facturaMigo, montoPago, otrosMontos, montoAtribuible, ...(hermanosTotal > 0 ? { hermanosTotal, hermanos } : {}) };
+  return { totalTicket: round2(totalTicket), totalFacturaMigo, facturaMigo, montoPago, otrosMontos, montoAtribuible, ...(hermanosTotal > 0 ? { hermanosTotal, hermanos } : {}), ...(compartidoCon.length ? { compartidoCon } : {}) };
 }
 
 /** Quita, en la copia del mismo voucher (misma Ref) del ticket destino, el abono espejo que apuntaba al ticket origen. */
@@ -124,6 +145,28 @@ export async function recomputarCrucesTicket(ctx: Ctx, r: Row, cab: Row | undefi
 OCR_HOOK.recomputar = async (ctx, r, cab, datos, totalHint) => {
   await recomputarCrucesTicket(ctx, r, cab, datos, totalHint);
 };
+
+/** Recalcula el cruce de todos los tickets de una factura (al asociar/cambiar factura) y de los que comparten voucher. */
+export async function recomputarGrupo(ctx: Ctx, actor: string, claves: string[]): Promise<void> {
+  const now = (ctx.now || new Date()).toISOString();
+  const cabs = await todas(ctx, "beta_tickets");
+  const set = new Set(claves.filter(Boolean));
+  for (const cl of [...set]) {
+    const cab = cabs.find((c) => s(c.clave) === cl);
+    if (!cab) continue;
+    for (const x of compsVivos((cab.datos || {}) as Row)) for (const o of clavesMismoVoucher(cabs, cl, x, compsVivos)) set.add(o);
+  }
+  for (const cl of set) {
+    const cab = cabs.find((c) => s(c.clave) === cl);
+    const r = cab ? await ticketPorClave(ctx, cl) : null;
+    if (!cab || !r) continue;
+    const datos = { ...((cab.datos || {}) as Row) };
+    if (!compsVivos(datos).length) continue;
+    await recomputarCrucesTicket(ctx, r, { ...cab, datos }, datos);
+    await ctx.db.write(actor, "beta_tickets", "update", { clave: cl }, { datos, updated_at: now });
+  }
+}
+OCR_HOOK.grupo = recomputarGrupo;
 
 OCR_HOOK.trasQuitar = async (ctx, ses, r, cab, datos, hit) => {
   const actor = actorOf(ses);

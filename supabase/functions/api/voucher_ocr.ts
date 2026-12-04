@@ -150,6 +150,8 @@ export type ContextoCruce = {
   hermanosTotal?: number | null;
   /** Claves de esos otros tickets (solo para el mensaje). */
   hermanos?: string[];
+  /** Tickets que tienen subido el MISMO voucher (misma referencia y monto, ±3 días). */
+  compartidoCon?: string[];
   tolerancia?: number;
 };
 export type Cruce = {
@@ -237,6 +239,7 @@ export function cruzarVoucherConTicket(ocr: Partial<OcrVoucher> | null | undefin
   const grupo = sib > 0 && tk > 0 ? round2(tk + sib) : 0;
   const grupoCuadraFac = grupo > 0 && fac > 0 && Math.abs(round2(grupo - fac)) <= tol;
   let compartido = false;
+  const conV = (c.compartidoCon || []).map((x) => s(x)).filter(Boolean);
   // Ticket (o el pago parcial al que está amarrado).
   if (pago) {
     const d = round2(propio - pago);
@@ -245,13 +248,14 @@ export function cruzarVoucherConTicket(ocr: Partial<OcrVoucher> | null | undefin
     const d1 = round2(propio - tk), ds = round2(suma - tk);
     if (Math.abs(d1) <= tol || (haySuma && Math.abs(ds) <= tol)) { /* cuadra solo o sumado */ }
     else if (grupo && Math.abs(round2(suma - grupo)) <= tol) { compartido = true; }
-    else if (ds < -tol && propio < tk) { parcial = true; out.diff_ticket = ds; }
+    else if (!conV.length && ds < -tol && propio < tk) { parcial = true; out.diff_ticket = ds; }
+    else if (grupo) { out.descuadre_ticket = true; out.diff_ticket = round2(suma - grupo); }
     else { out.descuadre_ticket = true; out.diff_ticket = haySuma ? ds : d1; }
   }
   // Factura Migo vinculada (todos los vouchers del ticket pagan la misma factura).
   if (fac) {
     const x = haySuma ? suma : propio, d = round2(x - fac);
-    const okFac = Math.abs(round2(propio - fac)) <= tol || Math.abs(d) <= tol || compartido
+    const okFac = (compartido ? (Math.abs(round2(grupo - fac)) <= tol || Math.abs(d) <= tol) : (Math.abs(round2(propio - fac)) <= tol || Math.abs(d) <= tol))
       || (grupoCuadraFac && !out.descuadre_ticket && !parcial);
     const parcialFac = d < -tol && (parcial || (!!pago && !out.descuadre_ticket));
     if (!okFac && !parcialFac) { out.descuadre_factura = true; out.diff_factura = d; }
@@ -261,7 +265,10 @@ export function cruzarVoucherConTicket(ocr: Partial<OcrVoucher> | null | undefin
   if (out.descuadre_ticket || out.descuadre_factura) {
     out.estado = "descuadre";
     const partes: string[] = [];
-    if (out.descuadre_ticket) partes.push("Descuadre: " + (pago ? "voucher $" + monto.toFixed(2) : etq) + " vs " + (pago ? "pago $" + pago.toFixed(2) : "ticket $" + tk.toFixed(2)) + " (" + sg(out.diff_ticket) + ")");
+    const otrosG = [...new Set([...(c.hermanos || []).map((x) => s(x)), ...conV])].filter(Boolean);
+    if (out.descuadre_ticket && grupo && !pago) partes.push("Descuadre: " + etq + " vs tickets $" + grupo.toFixed(2) + " (este $" + tk.toFixed(2) + " + " + otrosG.join(", ") + " $" + sib.toFixed(2) + ") (" + sg(out.diff_ticket) + ")");
+    else if (out.descuadre_ticket) partes.push("Descuadre: " + (pago ? "voucher $" + monto.toFixed(2) : etq) + " vs " + (pago ? "pago $" + pago.toFixed(2) : "ticket $" + tk.toFixed(2)) + " (" + sg(out.diff_ticket) + ")");
+    if (conV.length) partes.unshift("Voucher compartido con " + conV.join(", "));
     if (out.descuadre_factura) partes.push((partes.length ? "" : "Descuadre: ") + etq + " vs factura Migo" + facN + " $" + fac.toFixed(2) + " (" + sg(out.diff_factura) + ")");
     out.mensaje = partes.join(" · ");
   } else if (parcial) {
@@ -269,7 +276,7 @@ export function cruzarVoucherConTicket(ocr: Partial<OcrVoucher> | null | undefin
     out.mensaje = "Pago parcial: " + (haySuma ? "en este ticket suman" : "voucher") + " $" + suma.toFixed(2) + " de $" + tk.toFixed(2) + " (falta " + $(out.diff_ticket) + ")";
   } else if (compartido) {
     const otros2 = (c.hermanos || []).map((x) => s(x)).filter(Boolean);
-    out.mensaje = "Voucher $" + monto.toFixed(2) + " cuadra con este ticket" + (otros2.length ? " y " + otros2.join(", ") : " y los demás de la factura") + " ($" + grupo.toFixed(2) + " en total)";
+    out.mensaje = (conV.length ? "Voucher compartido con " + conV.join(", ") + ". " : "") + "Voucher $" + monto.toFixed(2) + " cuadra con este ticket" + (otros2.length ? " y " + otros2.join(", ") : " y los demás de la factura") + " ($" + grupo.toFixed(2) + " en total)";
   } else {
     const ref = pago || tk || fac;
     const con = [pago ? "el pago" : tk ? "ticket" : "", fac ? "factura" : ""].filter(Boolean).join(" y ");
@@ -293,4 +300,26 @@ export function resumenOcr(item: Row): Row | null {
   const c = item.cruce && typeof item.cruce === "object" ? item.cruce as Row : null;
   if (!o && !c) return null;
   return { estado: c ? s(c.estado) : "pendiente", monto: o && o.monto != null ? n(o.monto) : null, referencia: o ? s(o.referencia) || null : null, banco_red: o ? s(o.banco_red) || null : null, fecha: o ? s(o.fecha) || null : null, mensaje: c ? s(c.mensaje) : s(o?.resumen) };
+}
+
+/** Otros tickets con el MISMO voucher vivo (misma referencia y monto ±$0.05, fecha OCR a ±3 días). */
+export function clavesMismoVoucher(cabs: Row[], claveActual: string, item: Row, compsVivosDe: (d: Row) => Row[]): string[] {
+  const o = item.ocr && typeof item.ocr === "object" ? item.ocr as Row : null;
+  const ref = o ? s(o.referencia).replace(/\s+/g, "") : "";
+  if (!o || s(o.estado) !== "ok" || !ref || !(n(o.monto) > 0)) return [];
+  const f0 = Date.parse(s(o.fecha) || "");
+  const out: string[] = [];
+  for (const c of cabs || []) {
+    const cl = s(c.clave);
+    if (!cl || cl === claveActual || out.includes(cl)) continue;
+    const hit = compsVivosDe((c.datos || {}) as Row).some((x) => {
+      const ox = x.ocr && typeof x.ocr === "object" ? x.ocr as Row : null;
+      if (!ox || s(ox.estado) !== "ok" || s(ox.referencia).replace(/\s+/g, "") !== ref) return false;
+      if (Math.abs(round2(n(ox.monto) - n(o.monto))) > 0.05) return false;
+      const f1 = Date.parse(s(ox.fecha) || "");
+      return !(f0 > 0 && f1 > 0) || Math.abs(f1 - f0) <= 3 * 86400000;
+    });
+    if (hit) out.push(cl);
+  }
+  return out;
 }
