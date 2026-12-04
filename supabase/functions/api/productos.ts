@@ -718,3 +718,9 @@ export function faltantesDe(vista: unknown, uso: string, hayReordenAuto: boolean
   const L = Array.isArray(vista) ? vista.map((x) => String(x)) : [];
   return L.filter((f) => !(f === "sin_precio" && uso === "cabina") && !(f === "sin_reorden" && hayReordenAuto));
 }
+
+/** Overlay beta_stock_movimientos: solo Cabina/Oficina. Venta (grupo CONSIGNACION) y BCONSIG viven en erp_stock. */
+export function overlayCuenta(m: Row): boolean {
+  const g = s(m.bodega).toUpperCase();
+  return g === "CABINA" || g === "OFICINA";
+}

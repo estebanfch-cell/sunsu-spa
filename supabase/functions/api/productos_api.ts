@@ -12,7 +12,7 @@ import {
   CAMPOS_COSTO, FAMILIA_NUMERICA, GRUPO_NOMBRE, codigoNorm, codigosDeFuentes, familiasDe, prefijoNormal, siguienteCodigo, SUBS_CABINA, codigoCabina, estadoStock, limpiarCambios, lineasOcLegacy,
   marcaDe, preciosDe, stockDe, stockTotal, porEstanteDe, tipoDe, skuVisible, lineasTicket, precioLineaTicket, aplicarMovimientos,
   arr, codigoBarrasNorm, ean13Valido, limpiarCodigos, limpiarEscalas, limpiarProveedores, precioEscala, type CodigoBarras,
-  autoMinimos, deducirDelNombre, faltantesDe, BOD_CONSIG,
+  autoMinimos, deducirDelNombre, faltantesDe, BOD_CONSIG, overlayCuenta,
 } from "./productos.ts";
 import { FLAG_PENDIENTE_CONTEO, skuInternoDe, skuVentaDe } from "./inventario_modelo.ts";
 import { codigoSunsuDe } from "./etiquetas.ts";
@@ -89,7 +89,9 @@ async function cargarBase(ctx: Ctx, ses: Ses): Promise<Base> {
     for (const it of (t.items as Row[]) || []) {
       const c = skuCode(s(it.sku));
       const l = it.lugares as Row | undefined;
-      if (l && l.venta != null) ventaLegacy.set(c, n(l.venta));
+      // 04/12/2026 (Emilia t1087): Venta ya NO sale del cálculo viejo (corte + tickets + entradas).
+      // Fuente única = erp_stock (lo mismo que Inventario, tickets, Recepciones y conteos).
+      void l;
       if (n(it.compraReal) > 0) compraBase.set(c, n(it.compraReal));
     }
   } catch { /* sin el cálculo viejo se usa erp_stock VENTA */ }
@@ -104,7 +106,12 @@ async function cargarBase(ctx: Ctx, ses: Ses): Promise<Base> {
   }
   // Movimientos de la beta (transferencias / ajustes, 0046): se suman al stock del sistema.
   const movs = new Map<string, Row[]>();
-  for (const m of await safeAll(ctx, "beta_stock_movimientos")) { const k = s(m.producto_id); movs.set(k, [...(movs.get(k) || []), m]); }
+  // 04/12/2026: los de Venta/Consignación ya están en erp_stock (fuente única); el overlay solo
+  // corrige Cabina y Oficina, que aún se muestran desde la hoja (cabina_inventario).
+  for (const m of await safeAll(ctx, "beta_stock_movimientos")) {
+    if (!overlayCuenta(m)) continue;
+    const k = s(m.producto_id); movs.set(k, [...(movs.get(k) || []), m]);
+  }
   // TK18b: salidas de 90 días (tickets + envases abiertos) para mínimo/reorden automáticos, y «Por revisar».
   const desde = new Date(ctx.now.getTime() - 90 * 86400000).toISOString().slice(0, 10);
   const salidas90 = new Map<string, number>(), aperturas90 = new Map<string, number>(), revision = new Map<string, unknown>();

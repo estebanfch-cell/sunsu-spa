@@ -123,7 +123,9 @@ describe("conteo físico beta", () => {
     assert.equal((await h("cf_enviar", "cos", { id: cr.id })).ok, true);
     const ap = await h("cf_revisar", "adm", { id: cr.id, que: "aprobar" });
     assert.equal(ap.stockAplicado, true, JSON.stringify(ap));
-    assert.ok((db.tables.get("beta_stock_movimientos") || []).some((m) => m.tipo === "conteo"));
+    // 04/12/2026 (fuente única): un conteo de Venta va a erp_stock + kardex, no al overlay.
+    assert.ok((db.tables.get("erp_movimientos") || []).some((m) => m.tipo === "conteo"));
+    assert.ok(!(db.tables.get("beta_stock_movimientos") || []).some((m) => m.bodega === "CONSIGNACION"));
   });
   it("TK201: con familias incluye ceros, respeta el orden pedido y sin familias no cambia el recorte", async () => {
     const { h } = semilla();

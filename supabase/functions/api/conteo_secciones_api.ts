@@ -3,6 +3,7 @@
 // se recalcula en vivo (snapshot + movimientos de venta/traslado/recepción/ajuste
 // durante el conteo = stock vivo). Al TERMINAR se fija ese esperado.
 // TK135: al aprobar el conteo completo, el stock real de cada bodega se actualiza. Nunca se exponen costos.
+import { overlayCuenta } from "./productos.ts";
 import { extend } from "./handlers.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { actorOf } from "./lib.ts";
@@ -161,6 +162,7 @@ export async function movimientosDurante(ctx: Ctx, productoId: string, bodega: s
   const out: Row[] = [];
   for (const m of await todas(ctx, "beta_stock_movimientos")) {
     if (s(m.producto_id) !== productoId) continue;
+    if (!overlayCuenta(m)) continue; // Venta/Consignación: ya están en erp_movimientos
     if (!mismoLugar(bodega, sub, s(m.bodega), s(m.sububicacion))) continue;
     const at = s(m.fecha || m.created_at || m.at);
     if (!enVentana(at, desde, hasta)) continue;

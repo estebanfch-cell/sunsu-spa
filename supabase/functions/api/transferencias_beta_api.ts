@@ -1,7 +1,10 @@
 // Transferencias de la beta (Emilia 17/11, como MineCore inv_docs tipo transfer): borrador → enviada
 // (en tránsito) → recibida, o cancelada. El stock se mueve SOLO al recibir y SOLO en
-// beta_stock_movimientos (−origen, +destino). Nunca en erp_stock, cabina_inventario ni la hoja.
+// beta_stock_movimientos (−origen, +destino) para Cabina/Oficina; Venta y Consignación van a erp_stock + kardex
+// (04/12/2026, fuente única). Nunca en cabina_inventario ni la hoja.
 // Oficina ↔ Bodega Cabina solo la mueve un admin.
+import { escribirStock, type MovStock } from "./stock_unico.ts";
+import { BOD_CONSIG } from "./productos.ts";
 import { extend } from "./handlers.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { actorOf } from "./lib.ts";
@@ -98,7 +101,13 @@ extend("trfb_get", "any", async (p, ctx, ses) => {
     const pr = porId.get(s(l.producto_id));
     return { id: l.id, productoId: s(l.producto_id), sku: s(l.sku), nombre: s(l.nombre), cantidad: n(l.cantidad), disponibleAlCrear: n(l.disponible), disponibleAhora: pr ? round2(disponibleEn(pr, s(r.t.origen), s(r.t.origen_sub))) : null };
   });
-  const movs = (await todas(ctx, "beta_stock_movimientos")).filter((m) => s(m.doc_id) === s(r.t.id)).sort((a, b) => s(a.fecha).localeCompare(s(b.fecha)));
+  const movs = [
+    ...(await todas(ctx, "beta_stock_movimientos")).filter((m) => s(m.doc_id) === s(r.t.id)),
+    // 04/12/2026: lo de Venta/Consignación ya va al kardex.
+    ...(await todas(ctx, "erp_movimientos")).filter((m) => s(m.doc_id) === s(r.t.id) && s(m.doc_tipo) === "transferencia_beta").map((m) => ({
+      fecha: m.fecha, sku: porId.get(s(m.producto_id))?.sku, bodega: s(m.bodega_id) === BOD_CONSIG ? "BCONSIG" : "CONSIGNACION", sububicacion: "", delta: m.delta, actor: m.actor,
+    })),
+  ].sort((a, b) => s(a.fecha).localeCompare(s(b.fecha)));
   let log: Row[] = [];
   try { const a = await ctx.db.rpc("app_beta_cambios", { p_tabla: "beta_transferencias", p_id: s(r.t.id) }); if (Array.isArray(a)) log = (a as Row[]).map((x) => ({ fecha: s(x.ts), actor: s(x.actor), accion: s(x.accion), cambios: x.cambios })); } catch { /* sin RPC el historial sale de las fechas */ }
   const v = vista(r.t, r.L);
@@ -173,6 +182,7 @@ extend("trfb_estado", "any", async (p, ctx, ses) => {
     const prods = await listaProductos(ctx, ses);
     let stocks: Row[] = [];
     try { stocks = await ctx.db.all("erp_stock"); } catch { stocks = []; }
+    const movs: MovStock[] = [];
     for (const l of r.L) {
       const prod = prods.find((x) => s(x.id) === s(l.producto_id));
       // El dueño viaja con la unidad. Cabina/Oficina → sunsu por defecto;
@@ -180,16 +190,17 @@ extend("trfb_estado", "any", async (p, ctx, ses) => {
       const rowOri = stocks.find((x) => s(x.producto_id) === s(l.producto_id) && n(x.cantidad) > 0);
       const due = s((l as Row).propietario) || (esBodegaInterna(s(r.t.origen)) ? PROP_SUNSU : propietarioDe(rowOri || l, esBodegaInterna(s(r.t.origen)) ? PROP_SUNSU : "consignacion"));
       for (const [bod, sub, d] of [[s(r.t.origen), s(r.t.origen_sub), -n(l.cantidad)], [s(r.t.destino), s(r.t.destino_sub), n(l.cantidad)]] as [string, string, number][]) {
-        await ctx.db.write(actor, "beta_stock_movimientos", "insert", {}, {
-          id: crypto.randomUUID(), fecha: now, producto_id: s(l.producto_id),
-          sku: skuPorBodega(prod, bod),
-          bodega: bod, sububicacion: sub || null, delta: round2(d),
-          tipo: "transferencia", doc_id: s(r.t.id), doc_numero: s(r.t.numero), actor,
-          nota: bodegaNombre(s(r.t.origen), s(r.t.origen_sub)) + " → " + bodegaNombre(s(r.t.destino), s(r.t.destino_sub)),
+        movs.push({
+          producto_id: s(l.producto_id), sku: skuPorBodega(prod, bod), bodega: bod, sub, delta: round2(d),
+          tipo: "transferencia", doc_id: s(r.t.id), doc_numero: s(r.t.numero),
+          nota: bodegaNombre(s(r.t.origen), s(r.t.origen_sub)) + " → " + bodegaNombre(s(r.t.destino), s(r.t.destino_sub)) + " · " + s(r.t.numero),
           propietario: due,
         });
       }
     }
+    // 04/12/2026: Venta/Consignación → erp_stock + kardex (fuente única); Cabina/Oficina → overlay.
+    const out = await escribirStock(ctx, actor, movs);
+    if (out.error) return out;
     await ctx.db.write(actor, "beta_transferencias", "update", { id: r.t.id }, { estado: "recibida", recibido_por: actor, recibido_at: now, updated_at: now });
     return { ok: true };
   }

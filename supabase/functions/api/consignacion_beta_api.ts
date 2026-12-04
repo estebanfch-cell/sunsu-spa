@@ -14,7 +14,8 @@ import { borradorConsig, familiaDeFila, quincenaDe, vendeDesdeCabina } from "./v
 import { hojaProveedores } from "./compras_flujo.ts";
 import { crearOc } from "./compras_beta_api.ts";
 import { siguienteAnual } from "./compras_beta.ts";
-import { BODEGA_CABINA, BODEGA_CASA, BODEGA_CONSIGNACION, BODEGA_VENTA, runErp } from "./erp.ts";
+import { BODEGA_CABINA, BODEGA_CASA, BODEGA_CONSIGNACION, BODEGA_VENTA, applyPlan, runErp, type Step } from "./erp.ts";
+import { PROP_CONSIG } from "./inventario_modelo.ts";
 import { crearActa } from "./actas_api.ts";
 import { listaProductos } from "./productos_api.ts";
 import { consigEfectiva, famsConsig } from "./consig_config.ts";
@@ -253,15 +254,19 @@ export async function restockParaRecibir(ctx: Ctx, id: string, admin = false): P
 /** TK27: recibir un pedido de restock (RST) en 📥 Recepciones. Lo recibido entra a la bodega CONSIGNACION
  *  (kardex: recepcion, doc restock); lo no recibido se anula. Cuando no queda nada pendiente, el RST queda «recibida».
  *  Se genera el acta de entrega-recepción como en las OC. */
-export async function recibirRestock(ctx: Ctx, ses: Ses, id: string, ins: Row[], nota: string): Promise<Row> {
+export async function recibirRestock(ctx: Ctx, ses: Ses, id: string, ins: Row[], nota: string, idemIn = ""): Promise<Row> {
   const actor = actorOf(ses);
+  const idem = s(idemIn).replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 64);
   const x = (await todas(ctx, "beta_consig_restock")).find((r) => s(r.id) === id);
   if (!x) return { error: "Pedido no encontrado" };
+  // 04/12/2026: reintento con la misma clave (doble toque, red caída tras guardar) → no vuelve a sumar.
+  // La clave queda en la línea del pedido (idems) junto con lo recibido, en la misma escritura.
+  const yaTodo = idem && (Array.isArray(x.lineas) ? x.lineas as Row[] : []).some((l) => Array.isArray(l.idems) && (l.idems as unknown[]).includes(idem));
+  if (yaTodo) return { ok: true, duplicado: true, recepcion: s(x.numero), acta: "", estado: s(x.estado) };
   if (s(x.estado) !== "abierta") return { error: "Este pedido ya no está abierto" };
   if (!(await todas(ctx, "erp_bodegas")).some((b) => s(b.id) === BODEGA_CONSIGNACION)) return { error: "Falta la bodega CONSIGNACION" };
   const L = (Array.isArray(x.lineas) ? x.lineas as Row[] : []).map((l) => ({ ...l }));
-  const moves: Row[] = [], filas: Row[] = [], log: string[] = [];
-  const stamp = ctx.now.getTime();
+  const steps: Step[] = [], filas: Row[] = [], log: string[] = [];
   for (const it of ins) {
     const l = L.find((y) => s(y.producto_id) === s(it.producto_id));
     if (!l) return { error: "Ese producto no está en el pedido" };
@@ -278,22 +283,31 @@ export async function recibirRestock(ctx: Ctx, ses: Ses, id: string, ins: Row[],
     const q = round2(n(it.cantidad));
     if (!(q > 0)) continue;
     if (q > pend + 1e-9) return { error: `${s(l.sku)}: recibes ${q} y solo quedan ${pend} por recibir` };
-    l.recibido = round2(n(l.recibido) + q);
-    moves.push({ producto_id: s(l.producto_id), bodega_id: BODEGA_CONSIGNACION, delta: q, tipo: "recepcion", doc_tipo: "restock", doc_id: s(x.id), nota: "restock " + s(x.numero), legacy_ref: `rst:${s(x.id)}:${s(l.producto_id)}:${stamp}` });
+    const antes = round2(n(l.recibido));
+    l.recibido = round2(antes + q);
+    if (idem) l.idems = [...(Array.isArray(l.idems) ? l.idems as unknown[] : []), idem].slice(-20);
+    // Clave estable (sin la hora): con clave del cliente, o «lo que ya había recibido + lo de ahora».
+    // Con erp_tx (0071) stock + pedido van en una transacción. Sin ella, si el stock entró y falló guardar
+    // el pedido, el reintento salta el movimiento (misma clave) y solo completa el pedido: nunca duplica.
+    const ref = idem ? `rst:${s(x.id)}:${idem}:${s(l.producto_id)}` : `rst:${s(x.id)}:${s(l.producto_id)}:r${antes}+${q}`;
+    steps.push({ op: "move", producto_id: s(l.producto_id), bodega_id: BODEGA_CONSIGNACION, delta: q, tipo: "recepcion", doc_tipo: "restock", doc_id: s(x.id), nota: "restock " + s(x.numero), legacy_ref: ref, propietario: PROP_CONSIG, aprobar_negativo: true });
     filas.push({ sku: s(l.sku), nombre: s(l.nombre), pedido: n(l.cantidad), recibido: q, no_recibido: 0, bodega: "Consignación" });
     log.push(`${s(l.sku)} +${q} → Consignación`);
   }
   if (!filas.length) return { error: "Marca al menos un producto como Recibido (con cantidad) o No recibido" };
-  if (moves.length) {
-    const out = await runErp("stock_delta", { moves, aprobar_negativo: true }, ctx.db, actor, ctx.now);
-    if (out.error) return out;
-  }
   const listo = L.every((l) => pendienteRst(l) <= 0);
-  await ctx.db.write(actor, "beta_consig_restock", "update", { id: x.id }, { lineas: L, estado: listo ? "recibida" : "abierta", updated_at: ctx.now.toISOString() });
+  const estado = listo ? "recibida" : "abierta";
+  // Stock + kardex + estado del pedido en UNA transacción (erp_tx «rst_recibir»): o entra todo o nada.
+  steps.push({ op: "upsert", table: "beta_consig_restock", match: { id: x.id }, row: { lineas: L, estado, updated_at: ctx.now.toISOString() } });
+  try {
+    await applyPlan(ctx.db, actor, steps, ctx.now.toISOString(), "rst_recibir");
+  } catch (e) {
+    return { error: "No se terminó de registrar la recepción. Vuelve a tocar el botón: no se duplica. (" + (e instanceof Error ? e.message : String(e)) + ")" };
+  }
   await logAccion(ctx.db, actor, "RESTOCK RECIBIR", `${s(x.numero)} · ${log.join(" · ")}${nota ? " · " + nota : ""}`);
   let acta = "";
   try { acta = s((await crearActa(ctx, actor, { oc: { id: s(x.oc_id), numero: s(x.numero), proveedor_id: s(x.proveedor_id) }, restock_id: s(x.id), lineas: filas })).numero); } catch { acta = ""; }
-  return { ok: true, recepcion: s(x.numero), acta, estado: listo ? "recibida" : "abierta" };
+  return { ok: true, recepcion: s(x.numero), acta, estado };
 }
 
 const ORIGEN_CONTEO: Record<string, { bodega: string; grupo: string; nombre: string }> = {
@@ -346,7 +360,8 @@ extend("cns_conteo_transferir", "any", async (p, ctx, ses) => {
     moves.push({ producto_id: s(st.producto_id), bodega_id: o.bodega, delta: -q, tipo: "transferencia_out", doc_tipo: "conteo_consig", nota, legacy_ref: ref + ":out" });
     moves.push({ producto_id: s(st.producto_id), bodega_id: BODEGA_CONSIGNACION, delta: q, tipo: "transferencia_in", doc_tipo: "conteo_consig", nota, legacy_ref: ref + ":in" });
     const fuente = (st.fuente || {}) as Row;
-    if ((campo === "venta" && s(fuente.venta) === "hoja") || (campo === "cabina" && s(fuente.cabina) === "hoja")) {
+    // 04/12/2026: Venta ya se lee solo de erp_stock (fuente única); el overlay queda solo para Cabina de la hoja.
+    if (campo === "cabina" && s(fuente.cabina) === "hoja") {
       beta.push({ id: crypto.randomUUID(), fecha: ctx.now.toISOString(), producto_id: s(st.producto_id), sku: s(st.sku), bodega: o.grupo, sububicacion: null, delta: -q, tipo: "transferencia", doc_id: null, doc_numero: numero, actor, nota });
     }
     log.push(`${s(st.sku)} ${q} ${o.nombre}`);

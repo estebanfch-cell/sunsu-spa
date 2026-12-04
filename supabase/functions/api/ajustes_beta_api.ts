@@ -3,6 +3,7 @@
 // que un admin lo apruebe. Al aplicar, las diferencias van a beta_stock_movimientos (0046) y Productos las
 // suma al stock del sistema. Nada en erp_stock, cabina_inventario ni la hoja.
 // Editar un número de stock en la ficha del producto crea un ajuste (origen «ficha») con motivo y nota.
+import { escribirStock, type MovStock } from "./stock_unico.ts";
 import { extend } from "./handlers.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { actorOf } from "./lib.ts";
@@ -58,15 +59,19 @@ async function aplicar(ctx: Ctx, ses: Ses, a: Row, L: Row[]): Promise<Row> {
     const ahora = p ? disponibleEn(p, bod, sub) : 0;
     if (ahora + n(l.diferencia) < -1e-9) return { error: s(l.sku) + ": el ajuste deja stock negativo en " + bodegaNombre(bod, sub) + " (hay " + round2(ahora) + ")" };
   }
+  const movs: MovStock[] = [];
   for (const l of L) {
     const p = porId.get(s(l.producto_id));
     const ahora = p ? round2(disponibleEn(p, bod, sub)) : 0;
     if (Math.abs(ahora - n(l.antes)) > 1e-9) await ctx.db.write(actor, "beta_ajuste_lineas", "update", { id: l.id }, { antes: ahora, despues: round2(ahora + n(l.diferencia)) });
-    await ctx.db.write(actor, "beta_stock_movimientos", "insert", {}, {
-      id: crypto.randomUUID(), fecha: now, producto_id: s(l.producto_id), sku: s(l.sku), bodega: bod, sububicacion: sub || null, delta: round2(n(l.diferencia)),
-      tipo: s(a.origen) === "conteo" ? "conteo" : "ajuste", doc_id: s(a.id), doc_numero: s(a.numero), actor, nota: s(a.motivo) + (s(a.nota) ? " · " + s(a.nota) : ""),
+    movs.push({
+      producto_id: s(l.producto_id), sku: s(l.sku), bodega: bod, sub, delta: round2(n(l.diferencia)),
+      tipo: s(a.origen) === "conteo" ? "conteo" : "ajuste", doc_id: s(a.id), doc_numero: s(a.numero), nota: s(a.motivo) + (s(a.nota) ? " · " + s(a.nota) : ""),
     });
   }
+  // 04/12/2026: Venta/Consignación → erp_stock + kardex (fuente única); Cabina/Oficina → overlay.
+  const out = await escribirStock(ctx, actor, movs);
+  if (out.error) return out;
   await ctx.db.write(actor, "beta_ajustes", "update", { id: a.id }, { estado: "aplicado", aplicado_por: actor, aplicado_at: now, updated_at: now });
   return { ok: true, id: a.id, numero: a.numero, estado: "aplicado" };
 }

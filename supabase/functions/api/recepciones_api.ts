@@ -87,7 +87,7 @@ extend("rcp_get", "any", async (p, ctx, ses) => {
 /** grupos: [{producto_id, accion: "recibido"|"no_recibido", cantidad, bodega_id?}] */
 extend("rcp_recibir", "any", async (p, ctx, ses) => {
   const actor = actorOf(ses);
-  if (/^rst:/.test(s(p.oc_id))) return await recibirRestock(ctx, ses, s(p.oc_id).slice(4), (Array.isArray(p.grupos) ? p.grupos : []) as Row[], s(p.nota).slice(0, 300));
+  if (/^rst:/.test(s(p.oc_id))) return await recibirRestock(ctx, ses, s(p.oc_id).slice(4), (Array.isArray(p.grupos) ? p.grupos : []) as Row[], s(p.nota).slice(0, 300), s(p.idem));
   const o = (await todas(ctx, "erp_oc")).find((r) => r.id === s(p.oc_id));
   if (!o) return { error: "OC no encontrada" };
   if (!recibible(o)) return { error: "Esta orden no se puede recibir" };
@@ -128,8 +128,9 @@ extend("rcp_recibir", "any", async (p, ctx, ses) => {
   if (!recibir.length && !anular.length) return { error: "Marca al menos un producto como Recibido (con cantidad) o No recibido" };
   let rec: Row = {};
   if (recibir.length) {
-    rec = await runErp("oc_recibir", { oc_id: o.id, lineas: recibir, nota: s(p.nota).slice(0, 300) }, ctx.db, actor, ctx.now) as Row;
+    rec = await runErp("oc_recibir", { oc_id: o.id, lineas: recibir, nota: s(p.nota).slice(0, 300), idem: s(p.idem) }, ctx.db, actor, ctx.now) as Row;
     if (rec.error) return rec;
+    if (rec.duplicado) return { ok: true, duplicado: true, recepcion: s(rec.numero), recepcion_id: s(rec.id), acta: "" };
   }
   for (const a of anular) {
     const l = L.find((x) => x.id === a.id)!;
