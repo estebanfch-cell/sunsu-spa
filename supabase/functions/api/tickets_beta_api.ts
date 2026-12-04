@@ -482,6 +482,8 @@ export const OCR_HOOK: {
   recomputar?: (ctx: Ctx, r: Row, cab: Row | undefined, datos: Row, totalHint?: number) => Promise<void>;
   /** Al quitar un voucher: limpia abonos en el otro ticket y recalcula ambos. */
   trasQuitar?: (ctx: Ctx, ses: Ses, r: Row, cab: Row, datos: Row, hit: Row) => Promise<void>;
+  /** Recalcula el cruce de varios tickets (misma factura / mismo voucher). */
+  grupo?: (ctx: Ctx, actor: string, claves: string[]) => Promise<void>;
 } = {};
 /** Guarda la foto (app_archivos + copia en Storage si se puede) y la agrega a beta_tickets.datos.comprobantes. */
 export async function agregarComprobante(ctx: Ctx, ses: Ses, r: Row, imagen: unknown, nombre: string, detalle: string, pagoId?: string, extra?: { montoPago?: number; total?: number }): Promise<Row> {

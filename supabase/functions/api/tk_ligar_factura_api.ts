@@ -10,7 +10,7 @@ import { facturaNorm, fechaGye, namesMatch, type LinkCuadre } from "./migo_cuadr
 import { diasEntre, VENTANA_DIAS } from "./cuadre_ventana.ts";
 import { cuadreTrasTicket } from "./migo_cuadre_api.ts";
 import { totalValorTicket } from "./ticket_lista_card.ts";
-import { canjeFacial } from "./tickets_beta_api.ts";
+import { canjeFacial, OCR_HOOK } from "./tickets_beta_api.ts";
 import { consultar } from "./query.ts";
 import { diferenciaPosible, aplicarDiferenciaMejora, canjeDelTicket } from "./canje_beta.ts";
 import { NOMBRE_DIFERENCIA_MEJORA } from "./migo_lineas.ts";
@@ -354,6 +354,18 @@ async function confirmar(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
   if (prevLink) await ctx.db.write(actor, "beta_cuadre_link", "update", { ticket_id: n(t.id) }, packed);
   else await ctx.db.write(actor, "beta_cuadre_link", "insert", {}, packed);
 
+  // Emilia 04/12: al asociar factura se recalcula el cruce de voucher de todos los tickets de esa factura (antes quedaba el cruce viejo).
+  if (OCR_HOOK.grupo) {
+    try {
+      const ids = (await todas(ctx, "beta_cuadre_link")).filter((L) => s(L.factura) === fac).map((L) => n(L.ticket_id));
+      const claves = [clave];
+      for (const id of ids) {
+        const h = (await consultar(ctx.db, "tickets", { filtros: [{ col: "id", op: "eq", val: id }], limite: 1 })).rows[0];
+        if (h && s(h.so_num)) claves.push(s(h.so_num));
+      }
+      await OCR_HOOK.grupo(ctx, actor, claves);
+    } catch { /* el cruce no bloquea la asociación */ }
+  }
   // Si la factura anterior queda sin tickets, el cuadre reabre el borrador.
   await cuadreTrasTicket(ctx, actor);
   const detalle = clave + " · " + (anterior || "(sin factura)") + " → " + fac
