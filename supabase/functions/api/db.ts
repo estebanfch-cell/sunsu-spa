@@ -87,20 +87,6 @@ export class MemoryDb implements Db {
 export const BETA_TABLAS = new Set(["beta_portal_cuentas", "beta_portal_sesiones", "beta_portal_propuestas", "beta_conteos", "beta_conteo_lineas", "beta_notificaciones", "beta_transferencias", "beta_transferencia_lineas", "beta_ajustes", "beta_ajuste_lineas", "beta_stock", "beta_stock_movimientos", "beta_tickets", "beta_ticket_lineas", "beta_clientes", "beta_cliente_notas",
   "beta_acuity_calendars", "beta_citas_ticket", "beta_ticket_envios", "beta_ventas", "beta_venta_lineas", "beta_pagos", "beta_caja_movimientos", "beta_caja_cierres",
   "beta_paquetes", "beta_paquete_usos", "beta_gift_cards", "beta_gift_movimientos", "beta_permisos_usuario", "beta_ticket_flags", "beta_ticket_cancelados", "beta_aperturas", "beta_paquete_ajustes", "beta_multa_tipos", "beta_multas", "beta_cliente_documentos", "beta_credenciales", "beta_gift_ajustes", "beta_gift_documentos", "beta_cliente_alias", "beta_oc_cotizaciones", "beta_consig_restock", "beta_proveedores_ficha", "beta_actas", "beta_migo_facturas_vivo", "beta_migo_importes", "beta_cuadre_link", "beta_migo_borradores", "beta_rol_publicaciones", "beta_empleados", "beta_iess_descuentos", "beta_empleado_docs", "beta_roles", "beta_roles_log", "beta_asistencia_horas_mes", "beta_asistencia_horas_log", "beta_ticket_snaps", "beta_conteo_secciones", "beta_conteo_plan", "beta_conteo_zonas", "erp_sububicaciones", "beta_sububicaciones", "beta_promociones", "beta_consig_precios", "beta_rol_descuentos", "beta_rol_descuentos_log", "beta_rol_firmas", "beta_rol_config", "beta_rol_config_log", "beta_iess_planilla"]);
-/**
- * 04/12 (546 / CPU / memoria): copia de cada fila para quien la pide, dos niveles (la fila y sus objetos/listas,
- * p. ej. orig, datos, historial). Antes era structuredClone de la tabla entera en cada llamada (tickets ≈ 7 MB),
- * lo que llevaba el pedido al tope de CPU/memoria. Nadie en el código cambia más hondo que orig.x / datos.x.
- */
-function copiaFila(r: Row): Row {
-  const o: Row = {};
-  for (const k in r) {
-    const v = r[k];
-    o[k] = Array.isArray(v) ? v.slice() : v && typeof v === "object" ? { ...(v as Row) } : v;
-  }
-  return o;
-}
-
 export class SupabaseDb implements Db {
   private url: string;
   private key: string;
@@ -136,7 +122,7 @@ export class SupabaseDb implements Db {
       pr.catch(() => { this.memo?.delete(table); });
     }
     const rows = await pr;
-    return rows.map(copiaFila);
+    return structuredClone(rows);
   }
   private async allRed(table: string): Promise<Row[]> {
     const out: Row[] = [];

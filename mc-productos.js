@@ -1354,7 +1354,7 @@
     if (window.MCAperturas && window.MCAperturas.aplicaReset) window.MCAperturas.aplicaReset();
     if (!MC.list) { try { await cargarLista(false); } catch (x) { /* el picker de presentaciones queda vacío */ } }
     var d = await api("mcprod_get", { id: id });
-    if (!d || d.error) return '<p class="err">' + e((d && d.error) || "No se pudo cargar") + '</p><button class="btn ghost small" type="button" data-go="#/m/productos">← Productos</button>';
+    if (!d || d.error || d.ok !== true || !d.producto) return '<p class="err">' + e((d && (d.error || d.message)) || "No se pudo cargar. Inténtalo de nuevo.") + '</p><button class="btn ghost small" type="button" data-go="#/m/productos">← Productos</button>';
     MC.cur = d; MC.admin = !!d.admin; MC.verCostos = !!d.verCostos; MC.puedeDescargar = !!d.puedeDescargar;
     return fichaHtml();
   }
