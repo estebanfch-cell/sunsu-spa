@@ -23,6 +23,8 @@ import { facturaTxt } from "./ticket_total.ts";
 import { estadoCobro, esMetodoPago, filasPagoLegado, metodosPago, pagosLegadoSinDuplicar } from "./pagos_caja.ts";
 export { metodosPago } from "./pagos_caja.ts";
 import { lineasTicket, precioLineaTicket } from "./productos.ts";
+import { asignarCobradoGift, cortesiasDe } from "./ticket_lineas_reglas.ts";
+export { asignarCobradoGift, cortesiasDe };
 import { ETQ_SIN_COBRO, giftCortesia, nombreLineaGift, paqueteDeCanje, sesionPaquete, textoCanje, tipoSinCobro, valorNominalGift } from "./sin_cobro.ts";
 import { listaProductos } from "./productos_api.ts";
 import { SOLICITUD_HOOKS, veTicket } from "./inline_api.ts";
@@ -93,15 +95,7 @@ export function docsDe(r: Row): Row[] {
 }
 /** Líneas del ticket: las de la beta si se editó; si no, las del sistema con el precio cobrado (real o prorrateado). */
 /** Códigos marcados «[CORTESIA…]» al crear el ticket (servicios adicionales): van en $0 con la píldora Cortesía. */
-export function cortesiasDe(r: Row): Set<string> {
-  const out = new Set<string>();
-  for (const part of s(r.servicios_adicionales).split("|")) {
-    if (!/\[CORTES[IÍ]A/i.test(part)) continue;
-    const m = part.trim().match(/^(SUNSU-[A-Z]{0,3}-?\d+|[A-Z]{2,3}-\d{3})/i);
-    if (m) out.add(skuCode(m[1]));
-  }
-  return out;
-}
+
 /** TK72 (Emilia 18/11): la factura Migo del ticket (Ventas Detalladas), si está cargada: líneas con IVA tal cual se facturaron. */
 export async function facturaMigoDe(ctx: Ctx, fac: string): Promise<{ total: number; lineas: { sku: string; nombre: string; cantidad: number; unitCon: number; descCon: number; totalCon: number }[] } | null> {
   const dig = s(fac).replace(/\.0+$/, "").replace(/\D/g, "").replace(/^0+/, "");
@@ -152,24 +146,7 @@ export async function facturaMigoDeTicket(ctx: Ctx, r: Row): Promise<{ total: nu
   return null;
 }
 /** TK195: si la gift no tiene precio (o quedó el PVP muerto de SUNSU-34), usa lo cobrado menos las otras líneas. */
-export function asignarCobradoGift(lineas: LineaTk[], cobrado: number): void {
-  const gifts = lineas.filter((l) => l.tipo === "gift");
-  if (gifts.length !== 1 || !(cobrado > 0)) return;
-  const otros = lineas.filter((l) => l.tipo !== "gift" && l.tipo !== "diferencia");
-  const sumaOtros = round2(otros.reduce((a, l) => {
-    const bruto = round2(n(l.cantidad) * n(l.precio_unit));
-    const desc = l.descuento_tipo === "$" ? n(l.descuento_valor) : l.descuento_tipo === "%" ? round2(bruto * n(l.descuento_valor) / 100) : 0;
-    return a + bruto - desc;
-  }, 0));
-  const resto = round2(cobrado - sumaOtros);
-  if (resto <= 0.05) return;
-  const g = gifts[0];
-  const actual = round2(n(g.cantidad) * n(g.precio_unit));
-  if (!(actual > 0) || (Math.abs(actual - 34.5) <= 0.05 && Math.abs(resto - actual) > 0.05)) {
-    g.precio_unit = n(g.cantidad) ? round2(resto / n(g.cantidad)) : resto;
-    g.estimado = false;
-  }
-}
+
 export function alertaDescuadreCobrado(cobrado: number, sumaLineas: number): string | null {
   if (!(cobrado > 0) || Math.abs(round2(cobrado) - round2(sumaLineas)) <= 0.05) return null;
   const c = round2(cobrado).toFixed(2), s0 = round2(sumaLineas).toFixed(2);
