@@ -136,7 +136,7 @@ export class ErpError extends Error {
   }
 }
 
-type Step =
+export type Step =
   | { op: "upsert"; table: string; match: Row; row: Row }
   | { op: "delete"; table: string; match: Row }
   | { op: "move"; producto_id: string; bodega_id: string; delta: number; tipo: string; doc_tipo?: string; doc_id?: string; ticket_ref?: string; costo_unit?: number; lote?: string; sububicacion?: string; nota?: string; aprobar_negativo?: boolean; legacy_ref?: string; propietario?: string };
@@ -201,7 +201,8 @@ function saldoTrasCorte(code: string, pid: string, ventaId: string, movs: Row[],
   })));
 }
 
-const ATOMIC = new Set(["ov_save", "ticket_aplicar", "ov_anular", "oc_recibir", "pago_save"]);
+// 04/12/2026 (Emilia t1087): stock_delta y rst_recibir también en una sola transacción (0071_erp_tx_stock_delta.sql).
+const ATOMIC = new Set(["ov_save", "ticket_aplicar", "ov_anular", "oc_recibir", "pago_save", "stock_delta", "rst_recibir"]);
 
 function negativoDe(msg: string): Negativo | null {
   const at = msg.indexOf("NEGATIVO");
@@ -263,6 +264,8 @@ async function commitErpTx(db: Db, actor: string, op: string, steps: Step[], now
       throw new ErpError(msg);
     }
     if (/PGRST202|Could not find the function|schema cache/i.test(msg) || /function .*erp_tx.* does not exist/i.test(msg)) return null;
+    // Sin 0071 la base todavía no conoce stock_delta / rst_recibir como op atómica: camino de antes.
+    if (/op no atomica|tabla no permitida en erp_tx/i.test(msg) && !/NEGATIVO/.test(msg)) return null;
     throw e instanceof Error ? e : new Error(msg);
   }
 }
@@ -280,7 +283,9 @@ export async function applyPlan(db: Db, actor: string, steps: Step[], now = new 
     const k = keyOf(String(r.producto_id), String(r.bodega_id), s(r.sububicacion), s(r.lote));
     saldo.set(k, (saldo.get(k) || 0) + n(r.cantidad));
   }
-  if (Date.parse(now) >= Date.parse(CORTE_ERP)) {
+  // 04/12/2026: stock_delta / rst_recibir parten de erp_stock tal cual (igual que erp_tx en la base),
+  // sin recalcular Venta desde el corte: erp_stock es la única fuente.
+  if (Date.parse(now) >= Date.parse(CORTE_ERP) && op !== "stock_delta" && op !== "rst_recibir") {
     const ventaB = bodegaVentaDe(bodegas);
     const dbMap = await cortesVenta(db);
     if (ventaB) {
@@ -369,7 +374,9 @@ export async function applyPlan(db: Db, actor: string, steps: Step[], now = new 
     const hit = rows.find((r) => keyOf(String(r.producto_id), String(r.bodega_id), s(r.sububicacion), s(r.lote)) === k);
     const prop = step.propietario || propietarioDe({ propietario: hit?.propietario, lote: step.lote || hit?.lote }, "");
     const stockRow = { producto_id: step.producto_id, bodega_id: step.bodega_id, sububicacion: step.sububicacion || "", lote: step.lote || "", cantidad: queda, caducidad: null, ...(prop ? { propietario: prop } : {}) };
-    if (hit) await db.write(actor, "erp_stock", "update", { id: hit.id }, { cantidad: queda, ...(prop ? { propietario: prop } : {}) });
+    // Sin id (filas sembradas a mano) se actualiza por la clave completa, nunca «la primera fila».
+    const donde: Row = hit && hit.id != null ? { id: hit.id } : { producto_id: hit?.producto_id, bodega_id: hit?.bodega_id, ...(hit && "sububicacion" in hit ? { sububicacion: hit.sububicacion } : {}), ...(hit && "lote" in hit ? { lote: hit.lote } : {}) };
+    if (hit) await db.write(actor, "erp_stock", "update", donde, { cantidad: queda, ...(prop ? { propietario: prop } : {}) });
     else await db.write(actor, "erp_stock", "insert", {}, stockRow);
     const aprobado = queda < -1e-6 && step.aprobar_negativo ? actor : null;
     await db.write(actor, "erp_movimientos", "insert", {}, {
@@ -735,6 +742,8 @@ export async function runErp(op: string, body: Row, db: Db, actor: string, now =
         tipo: s(m.tipo) || "ajuste", doc_tipo: s(m.doc_tipo) || "ticket", doc_id: s(m.doc_id) || undefined,
         ticket_ref: s(m.ticket_ref), nota: s(m.nota), aprobar_negativo: body.aprobar_negativo !== false,
         legacy_ref: s(m.legacy_ref) || undefined,
+        ...(s(m.propietario) ? { propietario: s(m.propietario) } : {}),
+        ...(s(m.lote) ? { lote: s(m.lote) } : {}),
       });
     }
     const plan = await ventasDesdeConsignacion(db, steps, bodegas);
@@ -804,6 +813,16 @@ export async function runErp(op: string, body: Row, db: Db, actor: string, now =
     const pedidas = (await db.all("erp_oc_lineas")).filter((r) => r.oc_id === o.id);
     const ins = (body.lineas as Row[]) || [];
     if (!ins.length) return { error: "Indica qué se recibe" };
+    // 04/12/2026: idempotente. Un doble toque o un reintento tras un error de red con la misma clave
+    // no vuelve a sumar stock: devuelve la recepción que ya quedó registrada.
+    const idem = s(body.idem).replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 64);
+    if (idem) {
+      const ya = (await db.all("erp_movimientos")).find((m) => s(m.legacy_ref).startsWith(`rcp:${idem}:`));
+      if (ya) {
+        const r0 = (await db.all("erp_recepciones")).find((r) => r.id === ya.doc_id);
+        return { ok: true, duplicado: true, id: s(ya.doc_id), numero: s(r0?.numero), estado: s(o.estado) };
+      }
+    }
     const famsOn = await famsConsigDb(db);
     const recId = id();
     const receps = await db.all("erp_recepciones");
@@ -837,6 +856,8 @@ export async function runErp(op: string, body: Row, db: Db, actor: string, now =
       steps.push({
         op: "move", producto_id: String(p.id), bodega_id: bodegaId, delta: q, tipo: "recepcion",
         doc_tipo: "recepcion", doc_id: recId, costo_unit: n(ol.precio), lote: s(ln.lote), nota: numero,
+        propietario: bodegaId === BODEGA_CONSIGNACION || consigEfectiva(p, famsOn) ? PROP_CONSIG : PROP_SUNSU,
+        ...(idem ? { legacy_ref: `rcp:${idem}:${s(ol.id)}` } : {}),
       });
       sumar.set(String(ol.id), (sumar.get(String(ol.id)) || 0) + q);
     }

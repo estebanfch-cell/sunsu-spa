@@ -50,11 +50,14 @@ describe("ajustes de stock beta", () => {
     const g = await h("aj_get", "adm", { id: r.id });
     assert.deepEqual((g.lineas as Row[]).map((l) => [l.sku, l.antes, l.despues, l.diferencia]), [["ML-001", 5, 3, -2]]);
     assert.equal((g.ajuste as Row).origen, "ficha"); assert.equal((g.ajuste as Row).motivo, "Daño");
-    assert.deepEqual(db.tables.get("beta_stock_movimientos")!.map((m) => [m.tipo, m.bodega, m.delta, m.doc_numero]), [["ajuste", "CONSIGNACION", -2, "AJ-001"]]);
-    assert.equal(JSON.stringify(db.tables.get("erp_stock")), antes);
+    // 04/12/2026 (fuente única): Venta se ajusta en erp_stock + kardex, ya no en el overlay beta_stock_movimientos.
+    assert.equal(db.tables.get("beta_stock_movimientos")!.length, 0);
+    assert.deepEqual(db.tables.get("erp_movimientos")!.map((m) => [m.tipo, m.bodega_id, m.delta, m.saldo, m.doc_id]), [["ajuste", VENTA, -2, 3, r.id]]);
+    assert.notEqual(JSON.stringify(db.tables.get("erp_stock")), antes);
+    assert.equal(db.tables.get("erp_stock")!.find((x) => x.producto_id === "p1")!.cantidad, 3);
     // Ficha: el kardex muestra el movimiento de la beta.
     const f = await h("mcprod_get", "adm", { id: "p1" });
-    assert.ok((f.kardex as Row[]).some((k) => k.doc === "AJ-001" && k.delta === -2));
+    assert.ok((f.kardex as Row[]).some((k) => String(k.nota).startsWith("AJ-001") && k.delta === -2));
   });
   it("TK108: el personal no lista ni crea ajustes; un admin los aplica al crear", async () => {
     const { h } = semilla();

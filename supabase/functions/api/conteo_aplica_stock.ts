@@ -6,6 +6,7 @@
 // Idempotente: stock_aplicado / stock_aplicado_at y movimientos con doc_id
 // del conteo. Dueño: Oficina y Cabina = sunsu; Venta/consignación = se
 // conserva el dueño que ya había, o consignación si no hay desglose.
+import { escribirStock, type MovStock } from "./stock_unico.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { actorOf } from "./lib.ts";
 import { n, round2, s, type Row } from "./domain.ts";
@@ -53,7 +54,8 @@ export async function aplicarConteoAStock(ctx: Ctx, ses: Ses, c: Row, L: Row[]):
   }
   const movsYa = (await todas(ctx, "beta_stock_movimientos")).filter((m) =>
     (s(m.doc_id) === s(c.id) || s(m.doc_numero) === s(c.numero)) && s(m.tipo) === "conteo");
-  if (movsYa.length) {
+  const kardexYa = (await todas(ctx, "erp_movimientos")).some((m) => s(m.legacy_ref).startsWith(`stk:${s(c.id)}:`));
+  if (movsYa.length || kardexYa) {
     const actor = actorOf(ses), now = ctx.now.toISOString();
     await ctx.db.write(actor, "beta_conteos", "update", { id: c.id }, { stock_aplicado: true, stock_aplicado_at: s(c.stock_aplicado_at) || now, updated_at: now });
     return { ok: true, stockAplicado: true, yaAplicado: true, aplicadas: 0, omitidas: 0 };
@@ -95,6 +97,7 @@ export async function aplicarConteoAStock(ctx: Ctx, ses: Ses, c: Row, L: Row[]):
       });
     } catch { /* si falta 0047, igual se escriben los movimientos */ }
     let i = 0;
+    const movs: MovStock[] = [];
     for (const f of conDif) {
       const bod = s(f.bodega) || bodega;
       try {
@@ -104,14 +107,16 @@ export async function aplicarConteoAStock(ctx: Ctx, ses: Ses, c: Row, L: Row[]):
           antes: f.antes, despues: f.despues, diferencia: f.diferencia,
         });
       } catch { /* ok */ }
-      await ctx.db.write(actor, "beta_stock_movimientos", "insert", {}, {
-        id: crypto.randomUUID(), fecha: now, producto_id: s(f.producto_id), sku: s(f.sku),
-        bodega: bod, sububicacion: s(f.sub) || null, delta: n(f.diferencia),
-        tipo: "conteo", doc_id: s(c.id), doc_numero: s(c.numero), actor,
+      movs.push({
+        producto_id: s(f.producto_id), sku: s(f.sku), bodega: bod, sub: s(f.sub), delta: n(f.diferencia),
+        tipo: "conteo", doc_id: s(c.id), doc_numero: s(c.numero),
         nota: "Conteo físico " + s(c.numero) + (numero ? " · " + numero : "") + " · " + bodegaNombre(bod) + (s(f.sub) ? " · " + s(f.sub) : ""),
         propietario: s(f.propietario) || (esBodegaInterna(bod) ? PROP_SUNSU : PROP_CONSIG),
       });
     }
+    // 04/12/2026: Venta/Consignación → erp_stock + kardex (fuente única, idempotente); Cabina/Oficina → overlay.
+    const out = await escribirStock(ctx, actor, movs);
+    if (out.error) return out;
   }
   await ctx.db.write(actor, "beta_conteos", "update", { id: c.id }, {
     stock_aplicado: true, stock_aplicado_at: now, updated_at: now,

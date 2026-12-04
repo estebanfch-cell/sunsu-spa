@@ -42,7 +42,7 @@ const grupo = async (h: (a: string, t: string, p?: Row) => Promise<Row>, id: str
 };
 
 describe("transferencias beta", () => {
-  it("borrador → enviada → recibida; el stock se mueve solo al recibir y solo en beta_stock_movimientos", async () => {
+  it("borrador → enviada → recibida; el stock se mueve solo al recibir (Venta en erp_stock, Cabina en beta_stock_movimientos)", async () => {
     const { db, h } = semilla();
     assert.match(String((await h("trfb_save", "adm", { origen: "CONSIGNACION", destino: "CONSIGNACION", lineas: [{ producto_id: "p1", cantidad: 1 }] })).error), /mismo lugar/);
     assert.match(String((await h("trfb_save", "adm", { origen: "CONSIGNACION", destino: "CABINA", lineas: [{ producto_id: "p1", cantidad: 9 }] })).error), /stock insuficiente/);
@@ -59,11 +59,12 @@ describe("transferencias beta", () => {
     assert.equal(((await grupo(h, "p1")).g).CONSIGNACION, 5);
     assert.equal((await h("trfb_estado", "adm", { id: cr.id, que: "recibir" })).ok, true);
     const mv = db.tables.get("beta_stock_movimientos")!;
-    assert.deepEqual(mv.map((m) => [m.bodega, m.sububicacion, m.delta]), [["CONSIGNACION", null, -2], ["CABINA", "CABINA_2", 2]]);
+    // 04/12/2026 (fuente única): la salida de Venta va a erp_stock + kardex; Cabina (hoja) sigue en el overlay.
+    assert.deepEqual(mv.map((m) => [m.bodega, m.sububicacion, m.delta]), [["CABINA", "CABINA_2", 2]]);
     const st = await grupo(h, "p1");
     assert.equal(st.g.CONSIGNACION, 3); assert.equal(st.g.CABINA, 2); assert.equal(st.s.CABINA_2, 2);
-    assert.equal(JSON.stringify(db.tables.get("erp_stock")), stockAntes);
-    assert.equal(db.tables.get("erp_movimientos")!.length, 0);
+    assert.notEqual(JSON.stringify(db.tables.get("erp_stock")), stockAntes);
+    assert.deepEqual(db.tables.get("erp_movimientos")!.map((m) => [m.tipo, m.bodega_id, m.delta, m.saldo]), [["transferencia_out", VENTA, -2, 3]]);
     g = await h("trfb_get", "adm", { id: cr.id });
     assert.equal((g.transferencia as Row).estado, "recibida"); assert.equal((g.movimientos as Row[]).length, 2);
     assert.equal(g.puedeCancelar, false);

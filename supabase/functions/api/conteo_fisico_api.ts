@@ -5,6 +5,7 @@
 // TK135: al aprobar, el stock real de esa bodega se actualiza con las líneas contadas
 // (stock_aplicado = true). Re-aprobar no vuelve a mover. Todo vive en beta_conteos /
 // beta_conteo_lineas / beta_notificaciones (0045) y los movimientos de stock (0046).
+import { overlayCuenta } from "./productos.ts";
 import { extend } from "./handlers.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { actorOf } from "./lib.ts";
@@ -42,6 +43,7 @@ async function movsDurante(ctx: Ctx, productoId: string, bodega: string, desde: 
   const out: Row[] = [];
   for (const m of await todas(ctx, "beta_stock_movimientos")) {
     if (s(m.producto_id) !== productoId) continue;
+    if (!overlayCuenta(m)) continue; // Venta/Consignación: ya están en erp_movimientos
     if (s(m.bodega) && s(m.bodega) !== bodega) continue;
     const at = s(m.fecha || m.created_at || m.at);
     if (at && at < desde) continue;

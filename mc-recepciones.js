@@ -47,7 +47,25 @@
     ].join("\n");
     document.head.appendChild(s);
   }
-  async function A(act, p) { var r = await api(act, p || {}); if (!r || r.error) throw new Error((r && r.error) || "No se pudo completar"); return r; }
+  // 04/12/2026: también cuenta como error la respuesta 546 / caída del servidor ({code, message}) — antes se tomaba como éxito.
+  function errDe(r) {
+    if (!r) return "Sin respuesta del servidor. No se guardó nada: vuelve a intentar.";
+    if (r.error) return String(r.error);
+    if (r.ok !== true && (r.code != null || r.message)) return "El servidor no respondió bien (" + (r.code != null ? r.code : "error") + (r.message ? ": " + r.message : "") + "). No se guardó nada: vuelve a intentar.";
+    return "";
+  }
+  async function A(act, p) { var r = await api(act, p || {}); var m = errDe(r); if (m) throw new Error(m); return r; }
+  function idem() { return "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+  // Líneas marcadas «Recibido» o con etiquetas impresas que todavía no se guardaron en el servidor.
+  function sinGuardar() { return Object.keys(K.sel || {}).filter(function (k) { var x = K.sel[k]; return x && !x.guardado && (x.accion === "recibido" || x.impresa || x.pegadas); }).length; }
+  if (!window.__mcrcUnload) {
+    window.__mcrcUnload = true;
+    window.addEventListener("beforeunload", function (ev) {
+      if (!K.d || !sinGuardar()) return;
+      ev.preventDefault(); ev.returnValue = "Hay productos recibidos sin guardar. Si recargas se pierden.";
+      return ev.returnValue;
+    });
+  }
 
   function listaHtml() {
     var rows = K.items.map(function (o) {
@@ -77,7 +95,8 @@
       var nEtiq = (!bloq && !listo && s.accion !== "no_recibido" && contada) ? unidades(g, s) : 0;
       var print = nEtiq && g.codigoSunsu
         ? '<button type="button" class="mcrc-print" data-print="' + e(g.producto_id) + '" title="Imprimir ' + nEtiq + ' etiquetas">🖨 ' + nEtiq + "</button>" +
-          (s.pegadas ? '<span class="mcrc-ok">✓ Etiquetas pegadas</span>' : (s.impresa ? '<button type="button" class="mcrc-peg" data-peg="' + e(g.producto_id) + '">Etiquetas pegadas</button>' : ""))
+          (s.guardando ? '<span class="mcrc-ok">Guardando…</span>' : (s.impresa ? '<button type="button" class="mcrc-peg" data-peg="' + e(g.producto_id) + '" title="Marca Recibido y guarda el ingreso al stock">Etiquetas pegadas · Recibir</button>' : "")) +
+          (s.errorLinea ? '<div class="err" style="font-size:.72rem;font-weight:700">⚠️ ' + e(s.errorLinea) + "</div>" : "")
         : "";
       return '<tr class="' + (listo ? "listo" : s.accion === "recibido" ? "ok" : s.accion === "no_recibido" ? "no" : "") + '" data-g="' + e(g.producto_id) + '"><td><div class="mcrc-pn">' + e(g.nombre || g.sku) + '</div><div class="mcrc-sku">' + e(g.codigoSunsu || g.sku) + (g.lineas.length > 1 ? " · " + g.lineas.length + " líneas juntas" : "") + "</div>" + chips +
         (g.deshacer > 0 ? '<button type="button" class="mcrc-undo" data-undo="' + e(g.producto_id) + '">↶ Deshacer «No recibido» (' + e(g.deshacer) + ") — hasta las " + e(hm(g.deshacerHasta)) + "</button>" : "") + "</td>" +
@@ -91,8 +110,8 @@
       '<div class="mccf-card"><div class="mcrc-top"><div><h1>' + e(o.numero) + '</h1><div class="mcrc-prov">' + e(o.proveedor || "—") + '</div><div class="mccf-sub">Fecha ' + e(f(o.fecha)) + (o.fecha_esperada ? " · esperada " + e(f(o.fecha_esperada)) : "") + "</div></div><div>" + pill(o.estado) + "</div></div></div>" +
       (d.bloqueado ? '<div class="mcoc-aviso" style="background:#f1edf8;border-radius:10px;padding:10px 12px;margin:0 0 10px;color:#4b3f72;font-size:.84rem">⏸️ ' + e(d.bloqueado) + "</div>" : "") +
       '<div class="mccf-card"><div class="sheet-scroll"><table class="mcrc-t"><thead><tr><th>Producto</th><th class="num">Pedido</th><th class="num">Ya recibido</th><th class="num">Pendiente</th><th>Llegó</th><th>Bodega</th><th></th></tr></thead><tbody>' + filas + "</tbody></table></div>" +
-      '<p class="note">Anota cuántas llegaron y pulsa Enter: aparece 🖨 con esa cantidad. Imprime, pega una etiqueta en cada unidad y toca «Etiquetas pegadas». Después marca Recibido.</p>' +
-      '<p class="err" id="rc-err"></p><div class="mcrc-acts"><span class="mccf-sub" id="rc-cuenta">' + (marcados ? marcados + " producto(s) marcados" : "Marca cada producto") + '</span>' + (d.bloqueado ? "" : '<button class="btn small" type="button" id="rc-ok"' + (marcados ? "" : " disabled") + ">Confirmar recepción</button>") + "</div></div>" +
+      '<p class="note">Anota cuántas llegaron y pulsa Enter: aparece 🖨 con esa cantidad. Imprime, pega una etiqueta en cada unidad y toca «Etiquetas pegadas · Recibir»: ese producto entra al stock en ese momento.</p>' +
+      '<p class="err" id="rc-err" role="alert"' + (K.err ? ' style="background:#fdf0ee;border:1.5px solid #C0392B;border-radius:10px;padding:10px 12px;font-weight:700"' : "") + ">" + (K.err ? "⚠️ " + e(K.err) : "") + "</p>" + '<div class="mcrc-acts"><span class="mccf-sub" id="rc-cuenta">' + (marcados ? marcados + " producto(s) marcados" : "Marca cada producto") + '</span>' + (d.bloqueado ? "" : '<button class="btn small" type="button" id="rc-ok"' + (marcados ? "" : " disabled") + ">Confirmar recepción</button>") + "</div></div>" +
       '<div class="mccf-card"><b>Recepciones de esta orden</b>' + (recs ? '<ul class="mcrc-log">' + recs + "</ul>" : '<p class="mccf-sub">Todavía ninguna</p>') + "</div>";
   }
   function mismoCodigo(a, b) {
@@ -162,12 +181,30 @@
       K.sel[id].impresa = true;
       pintar(main);
     }; });
-    main.querySelectorAll("[data-peg]").forEach(function (b) { b.onclick = function () {
+    // 04/12/2026 (Emilia t1087): «Etiquetas pegadas» = Recibido + se guarda YA en el servidor (stock, kardex y acta).
+    // Antes solo cambiaba la pantalla y, si nadie tocaba «Confirmar recepción», el ingreso nunca entraba.
+    main.querySelectorAll("[data-peg]").forEach(function (b) { b.onclick = async function () {
       var id = b.getAttribute("data-peg");
-      K.sel[id] = K.sel[id] || {};
-      K.sel[id].pegadas = true;
-      toast2("Etiquetas pegadas");
+      var g = (d.grupos || []).filter(function (x) { return x.producto_id === id; })[0];
+      if (!g) return;
+      var x = K.sel[id] = K.sel[id] || {};
+      var q = main.querySelector('[data-q="' + id + '"]');
+      if (q && !esPistola(q.value)) x.cantidad = q.value;
+      var cant = num(x.cantidad != null ? x.cantidad : g.pendiente);
+      if (!(cant > 0)) { x.errorLinea = "Anota cuántas llegaron"; pintar(main); return; }
+      var bsel = main.querySelector('[data-b="' + id + '"]');
+      x.accion = "recibido"; x.pegadas = true; x.guardando = true; x.errorLinea = ""; x.idem = x.idem || idem();
       pintar(main);
+      try {
+        var r = await A("rcp_recibir", { oc_id: d.oc.id, idem: x.idem, grupos: [{ producto_id: id, accion: "recibido", cantidad: cant, bodega_id: (bsel && bsel.value) || g.bodega_id }] });
+        delete K.sel[id]; K.err = "";
+        toast2((g.codigoSunsu || g.sku) + " +" + cant + " recibido" + (r.duplicado ? " (ya estaba guardado)" : r.recepcion ? " · " + r.recepcion : ""));
+        await cargar(d.oc.id); pintar(main);
+      } catch (err) {
+        x.guardando = false; x.errorLinea = err.message || String(err);
+        K.err = (g.codigoSunsu || g.sku) + ": " + x.errorLinea;
+        pintar(main);
+      }
     }; });
     main.querySelectorAll("[data-undo]").forEach(function (b) { b.onclick = async function () { try { await A("rcp_no_recibido_undo", { oc_id: d.oc.id, producto_id: b.getAttribute("data-undo") }); toast2("Deshecho: vuelve a quedar pendiente"); await cargar(d.oc.id); pintar(main); } catch (x) { toast2(x.message || x, true); } }; });
     main.querySelectorAll("[data-origen],[data-uso]").forEach(function (s) { s.onchange = async function () { var p = {}; if (s.hasAttribute("data-origen")) { p.producto_id = s.getAttribute("data-origen"); p.origen = s.value; } else { p.producto_id = s.getAttribute("data-uso"); p.uso = s.value; } try { await A("rcp_producto_attr", p); toast2("Producto actualizado"); await cargar(d.oc.id); pintar(main); } catch (x) { toast2(x.message || x, true); } }; });
@@ -182,8 +219,9 @@
       var rst = d.oc.tipo === "restock";
       if (no && !confirm(no + " producto(s) quedarán como No recibido (lo pendiente se anula)." + (rst ? "" : " Se puede deshacer durante 1 hora.") + " ¿Seguir?")) return;
       ok.disabled = true;
-      try { var r = await A("rcp_recibir", { oc_id: d.oc.id, grupos: G }); toast2((r.recepcion ? "Recepción " + r.recepcion + " registrada" : "Listo") + (r.acta ? " · acta " + r.acta + (rst ? " (se ve en la OC de consignación del periodo)" : " en la OC") : "")); K.sel = {}; await cargar(d.oc.id); pintar(main); if (window.MCRecepciones && window.MCRecepciones.trasRecibir) window.MCRecepciones.trasRecibir(main, d, r); }
-      catch (x) { ok.disabled = false; main.querySelector("#rc-err").textContent = x.message || x; }
+      K.idemOk = K.idemOk || idem();
+      try { var r = await A("rcp_recibir", { oc_id: d.oc.id, idem: K.idemOk, grupos: G }); K.idemOk = ""; K.err = ""; toast2((r.recepcion ? "Recepción " + r.recepcion + " registrada" : "Listo") + (r.acta ? " · acta " + r.acta + (rst ? " (se ve en la OC de consignación del periodo)" : " en la OC") : "")); K.sel = {}; await cargar(d.oc.id); pintar(main); if (window.MCRecepciones && window.MCRecepciones.trasRecibir) window.MCRecepciones.trasRecibir(main, d, r); }
+      catch (x) { ok.disabled = false; K.err = x.message || String(x); pintar(main); }
     };
   }
   async function cargar(id) { K.d = await A("rcp_get", { id: id }); }
@@ -191,7 +229,7 @@
     css();
     try {
       var sub = route.sub ? decodeURIComponent(route.sub) : "";
-      if (sub) { if (!K.d || K.d.oc.id !== sub) K.sel = {}; await cargar(sub); return detHtml(); }
+      if (sub) { if (!K.d || K.d.oc.id !== sub) { K.sel = {}; K.err = ""; K.idemOk = ""; } await cargar(sub); return detHtml(); }
       K.items = (await A("rcp_lista")).items || []; return listaHtml();
     } catch (x) { return '<p class="err">' + e(x.message || x) + '</p><button class="btn ghost small" type="button" data-go="#/m/recepciones">← Recepciones</button>'; }
   }

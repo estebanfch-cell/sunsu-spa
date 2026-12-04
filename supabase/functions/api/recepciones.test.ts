@@ -131,4 +131,21 @@ describe("recepciones (TK25)", () => {
     assert.doesNotMatch(sql, /set\s+codigo_barras/i);
     assert.match(sql, /cabina_inventario\.codigo_barras se deja igual/);
   });
+  it("04/12/2026: recibir una OC es idempotente con la misma clave y guarda el dueño", async () => {
+    const db = semilla();
+    const h = mk("2026-12-04T20:00:00Z");
+    const oc = await h(db, "cmpb_crear", { proveedor_id: "p1", lineas: [{ producto_id: "a", cantidad: 5 }] });
+    const stock = () => (db.tables.get("erp_movimientos") || []).filter((x) => x.producto_id === "a").reduce((a, x) => a + Number(x.delta), 0);
+    const r = await h(db, "rcp_recibir", { oc_id: oc.id, idem: "tap1", grupos: [{ producto_id: "a", accion: "recibido", cantidad: 2 }] });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal(stock(), 2);
+    const r2 = await h(db, "rcp_recibir", { oc_id: oc.id, idem: "tap1", grupos: [{ producto_id: "a", accion: "recibido", cantidad: 2 }] });
+    assert.equal(r2.ok, true); assert.equal(r2.duplicado, true);
+    assert.equal(stock(), 2, "el doble toque no suma dos veces");
+    assert.equal((db.tables.get("erp_recepciones") || []).length, 1);
+    const st = (db.tables.get("erp_stock") || []).find((x) => x.producto_id === "a");
+    assert.ok(["sunsu", "consignacion"].includes(String(st?.propietario)), "la recepción deja el dueño en erp_stock");
+    const r3 = await h(db, "rcp_recibir", { oc_id: oc.id, idem: "tap2", grupos: [{ producto_id: "a", accion: "recibido", cantidad: 3 }] });
+    assert.equal(r3.ok, true); assert.equal(stock(), 5);
+  });
 });

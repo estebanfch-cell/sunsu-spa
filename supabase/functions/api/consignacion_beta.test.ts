@@ -288,4 +288,31 @@ describe("precio de consignación (TK70)", () => {
     assert.equal(por["ML-001"].venta, 6);
     assert.equal(por["ML-001"].enSunsu, 6);
   });
+  it("04/12/2026: si falla a medias, el reintento con la misma clave completa el pedido sin duplicar stock", async () => {
+    const db = semilla27();
+    const r = await h(db, "cns_restock_guardar", { proveedor_id: "p1", desde: "2026-11-01", hasta: "2026-11-15", lineas: [{ producto_id: "a", cantidad: 5 }] });
+    const write0 = db.write.bind(db);
+    // Falla al guardar el pedido después de mover el stock → se deshace todo.
+    (db as unknown as { write: typeof db.write }).write = async (actor, table, op, match, row) => {
+      if (table === "beta_consig_restock") throw new Error("se cayó la conexión");
+      return await write0(actor, table, op, match, row);
+    };
+    const f = await h(db, "rcp_recibir", { oc_id: "rst:" + r.id, idem: "k1", grupos: [{ producto_id: "a", accion: "recibido", cantidad: 3 }] });
+    assert.match(String(f.error), /Vuelve a tocar el botón: no se duplica/);
+    (db as unknown as { write: typeof db.write }).write = write0;
+    const x = await h(db, "rcp_recibir", { oc_id: "rst:" + r.id, idem: "k1", grupos: [{ producto_id: "a", accion: "recibido", cantidad: 3 }] });
+    assert.equal(x.ok, true, JSON.stringify(x));
+    assert.equal(mov(db, "a", CONS), 3);
+    // Doble toque / reintento con la misma clave: no vuelve a sumar.
+    const y = await h(db, "rcp_recibir", { oc_id: "rst:" + r.id, idem: "k1", grupos: [{ producto_id: "a", accion: "recibido", cantidad: 3 }] });
+    assert.equal(y.ok, true); assert.equal(y.duplicado, true);
+    assert.equal(mov(db, "a", CONS), 3);
+    const st = (db.tables.get("erp_stock") || []).find((z) => z.producto_id === "a" && z.bodega_id === CONS);
+    assert.equal(Number(st?.cantidad), 3);
+    assert.equal(st?.propietario, "consignacion", "lo recibido de consignación queda con dueño");
+    const m = (db.tables.get("erp_movimientos") || []).find((z) => z.producto_id === "a" && z.bodega_id === CONS);
+    assert.equal(m?.legacy_ref, `rst:${r.id}:k1:a`);
+    const rst = (db.tables.get("beta_consig_restock") || []).find((z) => z.id === r.id);
+    assert.equal(((rst?.lineas as Record<string, unknown>[])[0]).recibido, 3);
+  });
 });
