@@ -2619,6 +2619,10 @@ async function api(accion, body = {}) {
   if (data && typeof data === "object") {
     if (res && res.status === 401) data.auth_error = true;
     if (res && res.status >= 500) { data.red = true; data.transitorio = true; }
+    // 04/12: un 546 (worker sin recursos) o cualquier error del gateway llega como {code,message} sin «error»: pasaba como respuesta buena y rompía pantallas (p.foto_data).
+    if (res && (res.status >= 500 || (!res.ok && res.status !== 401)) && !data.error && !Array.isArray(data) && (data.message || data.code || res.status >= 500)) {
+      data.error = "El servidor está ocupado. Inténtalo de nuevo en unos segundos."; data.red = true; data.transitorio = true;
+    }
   }
   if (data && data.requiere_aprobacion && !body.aprobar_negativo) {
     const ok = window.confirm(data.error || "El stock quedaría negativo. ¿Aprobar y dejar constancia de quién lo autorizó?");

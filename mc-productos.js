@@ -1071,7 +1071,7 @@
   }
   async function recargarFicha() {
     var d = await api("mcprod_get", { id: MC.cur.producto.id });
-    if (d && d.ok && d.producto) { var keep = MC.ch; MC.cur = d; MC.ch = keep; }
+    if (d && d.ok) { var keep = MC.ch; MC.cur = d; MC.ch = keep; }
     MC.escalas = null; MC.provs = null; MC.codigos = null; MC.listAt = 0;
     repintar();
   }
@@ -1315,7 +1315,7 @@
   }
   async function recargar() {
     var d = await api("mcprod_get", { id: MC.cur.producto.id });
-    if (d && d.ok && d.producto) { var keep = MC.ch; MC.cur = d; MC.ch = keep; MC.listAt = 0; }
+    if (d && d.ok) { var keep = MC.ch; MC.cur = d; MC.ch = keep; MC.listAt = 0; }
     repintar();
   }
   // Etiqueta para impresora de etiquetas (50 × 25 mm): barras, SKU, nombre corto y PVP opcional.
@@ -1354,11 +1354,7 @@
     if (window.MCAperturas && window.MCAperturas.aplicaReset) window.MCAperturas.aplicaReset();
     if (!MC.list) { try { await cargarLista(false); } catch (x) { /* el picker de presentaciones queda vacío */ } }
     var d = await api("mcprod_get", { id: id });
-    // 04/12/2026: una respuesta 546 ({code, message}) o sin «producto» no es éxito: antes rompía la ficha (foto_data).
-    if (!d || d.error || !d.ok || !d.producto) {
-      var msg = (d && d.error) || (d && (d.code != null || d.message) ? "El servidor no respondió bien (" + (d.code != null ? d.code : "error") + (d.message ? ": " + d.message : "") + ")" : "No se pudo cargar");
-      return '<p class="err" role="alert">' + e(msg) + '</p><button class="btn small" type="button" onclick="location.reload()">Reintentar</button> <button class="btn ghost small" type="button" data-go="#/m/productos">← Productos</button>';
-    }
+    if (!d || d.error || d.ok !== true || !d.producto) return '<p class="err">' + e((d && (d.error || d.message)) || "No se pudo cargar. Inténtalo de nuevo.") + '</p><button class="btn ghost small" type="button" data-go="#/m/productos">← Productos</button>';
     MC.cur = d; MC.admin = !!d.admin; MC.verCostos = !!d.verCostos; MC.puedeDescargar = !!d.puedeDescargar;
     return fichaHtml();
   }
@@ -1407,7 +1403,7 @@
       if (!r || r.error) { if (bt) { bt.disabled = false; bt.textContent = "Guardar"; } alert((r && r.error) || "No se pudo guardar"); return; }
       MC.listAt = 0;
       var d = await api("mcprod_get", { id: MC.cur.producto.id });
-      if (d && d.ok && d.producto) MC.cur = d;
+      if (d && d.ok) MC.cur = d;
     }
     MC.ch = {}; MC.ed = null; MC.motivo = "";
     if (typeof toast === "function") toast("✓ Guardado", "var(--green)");

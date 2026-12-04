@@ -65,7 +65,7 @@ describe("Recepciones: lo que se recibe siempre entra", () => {
   });
   it("la ficha de producto no se rompe con un 546", () => {
     const p = file("mc-productos.js");
-    assert.match(p, /if \(!d \|\| d\.error \|\| !d\.ok \|\| !d\.producto\)/);
+    assert.match(p, /if \(!d \|\| d\.error \|\| (?:!d\.ok|d\.ok !== true) \|\| !d\.producto\)/);
   });
   it("versión del SW y de la página iguales", () => {
     const sw = (file("sw.js").match(/const CACHE = "([^"]+)"/) || [])[1];
