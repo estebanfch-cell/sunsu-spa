@@ -629,7 +629,7 @@
   function lineasFiltradas() {
     var L = (C.sec && C.sec.lineas) || [], q = String(C.filtro || "").trim();
     if (!q) return L;
-    if (window.MCBuscar) return window.MCBuscar.filtrar(L, q, function (l) { return [[l.sku, l.skuVisible, l.codigo, l.codigoBarras].concat(l.barras || []), [l.nombre, l.marca, l.fromSub, l.sububicacion, l.subContada]]; });
+    if (window.MCBuscar) return window.MCBuscar.filtrar(L, q, function (l) { return [[l.sku, l.skuVisible, l.codigo, l.codigoBarras, l.codigoSunsu].concat(l.barras || []), [l.nombre, l.marca, l.fromSub, l.sububicacion, l.subContada]]; });
     var n = q.toLowerCase();
     return L.filter(function (l) { return (l.sku + " " + l.nombre + " " + (l.fromSub || "")).toLowerCase().indexOf(n) >= 0; });
   }
@@ -665,7 +665,7 @@
   function keysProd(p) {
     var pres = [].concat(p.presentaciones || p.subcodigos || []).map(function (x) { return typeof x === "string" ? x : (x && (x.sku || x.skuVisible || x.codigo || x.nombre)); });
     var antes = [].concat(p.skuAntes || []);
-    return [[p.sku, p.skuVisible, p.skuAlias, p.skuProveedor, p.codigoCabina, p.codigo_barras].concat(p.barras || []).concat(pres).concat(antes), [p.nombre, p.marca, p.categoria]];
+    return [[p.sku, p.skuVisible, p.skuAlias, p.skuProveedor, p.codigoCabina, p.codigo_barras, p.codigoSunsu].concat(p.barras || []).concat(pres).concat(antes), [p.nombre, p.marca, p.categoria]];
   }
   function yaEnConteo() {
     var ya = {};
@@ -964,6 +964,37 @@
       var btns = hits0 ? hits0.querySelectorAll("[data-cf-add]") : [];
       if (btns.length === 1) btns[0].click();
     };
+    if (!C.wedge) {
+      C.wedge = true;
+      var buf = "", last = 0;
+      document.addEventListener("keydown", function (ev) {
+        var box = document.getElementById("mccf-f");
+        if (!box || ev.target === box) return;
+        var tg = ev.target;
+        var enCampo = tg && (tg.tagName === "INPUT" || tg.tagName === "TEXTAREA" || tg.tagName === "SELECT" || tg.isContentEditable);
+        if (enCampo && !(tg.getAttribute && tg.getAttribute("data-cf-cant"))) return;
+        var now = Date.now();
+        if (now - last > 80) buf = "";
+        last = now;
+        if (ev.key === "Enter" && buf.length >= 4) {
+          var code = buf;
+          buf = "";
+          if (tg && tg.getAttribute && tg.getAttribute("data-cf-cant")) {
+            var cur = String(tg.value || "");
+            tg.value = cur.slice(-code.length) === code ? cur.slice(0, -code.length) : (cur === code ? "" : cur);
+            tg.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          box.value = code;
+          C.filtro = code;
+          box.focus();
+          box.dispatchEvent(new Event("input", { bubbles: true }));
+          box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+          ev.preventDefault();
+          return;
+        }
+        if (ev.key.length === 1) buf += ev.key;
+      });
+    }
     var hits = main.querySelector("#mccf-hits");
     if (hits) hits.onclick = async function (ev) {
       var b = ev.target.closest("[data-cf-add]"); if (!b) return;

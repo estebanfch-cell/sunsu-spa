@@ -164,6 +164,8 @@ describe("productos MineCore: adaptador api", () => {
     const items = r.items as Row[];
     assert.deepEqual(items.map((i) => i.sku), ["02", "ML-009"]);
     const ml = items.find((i) => i.sku === "ML-009")!;
+    assert.equal(ml.codigoSunsu, "SUNSU-ML-009");
+    assert.equal(items.find((i) => i.sku === "02")!.codigoSunsu, "");
     assert.equal(ml.tipo, "inventariable");
     assert.equal(ml.marca, "Dr.esthe");
     assert.equal((ml.porGrupo as Row).CABINA, 128);

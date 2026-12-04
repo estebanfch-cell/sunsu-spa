@@ -46,6 +46,8 @@ describe("🏷️ Códigos de barras", () => {
     assert.equal(r.ok, true); assert.equal(r.admin, true);
     assert.equal(r.sinCodigo, 2);
     assert.deepEqual((r.items as Row[]).find((i) => i.id === "p1")!.barras, ["8809937360834"]);
+    assert.equal((r.items as Row[]).find((i) => i.id === "p1")!.codigoSunsu, "SUNSU-HT-001");
+    assert.equal((r.items as Row[]).find((i) => i.id === "p2")!.codigoSunsu, "SUNSU-HT-002");
     assert.equal((await h("barras_generar_lote", "cos", { ids: ["p2"] })).error, "Solo un admin genera códigos");
     const g = await h("barras_generar_lote", "adm", { ids: ["p1", "p2", "p4"] });
     assert.deepEqual((g.hechos as Row[]).map((x) => x.codigo), ["2000000000022", "2000000000039"]);

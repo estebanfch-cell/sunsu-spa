@@ -435,7 +435,16 @@
     var pintar = function () { body.innerHTML = filasHtml(); if (head) head.innerHTML = cabeceraHtml(); if (cards) cards.innerHTML = cardsHtml(); syncFilt(); };
     pintar();
     var q = main.querySelector("#mcp-q");
-    if (q) q.addEventListener("input", function () { MC.f.q = q.value; pintar(); });
+    if (q) {
+      q.addEventListener("input", function () { MC.f.q = q.value; pintar(); });
+      q.addEventListener("keydown", function (ev) {
+        if (ev.key !== "Enter") return;
+        ev.preventDefault();
+        var ids = [], rows = main.querySelectorAll("[data-mcp-id]");
+        for (var i = 0; i < rows.length; i++) { var id = rows[i].getAttribute("data-mcp-id"); if (id && ids.indexOf(id) < 0) ids.push(id); }
+        if (ids.length === 1) go("#/m/productos/p/" + encodeURIComponent(ids[0]));
+      });
+    }
     ["bodega", "marca", "categoria", "estado", "activo"].forEach(function (k) {
       var s = main.querySelector("#mcp-f-" + k);
       if (s) s.addEventListener("change", function () { MC.f[k] = s.value; pintar(); });
@@ -1218,7 +1227,7 @@
     var q = String(MC.sideQ || "").trim().toLowerCase();
     var L = (MC.list || []).filter(function (x) { return !x.eliminado; });
     if (!q) return L;
-    return L.filter(function (x) { return [x.sku, x.skuVisible, x.nombre, x.marca].concat(x.barras || []).join(" ").toLowerCase().indexOf(q) >= 0; });
+    return L.filter(function (x) { return [x.sku, x.skuVisible, x.codigoSunsu, x.nombre, x.marca].concat(x.barras || []).join(" ").toLowerCase().indexOf(q) >= 0; });
   }
   function sideList() {
     var cur = MC.cur && MC.cur.producto ? MC.cur.producto.id : "", R = sideRows();

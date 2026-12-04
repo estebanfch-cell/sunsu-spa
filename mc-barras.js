@@ -38,7 +38,14 @@
       return [i.sku, i.skuVisible, i.nombre, i.marca].concat(i.barras).join(" ").toLowerCase().indexOf(q) >= 0;
     });
   }
-  function porCodigo(code) { var c = norm(code); return ((K.d && K.d.items) || []).filter(function (i) { return i.barras.indexOf(c) >= 0; }); }
+  function porCodigo(code) {
+    var c = norm(code);
+    var mismo = window.MCBuscar && window.MCBuscar.mismo;
+    return ((K.d && K.d.items) || []).filter(function (i) {
+      var codes = [i.sku, i.skuVisible, i.codigoSunsu].concat(i.barras || []);
+      return codes.some(function (b) { return mismo ? mismo(b, c) : norm(b) === c; });
+    });
+  }
   function htmlScan() {
     var s = K.scan; if (!s) return "";
     if (s.hits.length) return s.hits.map(function (i) {

@@ -15,6 +15,7 @@ import {
   autoMinimos, deducirDelNombre, faltantesDe, BOD_CONSIG,
 } from "./productos.ts";
 import { FLAG_PENDIENTE_CONTEO, skuInternoDe, skuVentaDe } from "./inventario_modelo.ts";
+import { codigoSunsuDe } from "./etiquetas.ts";
 import { consultar } from "./query.ts";
 
 /** Del diff del audit_log quita lo que no se muestra (miniatura base64, sellos de edición). */
@@ -179,6 +180,9 @@ function fila(p: Row, b: Base): Row {
     pendienteConteoTxt: p.beta_pendiente_conteo === true ? FLAG_PENDIENTE_CONTEO : "",
     beta_origen: s(p.beta_origen),
     bodega_origen_venta: s(p.bodega_origen_venta),
+    // Código Sunsu (SUNSU-HT-001) para la pistola y Migo. No entra en `barras`:
+    // ese arreglo sigue siendo el código de fábrica / EAN, que no se pisa.
+    codigoSunsu: tipo === "servicio" ? "" : codigoSunsuDe(p.sku, s(cat?.sku) || s(p.codigo_sunsu)),
     // Incluye el código de la hoja de cabina (cabina_inventario) si el producto aún no tiene uno propio.
     barras: [...new Set([s(p.codigo_barras).replace(/\.0$/, ""), ...arr(p.beta_codigos).map((x) => s((x as Row).codigo)), s(p.codigo_barras) || arr(p.beta_codigos).length ? "" : s(cab?.codigo_barras).replace(/\.0+$/, "")].filter(Boolean))],
   };

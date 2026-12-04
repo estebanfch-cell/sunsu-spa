@@ -10,14 +10,20 @@
     var qn = norm(q).trim();
     if (!qn) return 1;
     var qc = compacto(qn);
+    // La pistola manda SUNSU-HT-001; en pantalla el SKU suele ser HT-001. Los dos son el mismo código.
+    var qSin = qc.indexOf("sunsu") === 0 ? qc.slice(5) : "";
     var C = [].concat(codigos || []).filter(function (x) { return x != null && x !== ""; });
     var T = [].concat(textos || []).filter(function (x) { return x != null && x !== ""; });
     var best = 0;
     if (qc) C.forEach(function (c) {
       var cc = compacto(c), sinPref = cc.replace(/^sunsu/, "");
-      if (cc === qc || sinPref === qc) best = Math.max(best, 100);
-      else if (cc.indexOf(qc) === 0 || sinPref.indexOf(qc) === 0) best = Math.max(best, 80);
-      else if (cc.indexOf(qc) >= 0) best = Math.max(best, 60);
+      var qs = qSin && qSin !== qc ? [qc, qSin] : [qc];
+      qs.forEach(function (q) {
+        if (!q) return;
+        if (cc === q || sinPref === q) best = Math.max(best, 100);
+        else if (cc.indexOf(q) === 0 || sinPref.indexOf(q) === 0) best = Math.max(best, 80);
+        else if (cc.indexOf(q) >= 0 || sinPref.indexOf(q) >= 0) best = Math.max(best, 60);
+      });
     });
     if (best) return best;
     var hay = norm(C.concat(T).join(" "));
@@ -58,6 +64,15 @@
     return 0;
   }
   function coincide(q, codigos, textos) { return puntaje(q, codigos, textos) > 0; }
+  /** SUNSU-HT-001, HT-001 y un código de fábrica con «.0» de la hoja comparan igual. No reescribe nada. */
+  function mismo(a, b) {
+    function n(v) { return String(v == null ? "" : v).trim().toUpperCase().replace(/\.0+$/, "").replace(/\s+/g, ""); }
+    var x = n(a), y = n(b);
+    if (!x || !y) return false;
+    if (x === y) return true;
+    var sx = x.replace(/^SUNSU-/, ""), sy = y.replace(/^SUNSU-/, "");
+    return sx.length >= 4 && sx === sy;
+  }
   /** Filtra y ordena por puntaje (estable). f(item) → [codigos, textos]. */
   function filtrar(lista, q, f) {
     if (!norm(q).trim()) return (lista || []).slice();
@@ -127,5 +142,5 @@
   document.addEventListener("focusout", function (ev) { if (abierta && ev.target === abierta.inp) setTimeout(cerrar, 150); }, true);
   window.addEventListener("hashchange", cerrar);
 
-  window.MCBuscar = { norm: norm, compacto: compacto, puntaje: puntaje, coincide: coincide, filtrar: filtrar, partes: partes };
+  window.MCBuscar = { norm: norm, compacto: compacto, puntaje: puntaje, coincide: coincide, filtrar: filtrar, partes: partes, mismo: mismo };
 })();
