@@ -13,12 +13,12 @@ describe("TK180 el banner de actualización nunca se queda pegado", () => {
     const enHtml = (html.match(/window\.SUNSU_CACHE = "([^"]+)"/) || [])[1];
     assert.ok(enSw && enHtml);
     assert.equal(enHtml, enSw);
-assert.equal(enSw, "sunsu-2026-12-04-EDCANJE2");
+assert.equal(enSw, "sunsu-2026-12-04-EDCANJE3");
   });
   it("en la app nativa (TestFlight) no hay banner ni chequeo de SW", () => {
     assert.match(upd, /Capacitor\.isNativePlatform\(\)/);
     assert.match(upd, /if \(esNativa\(\)\) return;/);
-    assert.match(upd, /esNativa\(\) \|\| dismissed\(\) \|\| agotado\(\)/);
+    assert.match(upd, /esNativa\(\) \|\| agotado\(\)/); // DEV-64b: dismissed() se revisa después del automático al reabrir
   });
   it("Actualizar: SKIP_WAITING + espera controllerchange, segundo intento suelta SW y cachés, tope sin bucle", () => {
     assert.match(upd, /SKIP_WAITING/);

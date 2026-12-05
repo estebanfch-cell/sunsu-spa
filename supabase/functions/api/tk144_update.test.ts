@@ -29,7 +29,7 @@ describe("TK144 banner de actualización discreto", () => {
     assert.equal(ENGINE_HEADER, "X-Sunsu-Engine-Version");
     assert.match(SUNSU_ENGINE, /^sunsu-engine-2026-11-19-TK157$/);
     assert.match(sw, /event\.data\.type === "SKIP_WAITING"/);
-    assert.match(sw, /!self\.registration \|\| !self\.registration\.active/);
+    assert.match(sw, /\.then\(\(\) => self\.skipWaiting\(\)\)/); // DEV-64b: el SW nuevo toma el control al instalar
   });
 
   it("el banner es compacto, no recarga solo y Actualizar limpia cachés sin borrar la sesión", () => {

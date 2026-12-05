@@ -9308,7 +9308,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-04-EDCANJE2"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-04-EDCANJE3"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -9316,6 +9316,21 @@ window.SunsuUpdate = (function () {
   var localEngine = "";
   var remoteCache = "", remoteEngine = "";
   var TRY_KEY = "sunsu.upd.try";
+  /* DEV-64b (Emilia 2026-12-04, Andrea seguía con el JS viejo tras cerrar y abrir la app): al abrir o volver a la app,
+     si hay versión nueva se actualiza SOLA (sin banner que tocar), salvo que haya un formulario o cambios en curso. */
+  var reabiertoTs = Date.now();
+  function puedeRecargarSolo() {
+    try {
+      if (window._tkEdicion) return false;
+      if (/^#\/(doc\/ov|s\/ticket)/.test(String(location.hash || ""))) return false;
+      var a = document.activeElement;
+      if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return false;
+      if (document.querySelector("[data-dirty='1']")) return false;
+      if (window.MCProductos && typeof window.MCProductos.isDirty === "function" && window.MCProductos.isDirty()) return false;
+      if (window.MCMaestro && typeof window.MCMaestro.isDirty === "function" && window.MCMaestro.isDirty()) return false;
+    } catch (e) { return false; }
+    return true;
+  }
   /* TK180 (Emilia t790u): dentro de la app nativa (TestFlight/Capacitor) la web va empaquetada:
      no hay service worker ni versión nueva que bajar, así que el banner nunca se muestra ahí. */
   function esNativa() {
@@ -9346,7 +9361,9 @@ window.SunsuUpdate = (function () {
   function pintar() {
     var h = hay();
     if (!h) { if (remoteCache || remoteEngine) guardarIntento(null); ocultar(); return; }
-    if (esNativa() || dismissed() || agotado()) { ocultar(); return; }
+    if (esNativa() || agotado()) { ocultar(); return; }
+    if (!updating && Date.now() - reabiertoTs < 25000 && puedeRecargarSolo()) { reabiertoTs = 0; actualizar(); return; }
+    if (dismissed()) { ocultar(); return; }
     var t = leerIntento();
     if (t && t.n === 1 && t.t === (remoteCache + "|" + remoteEngine) && !updating) {
       /* Ya se tocó Actualizar y la recarga normal no alcanzó: limpieza total automática una sola vez. */
@@ -9451,6 +9468,7 @@ window.SunsuUpdate = (function () {
     var n = Date.now();
     if (n - lastFocus < FOCUS_MS) return;
     lastFocus = n;
+    reabiertoTs = n;
     revisarSw();
     try { if (navigator.serviceWorker) navigator.serviceWorker.getRegistration().then(function (r) { if (r) r.update(); }); } catch (e) {}
   }
@@ -9489,7 +9507,7 @@ window.SunsuUpdate.init();
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261204etq"></script>
 <script src="descuento_justif.js?v=20261120tk195"></script>
-<script src="beta-screens.js?v=20261202segwa"></script>
+<script src="beta-screens.js?v=20261204edcanje3"></script>
 <script src="mc-rol.js?v=20261126rolmod"></script>
 <script src="beta-inline.js?v=20261202soldet"></script>
 <script src="mc-productos.js?v=20261204stk1"></script>
