@@ -2103,6 +2103,8 @@ function _paqElegirSesionDe(origen,i,k){
   var tot=Number(p.total)||3, us=_paqUsadas(p), u=(p.usos||[])[k]||{};
   if(p.anulado||p.completo||us>=tot) return;
   if(u&&(u.usado||u.u||u.fecha||u.f)) return;
+  // DEV-64b: editando un canje que YA tiene su sesión marcada, elegir otra sesión la CAMBIA: se avisa antes (nunca por un toque suelto).
+  if(window._tkEdicion&&T._canjeYaMarcado&&!(T.paqPick&&T.paqConfirmado)&&typeof confirm==='function'&&!confirm('Este ticket ya tiene marcada la sesión '+(T.usoPaq||'')+'. ¿Seguro que quieres cambiarla por la sesión '+(Number(k)+1)+'/'+tot+'?')) return;
   if(origen==='busca'||origen==='sugerencias') _paqMarcarOtroCanje(p);
   var filaPick=(p.fila!=null&&String(p.fila)!=='')?p.fila:(p.id!=null?p.id:p.codigo);
   T._paqOmitirNuevo=false;

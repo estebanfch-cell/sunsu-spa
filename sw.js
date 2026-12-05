@@ -1,11 +1,11 @@
-const CACHE = "sunsu-2026-12-04-EDCANJE2";
+const CACHE = "sunsu-2026-12-04-EDCANJE3";
 const FILES = ["/", "/index.html", "/descuento_justif.js", "/beta-screens.js", "/mc-rol.js", "/beta-inline.js", "/mc-productos.js",
   "/mc-nav.js", "/mc-movil.js", "/mc-promociones.js", "/mc-proveedores.js", "/mc-permisos.js", "/mc-protocolos.js", "/mc-buscar.js", "/mc-conteo.js", "/mc-transferencias.js", "/mc-ajustes.js", "/mc-wa.js", "/mc-tickets.js", "/mc-maestro.js", "/mc-empleados.js", "/mc-edit.js", "/mc-paquetes.js", "/mc-aperturas.js", "/mc-acceso.js", "/mc-barras.js", "/mc-caja.js", "/mc-giftcards.js", "/mc-multas.js", "/mc-clientes.js", "/mc-clientes-dup.js", "/mc-docpdf.js", "/mc-compras.js", "/mc-recepciones.js", "/mc-etiquetas.js", "/mc-consignacion.js", "/mc-agenda.js", "/mc-staff-home.js", "/mc-aviso-tarde.js", "/mc-borradores.js", "/mc-portal.js", "/mc-portal-admin.js", "/mc-scan.js", "/vendor-zxing.js", "/vendor-qrcode.js", "/manifest.webmanifest", "/icon-beta.png", "/icon-beta.svg", "/icon-sunsu-64.png", "/icon-sunsu-180.png", "/icon-sunsu-192.png", "/icon-sunsu-512.png", "/assets/sunsu-logo-celeste.png"];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES)).then(() => {
-    if (!self.registration || !self.registration.active) return self.skipWaiting();
-  }));
+  /* DEV-64b (Emilia 2026-12-04): el SW nuevo toma el control YA (antes esperaba a que se cerraran todas las pestañas/PWA
+     y un teléfono con la app abierta seguía con el JS viejo). Es seguro: todo se pide a la red primero. */
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
@@ -58,7 +58,7 @@ self.addEventListener("fetch", (event) => {
   if (!betaAsset) return;
   const pedir = esApp && event.request.mode === "navigate"
     ? fetch(url.href, { cache: "no-cache", credentials: "same-origin" })
-    : fetch(event.request);
+    : fetch(event.request, { cache: "no-cache" }); /* DEV-64b: siempre revalidar (ETag/304): GitHub Pages manda max-age=600 y un JS nuevo con la misma URL quedaba 10 min viejo */
   event.respondWith(
     pedir
       .then((res) => {
