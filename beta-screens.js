@@ -7064,16 +7064,32 @@ function _histColorQuienPerfil(nombre){
    cosmetólogas) y también en «Ver como». En «Ver como» (solo lectura) se muestra pero no sube nada. */
 function _histPuedeCamara(){ return true; }
 function _histVistaLectura(){ try{ return !!(typeof state!=='undefined' && state && state.vista); }catch(e){ return false; } }
+/* DEV-71 (Emilia 2026-12-05): la cámara roja solo si realmente falta un comprobante de tarjeta/transferencia/DeUna.
+   Efectivo, canje $0 y pago directo no piden foto: el ícono se oculta (no queda rojo). Si ya hay foto, se ve verde.
+   Un pago mixto pide foto solo cuando alguna parte es tarjeta, transferencia o DeUna. */
+function _tkFormaPago(t){
+  var L=_tkLedOf(t)||{};
+  var f=L.forma||(t&&t.pagos_resumen&&t.pagos_resumen.forma)||'';
+  return String(f||'');
+}
+function _tkPideFotoVoucher(t){
+  var F=_tkPagosFaltanCard(t);
+  if(F&&F.length) return true;
+  if(typeof _tkFaltaVoucher==='function'&&_tkFaltaVoucher(t)) return true;
+  if(typeof _tkFotoTipo==='function'&&_tkFotoTipo(_tkFormaPago(t))) return true;
+  var pagos=(t&&t.pagos_resumen&&Array.isArray(t.pagos_resumen.pagos))?t.pagos_resumen.pagos:[];
+  for(var i=0;i<pagos.length;i++) if(typeof _tkFotoTipo==='function'&&_tkFotoTipo(pagos[i]&&pagos[i].metodo)) return true;
+  return false;
+}
 function _histCamHTML(t,i){
   if(!_histPuedeCamara()) return '';
   var F=_tkPagosFaltanCard(t);
   var L=_tkLedOf(t)||{};
-  var falta=F&&F.length;
+  var pide=_tkPideFotoVoucher(t);
   var ok=!!(L.fotoPago||t.fotoPago||t.tieneComprobante);
-  /* TK155: canje/cortesía $0.00 sin cobro → no hay voucher que tomar (sin alarma roja falsa). */
-  if(!ok&&!falta&&_histSinCobro(t)) return '';
-  var pid=falta&&F[0]&&F[0].id?String(F[0].id):'';
-  var listo=ok&&!falta;
+  if(!ok&&!pide) return '';
+  var pid=!ok&&F[0]&&F[0].id?String(F[0].id):'';
+  var listo=!!ok;
   var lab=listo?'Comprobante listo':'Tomar foto de voucher o transferencia';
   /* TK155 (t680u): sin capture → iOS ofrece Fototeca / Tomar foto / Seleccionar archivo. */
   if(_histVistaLectura()) return '<label class="mob-cam'+(listo?' ok':'')+'" title="'+_histEsc(lab)+' (vista de solo lectura)" aria-label="'+_histEsc(lab)+'" onclick="event.stopPropagation();event.preventDefault();if(typeof toast===\'function\')toast(\'Vista de solo lectura\')">'+CAM_ICON_SVG+'</label>';
