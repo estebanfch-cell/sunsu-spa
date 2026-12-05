@@ -208,10 +208,13 @@ async function lineasDe(ctx: Ctx, r: Row, cab: Row | undefined, cat: Row[]): Pro
 }
 async function lineasDe0(ctx: Ctx, r: Row, cab: Row | undefined, cat: Row[]): Promise<LineaTk[]> {
   const cort = cortesiasDe(r);
+  let rows: Row[] = [];
   if (cab && cab.lineas_beta === true) {
-    let rows: Row[] = [];
     try { rows = (await consultar(ctx.db, "beta_ticket_lineas", { filtros: [{ col: "ticket_clave", op: "eq", val: s(cab.clave) }] })).rows; }
     catch { rows = (await todas(ctx, "beta_ticket_lineas")).filter((l) => s(l.ticket_clave) === s(cab.clave)); }
+  }
+  // DEV-69: lineas_beta sin ninguna fila de línea no manda: el ticket se arma con lo que guardó (como antes de la bandera).
+  if (cab && cab.lineas_beta === true && rows.length) {
     return rows.sort((a, b0) => n(a.orden) - n(b0.orden))
       .map((l) => ({ id: s(l.id), tipo: s(l.tipo), sku: s(l.sku), nombre: s(l.nombre), cantidad: n(l.cantidad), precio_unit: n(l.precio_unit), descuento_tipo: s(l.descuento_tipo) || null, descuento_valor: n(l.descuento_valor), excluir_comision: l.excluir_comision === true, estimado: l.estimado === true, ...(s(l.tipo) === "facial" && !(n(l.precio_unit) > 0) && canjeFacial(r) ? { canje: true } : {}), ...(!(n(l.precio_unit) > 0) && cort.has(skuCode(s(l.sku))) ? { cortesia: true } : {}), ...(esDiferenciaMejora(l) ? { mejoraPaquete: true } : {}), promo: s(l.promo) || undefined, total_linea: n(l.total_linea) }));
   }
@@ -307,14 +310,19 @@ export async function nombresDeSku(ctx: Ctx, lineas: Row[]): Promise<Record<stri
   } catch { /* sin catálogo: la tarjeta usa el código */ }
   return out;
 }
+/** DEV-69: true si el ticket dice lineas_beta pero no tiene ninguna fila en beta_ticket_lineas. */
+export async function lineasBetaVacias(ctx: Ctx, cab: Row | undefined): Promise<boolean> {
+  if (!cab || cab.lineas_beta !== true) return false;
+  try {
+    return !(await consultar(ctx.db, "beta_ticket_lineas", { cols: ["id"], filtros: [{ col: "ticket_clave", op: "eq", val: s(cab.clave) }], limite: 1 })).rows.length;
+  } catch { return false; }
+}
 export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
   const so = leerSerie(r, "so_num"), clave = claveDe(r, so);
   const cab = await cabDe(ctx, clave);
-  const [promos, cat] = await Promise.all([
-    promosVigentes(ctx),
-    // Si las líneas ya están en la beta, no hace falta bajar el catálogo entero (el cliente lo pide en segundo plano).
-    (cab && cab.lineas_beta === true) ? Promise.resolve([] as Row[]) : catalogoTicket(ctx, ses),
-  ]);
+  const [promos, vacias] = await Promise.all([promosVigentes(ctx), lineasBetaVacias(ctx, cab)]);
+  // Si las líneas ya están en la beta, no hace falta bajar el catálogo entero (el cliente lo pide en segundo plano).
+  const cat = (cab && cab.lineas_beta === true && !vacias) ? [] as Row[] : await catalogoTicket(ctx, ses);
   const L = await lineasDe(ctx, r, cab, cat);
   const promo = cab && s(cab.promo_nombre) ? (promoDe(cab, promos) || { nombre: s(cab.promo_nombre), tipo: "$", valor: n(cab.promo_monto), codigos: [] }) : null;
   const calc = calcularTicket(L, { tipo: s(cab?.descuento_tipo) || null, valor: n(cab?.descuento_valor) }, promo);
@@ -362,11 +370,11 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
     lineas: calc.lineas, totales: { sumaLineas: calc.sumaLineas, promo: calc.promoMonto, descuento: calc.descuentoMonto, descuentoTotal: calc.descuentoTotal, subtotal: calc.subtotal, iva: calc.iva, total: calc.total },
     descuento: { tipo: s(cab?.descuento_tipo) || null, valor: n(cab?.descuento_valor) }, promo: promo ? promo.nombre : "",
     excluirCosmetologa: cab?.excluir_cosmetologa === true, excluirNota: s(cab?.excluir_nota), exclSistema,
-    editado: !!cab, lineasBeta: cab?.lineas_beta === true, historial: Array.isArray(cab?.historial) ? cab!.historial : [],
+    editado: !!cab, lineasBeta: cab?.lineas_beta === true && !vacias, historial: Array.isArray(cab?.historial) ? cab!.historial : [],
     documentos: [...docsDe(r), ...docsBeta(cab)],
     ...(((cab?.datos || {}) as Row).cruce_ticket ? { cruce_ticket: ((cab!.datos || {}) as Row).cruce_ticket } : {}),
     ...(Array.isArray(((cab?.datos || {}) as Row).abonos_recibidos) ? { abonos_recibidos: ((cab!.datos || {}) as Row).abonos_recibidos } : {}),
-    faltan: [...faltaDe(r, (cab?.datos || {}) as Row), ...(cab?.lineas_beta === true && ymdUtc(r.timestamp) >= FALTA_DESDE ? alertaCanje(r, calc.lineas as unknown as Row[], await paquetesDe(ctx.db, normCedula(s(r.id_3)), normNombre(s(r.nombre) + " " + s(r.apellido))).catch(() => []), !!parseGcCanje(r.gift_card) && !/^\s*SI\b/i.test(s(r.paquete))) : []), ...(avisoCobro ? [avisoCobro] : [])], promos, puedeEditar: admin && !anulado, puedeCancelar: admin && !anulado, puedePedir: !admin && !esVisor(ses.rol), soloLectura: esVisor(ses.rol),
+    faltan: [...faltaDe(r, (cab?.datos || {}) as Row), ...(cab?.lineas_beta === true && !vacias && ymdUtc(r.timestamp) >= FALTA_DESDE ? alertaCanje(r, calc.lineas as unknown as Row[], await paquetesDe(ctx.db, normCedula(s(r.id_3)), normNombre(s(r.nombre) + " " + s(r.apellido))).catch(() => []), !!parseGcCanje(r.gift_card) && !/^\s*SI\b/i.test(s(r.paquete))) : []), ...(avisoCobro ? [avisoCobro] : [])], promos, puedeEditar: admin && !anulado, puedeCancelar: admin && !anulado, puedePedir: !admin && !esVisor(ses.rol), soloLectura: esVisor(ses.rol),
     productosSistema: productQtys(r).length,
     ...(await extrasTicket(ctx, ses, r, cab, calc.total)),
     ...(await cuadreVista(ctx, r, calc.lineas as unknown as Row[], cab, ses, cat, promos)),
@@ -403,8 +411,9 @@ async function cuadreVista(ctx: Ctx, r: Row, lineas: Row[], cab: Row | undefined
       if (!h || h.borrado_at) continue;
       const claveH = claveDe(h, leerSerie(h, "so_num"));
       const cabH = await cabDe(ctx, claveH);
-      if (cabH && cabH.lineas_beta === true) {
-        const bl = (await consultar(ctx.db, "beta_ticket_lineas", { filtros: [{ col: "ticket_clave", op: "eq", val: claveH }], limite: 80 })).rows
+      const blRows = cabH && cabH.lineas_beta === true ? (await consultar(ctx.db, "beta_ticket_lineas", { filtros: [{ col: "ticket_clave", op: "eq", val: claveH }], limite: 80 })).rows : [];
+      if (cabH && cabH.lineas_beta === true && blRows.length) {
+        const bl = blRows
           .slice().sort((a, b0) => n(a.orden) - n(b0.orden))
           .map((l) => ({
             sku: s(l.sku), codigo: s(l.sku), producto: s(l.nombre), nombre: s(l.nombre), tipo: s(l.tipo),

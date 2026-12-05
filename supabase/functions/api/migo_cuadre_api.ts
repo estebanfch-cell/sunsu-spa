@@ -969,8 +969,17 @@ export async function ofrecerBorradorMigo(ctx: Ctx, p: Row): Promise<Row | null>
  */
 export async function lineasDeFacturaATicket(ctx: Ctx, actor: string, factura: string, ticket: Row): Promise<{ ok: boolean; total?: number; lineas?: number }> {
   const fac = facturaNorm(factura);
-  const vivo = facturasDeFilas(await todas(ctx, "beta_migo_facturas_vivo")).find((f) => f.factura === fac);
-  const b0 = (await todas(ctx, "beta_migo_borradores")).find((x) => s(x.factura) === fac);
+  // DEV-69: lecturas filtradas. Bajar facturas/borradores/tickets/líneas ENTEROS agotaba el CPU de la función (CPU Time exceeded)
+  // y mataba la escritura a medias: quedaba lineas_beta=true sin líneas.
+  const unaFila = async (tabla: string, col: string, val: string): Promise<Row[]> => {
+    try { return (await consultar(ctx.db, tabla, { filtros: [{ col, op: "eq", val }] })).rows; } catch { return []; }
+  };
+  let filasVivo = await unaFila("beta_migo_facturas_vivo", "factura", fac);
+  if (!filasVivo.length) filasVivo = await todas(ctx, "beta_migo_facturas_vivo");
+  const vivo = facturasDeFilas(filasVivo).find((f) => f.factura === fac);
+  let borr = await unaFila("beta_migo_borradores", "factura", fac);
+  if (!borr.length) borr = await todas(ctx, "beta_migo_borradores");
+  const b0 = borr.find((x) => s(x.factura) === fac);
   const fuente = (vivo && Array.isArray(vivo.lineas) && vivo.lineas.length ? vivo.lineas : (Array.isArray(b0?.lineas) ? b0!.lineas : [])) as Row[];
   if (!fuente.length) return { ok: false };
   const armado = lineasBorradorDeFactura(fuente, await catalogoBorradores(ctx), { descuento: n(vivo?.descuento ?? b0?.descuento), lineas: fuente });
@@ -980,21 +989,27 @@ export async function lineasDeFacturaATicket(ctx: Ctx, actor: string, factura: s
   const descCab = n(armado.descuento_cabecera_con);
   const total = armado.total;
   const subtotal = Math.round((total / 1.15) * 100) / 100;
-  const cab = (await todas(ctx, "beta_tickets")).find((c) => s(c.clave) === clave);
+  let cabs = await unaFila("beta_tickets", "clave", clave);
+  if (!cabs.length) cabs = (await todas(ctx, "beta_tickets")).filter((c) => s(c.clave) === clave);
+  const cab = cabs[0];
   const hist = [...(Array.isArray(cab?.historial) ? cab!.historial as Row[] : []), { fecha: now, actor, accion: "factura Migo", detalle: "líneas de la factura " + fac, total }].slice(-100);
   const fila: Row = {
     lineas_beta: true, subtotal, iva: Math.round((total - subtotal) * 100) / 100, total,
     descuento_tipo: descCab > 0.004 ? "$" : null, descuento_valor: descCab > 0.004 ? descCab : 0, descuento_monto: descCab, promo_nombre: null, promo_monto: 0,
     datos: { ...((cab?.datos || {}) as Row), factura: fac }, historial: hist, actualizado_por: actor, updated_at: now,
   };
-  if (cab) await ctx.db.write(actor, "beta_tickets", "update", { clave }, fila);
-  else await ctx.db.write(actor, "beta_tickets", "insert", {}, { clave, sheet_row: ticket.sheet_row ?? null, ...fila });
-  for (const l of await todas(ctx, "beta_ticket_lineas")) if (s(l.ticket_clave) === clave) await ctx.db.write(actor, "beta_ticket_lineas", "delete", { id: l.id }, null);
+  // DEV-69, atómico: 1) la cabecera existe y NO dice lineas_beta; 2) se escriben las líneas; 3) recién al final se prende lineas_beta con los totales.
+  // Si la función muere en medio (CPU, red), el ticket queda sin bandera y sigue contando con lo que guardó, nunca con «cero líneas».
+  if (cab) {
+    if (cab.lineas_beta === true) await ctx.db.write(actor, "beta_tickets", "update", { clave }, { lineas_beta: false, updated_at: now, actualizado_por: actor });
+  } else await ctx.db.write(actor, "beta_tickets", "insert", {}, { clave, sheet_row: ticket.sheet_row ?? null, datos: fila.datos, actualizado_por: actor, updated_at: now });
+  for (const l of await unaFila("beta_ticket_lineas", "ticket_clave", clave)) await ctx.db.write(actor, "beta_ticket_lineas", "delete", { id: l.id }, null);
   let i = 0;
   let cjLinea: Row | null = null;
   // TK112: si el ticket usa una sesión de paquete, su línea de canje en $0 va aunque las demás salgan de la factura.
   try {
-    const full = n(ticket.id) ? ((await todas(ctx, "tickets")).find((x) => n(x.id) === n(ticket.id)) || ticket) : ticket;
+    let full: Row = ticket;
+    if (n(ticket.id)) { const f1 = await unaFila("tickets", "id", String(n(ticket.id))); if (f1[0]) full = f1[0]; }
     const tk = { ...full, ...ticket, paquete: s(ticket.paquete) || s(full.paquete), facial_hecho: s(ticket.facial_hecho) || s(full.facial_hecho), timestamp: s(ticket.timestamp) || s(full.timestamp) };
     const paqs = await paquetesDe(ctx.db, normCedula(s(tk.id_3 || tk.cedula)), normNombre(s(tk.nombre) + " " + s(tk.apellido)));
     const cj = lineaCanjeFaltante(tk, lineasTicketDeBorrador(armado.lineas) as unknown as Row[], paqs);
@@ -1009,6 +1024,9 @@ export async function lineasDeFacturaATicket(ctx: Ctx, actor: string, factura: s
   for (const l of lineasT) {
     await ctx.db.write(actor, "beta_ticket_lineas", "insert", {}, { id: crypto.randomUUID(), ticket_clave: clave, orden: ++i, ...l });
   }
+  // Solo si se escribió al menos una línea se prende la bandera; si no, el ticket sigue como estaba (sin lineas_beta).
+  if (i > 0) await ctx.db.write(actor, "beta_tickets", "update", { clave }, fila);
+  else { await logSafe(ctx, actor, "MIGO LINEAS SIN ESCRIBIR", clave + " ← " + fac + " · sin líneas, no se activa lineas_beta"); return { ok: false }; }
   await logSafe(ctx, actor, "MIGO BORRADOR LINEAS", clave + " ← " + fac + " · " + armado.lineas.length + " líneas · $" + total.toFixed(2));
   // TK110: la venta de paquete de la factura crea su paquete si falta (idempotente).
   try { const pq = await asegurarPaquetesVenta(ctx, actor, ticket, lineasTicketDeBorrador(armado.lineas), fac); if (pq.length) await logSafe(ctx, actor, "PAQUETE VENTA", clave + " → " + pq.join(", ")); } catch { /* sin paquete no frena el ticket */ }

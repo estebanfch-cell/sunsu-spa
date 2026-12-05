@@ -267,6 +267,15 @@ function paquetesDeLineas(L: Row[], cab: Row, fecha?: string): PaqueteLinea[] {
   return out;
 }
 
+/** DEV-69: el respaldo «líneas sin extras/productos» rige desde el inicio del ciclo abierto (26-nov-2026); los cerrados no cambian. */
+export const RESPALDO_LINEAS_DESDE = "2026-11-26";
+
+/** DEV-69: ¿alguien editó las líneas a mano (tk_guardar / edición)? Las de la factura Migo y los comprobantes no cuentan. */
+export function lineasEditadasAMano(cab: Row | undefined): boolean {
+  const h = Array.isArray(cab?.historial) ? cab!.historial as Row[] : [];
+  return h.some((x) => { const a = s(x.accion).toLowerCase(); return !!a && a !== "factura migo" && a !== "documento"; });
+}
+
 /** Comisiones: aplica sobre el ticket del sistema las exclusiones y TODAS las líneas de la beta (varios faciales/paquetes). */
 export function overlayComision<T extends { productos: { sku: string; qty: number; ventaNeta?: number; compraComision?: number }[]; exclFacial: boolean; exclPaquete: boolean; exclProducto: boolean; exclExtras: boolean; extras?: string; facial?: string; pack3?: string; pack6?: string; netoPack?: number; netoPack6?: number; faciales?: FacialLinea[]; paquetes?: PaqueteLinea[] }>(t: T, cab: Row | undefined, lineas: Row[] | undefined): T {
   if (!cab) return t;
@@ -280,9 +289,20 @@ export function overlayComision<T extends { productos: { sku: string; qty: numbe
   const hayExtra = L.some((l) => s(l.tipo) === "extra");
   const hayFacial = L.some((l) => s(l.tipo) === "facial");
   const hayPaq = L.some((l) => s(l.tipo) === "paquete");
-  if (cab.lineas_beta === true) {
+  // DEV-69: lineas_beta=true SIN filas en beta_ticket_lineas (la escritura de líneas murió a medias) no manda:
+  // el ticket cuenta con lo que guardó (servicios_adicionales / productos), como si la bandera no existiera.
+  const modoLineas = cab.lineas_beta === true && L.length > 0;
+  if (modoLineas) {
     out.productos = productosDeLineas(L);
     out.extras = extrasDeLineas(L).join(" | ");
+    // Líneas sin ningún extra (o producto) pero el ticket sí los trae y nadie editó las líneas a mano: se respalda con lo guardado.
+    // Solo del ciclo abierto en adelante (DEV-69): un ciclo ya cerrado no se mueve.
+    const abierto = s((out as { fecha?: string }).fecha) >= RESPALDO_LINEAS_DESDE;
+    if (abierto && !hayExtra && !lineasEditadasAMano(cab)) {
+      const legado = mergeExtras(t.extras, L);
+      if (legado) { out.extras = legado; out.exclExtras = false; }
+    }
+    if (abierto && !hayProd && !lineasEditadasAMano(cab) && t.productos.length) out.productos = t.productos.slice();
   } else {
     const fuera = new Set(L.filter((l) => s(l.tipo) === "producto" && l.excluir_comision === true).map((l) => skuCode(s(l.sku))));
     let prods = fuera.size ? t.productos.filter((p) => !fuera.has(skuCode(p.sku))) : t.productos.slice();
