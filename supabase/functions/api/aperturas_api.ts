@@ -48,8 +48,7 @@ async function salidaDe(ctx: Ctx, prod: Row, destino: string, on: Set<string>, s
   const por = (c: string) => L.find((b) => s(b.codigo).toUpperCase() === c);
   const tipoBase = base ? s(por(base.codigo)?.tipo) : "";
   if (base && tipoBase === "cabina" && (st.get(base.id) || 0) > 0) return { ...base, consig: false };
-  const cons = L.find((b) => s(b.codigo).toUpperCase() === "CONSIGNACION" || s(b.tipo) === "consignacion");
-  if (cons && (st.get(s(cons.id)) || 0) > 0) return { id: s(cons.id), codigo: "CONSIGNACION", consig: true };
+  // DEV-74b (Emilia 07/12/2026): la consignación está dentro de la bodega Venta (ya no hay bodega aparte).
   const ven = por("VENTA");
   return ven ? { id: s(ven.id), codigo: "VENTA", consig: true } : base ? { ...base, consig: false } : null;
 }

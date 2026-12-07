@@ -16,6 +16,7 @@ import {
 } from "./productos.ts";
 import { FLAG_PENDIENTE_CONTEO, skuInternoDe, skuVentaDe } from "./inventario_modelo.ts";
 import { codigoSunsuDe } from "./etiquetas.ts";
+import { consigEfectiva, famsConsig } from "./consig_config.ts";
 import { consultar } from "./query.ts";
 
 /** Del diff del audit_log quita lo que no se muestra (miniatura base64, sellos de edición). */
@@ -64,6 +65,7 @@ interface Base {
   movs?: Map<string, Row[]>;
   salidas90?: Map<string, number>; aperturas90?: Map<string, number>; revision?: Map<string, unknown>;
   consigVendido?: Map<string, number>;
+  famsOn?: Set<string>;
 }
 
 async function cargarBase(ctx: Ctx, ses: Ses): Promise<Base> {
@@ -131,7 +133,9 @@ async function cargarBase(ctx: Ctx, ses: Ses): Promise<Base> {
     try { mv = (await consultar(ctx.db, "erp_movimientos", { cols: ["producto_id", "delta", "tipo"], filtros: [{ col: "bodega_id", op: "eq", val: BOD_CONSIG }] })).rows; } catch { mv = []; }
     for (const m of mv) if (s(m.tipo) === "venta" || s(m.tipo) === "anulacion") consigVendido.set(s(m.producto_id), (consigVendido.get(s(m.producto_id)) || 0) - n(m.delta));
   }
-  return { productos, catalogo, cabina, bodegas, stock, ventaLegacy, compraBase, minimos, antes, movs, salidas90, aperturas90, revision, consigVendido };
+  let famsOn: Set<string> | undefined;
+  try { famsOn = await famsConsig(ctx); } catch { famsOn = undefined; }
+  return { productos, catalogo, cabina, bodegas, stock, ventaLegacy, compraBase, minimos, antes, movs, salidas90, aperturas90, revision, consigVendido, famsOn };
 }
 
 function fila(p: Row, b: Base): Row {
@@ -167,6 +171,8 @@ function fila(p: Row, b: Base): Row {
     foto_thumb: s(p.foto_thumb), tieneFoto: !!s(p.foto_url),
     stock: tipo === "servicio" ? null : total,
     porGrupo: Object.fromEntries(stock.map((g) => [g.grupo, g.cantidad])),
+    // DEV-74b: dueño del stock en Venta. true = consignación (se paga al proveedor al venderse); false = propio de Sunsu.
+    consignacion: b.famsOn ? consigEfectiva(p, b.famsOn) : false,
     // TK27: de dónde sale lo que se muestra (hoja/sistema viejo o kardex), para el conteo inicial de consignación.
     stockFuente: { venta: b.ventaLegacy.has(code) ? "hoja" : "erp", cabina: cab ? "hoja" : "erp" },
     porSubCabina: Object.fromEntries((stock.find((g) => g.grupo === "CABINA")?.subs || []).map((x) => [x.codigo || "SIN", x.cantidad])),

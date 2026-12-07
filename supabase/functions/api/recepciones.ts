@@ -41,10 +41,11 @@ export function proveedorVisible(prov: Row | undefined, hoja: Row[] = [], skus: 
 }
 
 /** Bodega a la que entra lo recibido. Propio+Vendible → Venta; Insumo → Casa (o la cabina que se elija);
- *  Consignación (TK27) → bodega CONSIGNACION. Las máscaras que se venden desde Cabina siguen yendo a Cabina. */
+ *  Consignación → Venta con dueño consignación (DEV-74b: una sola bodega de Venta). Las máscaras que se venden desde Cabina siguen yendo a Cabina. */
 export function destinoDe(p: Row | undefined, on?: Set<string>): { bodega_id: string } {
   if (vendeDesdeCabina(p)) return { bodega_id: BOD_CABINA };
-  if (origenDe(p, on) === "consignacion") return { bodega_id: BOD_CONSIG };
+  // DEV-74b: consignación entra a Venta (una sola bodega); el dueño consignación va en el movimiento.
+  if (origenDe(p, on) === "consignacion") return { bodega_id: BOD_VENTA };
   return { bodega_id: usoDe(p) === "insumo" ? BOD_CASA : BOD_VENTA };
 }
 

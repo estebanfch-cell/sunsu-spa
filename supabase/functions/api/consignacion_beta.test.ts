@@ -44,8 +44,9 @@ describe("consignación en Compras (TK26)", () => {
     const c = await h(db, "cns_calc", { proveedor_id: "p1", anio: 2026, mes: 11, quincena: 1 });
     assert.equal(c.ok, true, JSON.stringify(c));
     assert.equal(c.desde, "2026-11-01");
-    assert.equal(c.stock[0].venta, 7, "fuera de la bodega Consignación hasta el conteo inicial");
-    assert.equal(c.stock[0].consignacion, 0);
+    // DEV-74b: una sola bodega Venta; lo que tiene un producto de consignación ahí ES consignación.
+    assert.equal(c.stock[0].consignacion, 7);
+    assert.equal(c.stock[0].venta, 0);
     const oc = await h(db, "cns_crear_oc", { proveedor_id: "p1", anio: 2026, mes: 11, quincena: 1 });
     assert.equal(c.fact.length, 1); assert.equal(c.fact[0].vendido, 2);
     assert.equal(oc.ok, true, JSON.stringify(oc));
@@ -58,7 +59,7 @@ describe("consignación en Compras (TK26)", () => {
     assert.ok(l.items.some((x: Record<string, unknown>) => x.id === "rst:" + r.id), "el restock aparece en Recepciones");
     assert.ok(!l.items.some((x: Record<string, unknown>) => x.id === oc.id), "la OC de consignación no se recibe");
     const d = await h(db, "rcp_get", { id: "rst:" + r.id });
-    assert.ok(d.bloqueado);
+    assert.equal(d.bloqueado, "", "DEV-74b: el restock entra a Venta, no necesita otra bodega");
   });
   it("al recibir una OC se genera el acta y el admin la firma", async () => {
     const db = semilla();
@@ -84,17 +85,19 @@ function semilla27() {
 const mov = (db: MemoryDb, pid: string, bod: string) => (db.tables.get("erp_movimientos") || []).filter((x) => x.producto_id === pid && x.bodega_id === bod).reduce((a, x) => a + Number(x.delta), 0);
 
 describe("bodega CONSIGNACION (TK27)", () => {
-  it("el restock (RST) se recibe en Recepciones y entra a CONSIGNACION, con acta", async () => {
+  it("el restock (RST) se recibe en Recepciones y entra a Venta con dueño consignación (DEV-74b), con acta", async () => {
     const db = semilla27();
     const c0 = Number((db.tables.get("erp_productos") || []).find((x) => x.id === "a")?.costo_promedio ?? 0);
     const r = await h(db, "cns_restock_guardar", { proveedor_id: "p1", desde: "2026-11-01", hasta: "2026-11-15", lineas: [{ producto_id: "a", cantidad: 5 }] });
     const d = await h(db, "rcp_get", { id: "rst:" + r.id });
     assert.equal(d.bloqueado, ""); assert.equal(d.oc.recibible, true);
-    assert.equal(d.grupos[0].bodega_id, CONS);
+    assert.equal(d.grupos[0].bodega_id, VEN);
     const x = await h(db, "rcp_recibir", { oc_id: "rst:" + r.id, grupos: [{ producto_id: "a", accion: "recibido", cantidad: 3 }] });
     assert.equal(x.ok, true, JSON.stringify(x));
     assert.equal(x.acta, "ACTA-2026-0001");
-    assert.equal(mov(db, "a", CONS), 3);
+    assert.equal(mov(db, "a", VEN), 3);
+    assert.equal(mov(db, "a", CONS), 0);
+    assert.ok((db.tables.get("erp_movimientos") || []).every((m) => m.propietario === "consignacion"));
     // TK74: un restock no trae costo; no debe bajar el costo promedio del producto.
     const pa = (db.tables.get("erp_productos") || []).find((x) => x.id === "a");
     assert.equal(Number(pa?.costo_promedio ?? 0), c0, "el costo promedio no cambia con un restock sin costo");
@@ -107,15 +110,16 @@ describe("bodega CONSIGNACION (TK27)", () => {
     const oc = await h(db, "cns_crear_oc", { proveedor_id: "p1", anio: 2026, mes: 11, quincena: 1 });
     assert.equal((await h(db, "cmpb_get", { id: oc.id })).oc.actas.length, 2);
   });
-  it("una OC normal de un producto en consignación entra a CONSIGNACION", async () => {
+  it("una OC normal de un producto en consignación entra a Venta con dueño consignación (DEV-74b)", async () => {
     const db = semilla27();
     const oc = await h(db, "cmpb_crear", { proveedor_id: "p1", lineas: [{ producto_id: "a", cantidad: 2 }] });
     const d = await h(db, "rcp_get", { id: oc.id });
-    assert.equal(d.grupos[0].bodega_id, CONS);
-    assert.ok(d.bodegas.some((b: Record<string, unknown>) => b.codigo === "CONSIGNACION"));
+    assert.equal(d.grupos[0].bodega_id, VEN);
+    assert.ok(!d.bodegas.some((b: Record<string, unknown>) => b.codigo === "CONSIGNACION"), "Consignación no se elige como bodega");
     await h(db, "rcp_recibir", { oc_id: oc.id, grupos: [{ producto_id: "a", accion: "recibido", cantidad: 2 }] });
-    assert.equal(mov(db, "a", CONS), 2);
-    assert.equal(mov(db, "a", VEN), 0);
+    assert.equal(mov(db, "a", CONS), 0);
+    assert.equal(mov(db, "a", VEN), 2);
+    assert.equal((db.tables.get("erp_movimientos") || []).find((m) => m.producto_id === "a")?.propietario, "consignacion");
   });
   it("la venta toma primero stock propio de Venta y, si falta, CONSIGNACION (sin dejarla negativa); la edición devuelve a donde salió", async () => {
     const db = semilla27();
@@ -140,7 +144,19 @@ describe("bodega CONSIGNACION (TK27)", () => {
     await runErp("stock_delta", { moves: [{ sku: "HT-001", bodega_id: VEN, delta: -1, tipo: "venta", ticket_ref: "T2" }] }, db2, "admin", new Date("2026-11-17T20:00:00Z"));
     assert.equal(mov(db2, "a", VEN), -1); assert.equal(mov(db2, "a", CONS), 0);
   });
-  it("conteo inicial: propone lo que está fuera y lo pasa a CONSIGNACION, registrado, sin pasar de lo que hay", async () => {
+  it("DEV-74b: ya no hay «conteo inicial» a otra bodega; la consignación está en Venta", async () => {
+    const db = semilla27();
+    const c = await h(db, "cns_conteo_inicial", { proveedor_id: "p1" });
+    assert.equal(c.ok, true, JSON.stringify(c));
+    assert.equal(c.items[0].consignacion, 7); assert.equal(c.items[0].venta, 0);
+    assert.match((await h(db, "cns_conteo_transferir", { proveedor_id: "p1", items: [{ producto_id: "a", desde: "VENTA", cantidad: 7 }] })).error, /Ya no hace falta/);
+    assert.equal(mov(db, "a", CONS), 0); assert.equal(mov(db, "a", VEN), 0);
+    const k = await h(db, "cns_calc", { proveedor_id: "p1", anio: 2026, mes: 11, quincena: 1 });
+    assert.equal(k.fact[0].vendido, 2);
+    assert.equal(k.items[0].stock, 7);
+    assert.equal(k.stockNota, "");
+  });
+  it.skip("(antes de DEV-74b) conteo inicial a la bodega CONSIGNACION", async () => {
     const db = semilla27();
     const c = await h(db, "cns_conteo_inicial", { proveedor_id: "p1" });
     assert.equal(c.ok, true, JSON.stringify(c));
@@ -244,8 +260,8 @@ describe("precio de consignación (TK70)", () => {
     assert.equal(c.totales.total, 891.8);
     assert.equal(c.ocLegacy.numero, "OC-2026-087");
     const st = (c.stock || []).find((x: { sku: string }) => x.sku === "ML-001");
-    assert.equal(st.consignacion, 0);
-    assert.equal(st.venta, 15);
+    assert.equal(st.consignacion, 15, "DEV-74b: ML-001 en Venta es de consignación");
+    assert.equal(st.venta, 0);
     assert.equal(st.enSunsu, 15);
     const blocked = await h(db, "cns_crear_oc", { proveedor_id: "at", anio: 2026, mes: 11, quincena: 1 });
     assert.match(String(blocked.error), /OC-2026-087/);
@@ -285,7 +301,7 @@ describe("precio de consignación (TK70)", () => {
     assert.equal(por["ML-011"].enSunsu, 5);
     assert.equal(por["ML-006"].consignacion, 5);
     assert.equal(por["ML-006"].enSunsu, 5);
-    assert.equal(por["ML-001"].venta, 6);
+    assert.equal(por["ML-001"].consignacion, 6, "DEV-74b: en Venta y de consignación");
     assert.equal(por["ML-001"].enSunsu, 6);
   });
   it("04/12/2026: si falla a medias, el reintento con la misma clave completa el pedido sin duplicar stock", async () => {
@@ -302,15 +318,15 @@ describe("precio de consignación (TK70)", () => {
     (db as unknown as { write: typeof db.write }).write = write0;
     const x = await h(db, "rcp_recibir", { oc_id: "rst:" + r.id, idem: "k1", grupos: [{ producto_id: "a", accion: "recibido", cantidad: 3 }] });
     assert.equal(x.ok, true, JSON.stringify(x));
-    assert.equal(mov(db, "a", CONS), 3);
+    assert.equal(mov(db, "a", VEN), 3);
     // Doble toque / reintento con la misma clave: no vuelve a sumar.
     const y = await h(db, "rcp_recibir", { oc_id: "rst:" + r.id, idem: "k1", grupos: [{ producto_id: "a", accion: "recibido", cantidad: 3 }] });
     assert.equal(y.ok, true); assert.equal(y.duplicado, true);
-    assert.equal(mov(db, "a", CONS), 3);
-    const st = (db.tables.get("erp_stock") || []).find((z) => z.producto_id === "a" && z.bodega_id === CONS);
-    assert.equal(Number(st?.cantidad), 3);
-    assert.equal(st?.propietario, "consignacion", "lo recibido de consignación queda con dueño");
-    const m = (db.tables.get("erp_movimientos") || []).find((z) => z.producto_id === "a" && z.bodega_id === CONS);
+    assert.equal(mov(db, "a", VEN), 3);
+    const st = (db.tables.get("erp_stock") || []).find((z) => z.producto_id === "a" && z.bodega_id === VEN);
+    assert.equal(Number(st?.cantidad), 10, "7 que había + 3 recibidas, todo en Venta");
+    const m = (db.tables.get("erp_movimientos") || []).find((z) => z.producto_id === "a" && z.bodega_id === VEN);
+    assert.equal(m?.propietario, "consignacion", "lo recibido de consignación queda con dueño");
     assert.equal(m?.legacy_ref, `rst:${r.id}:k1:a`);
     const rst = (db.tables.get("beta_consig_restock") || []).find((z) => z.id === r.id);
     assert.equal(((rst?.lineas as Record<string, unknown>[])[0]).recibido, 3);

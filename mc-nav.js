@@ -293,11 +293,12 @@
 
   // Bodegas con las etiquetas de Emilia (solo nombres; los ids no cambian).
   function lugares() {
-    var L = typeof lugaresVisibles === "function" ? lugaresVisibles() : [];
+    // DEV-74b (Emilia 07/12/2026): una sola bodega de Venta; la antigua bodega Consignación no se elige.
+    var L = (typeof lugaresVisibles === "function" ? lugaresVisibles() : []).filter(function (b) { return String(b.codigo || "").toUpperCase() !== "CONSIGNACION" && String(b.tipo || "") !== "consignacion"; });
     return L.map(function (b) {
       var c = String(b.codigo || "").toUpperCase(), t = String(b.tipo || "");
       var label = b.nombre || c;
-      if (c === "CONSIGNACION" || t === "consignacion") label = "Consignación";
+      if (c === "CONSIGNACION" || t === "consignacion") label = "Venta";
       else if (c === "VENTA" || t === "venta") label = "Venta";
       else if (c === "CASA" || t === "casa") label = "Bodega Oficina";
       else if (c === "CAB2" || /2$/.test(b.nombre || "") && t === "cabina") label = "Bodega Cabina · Cabina 2";

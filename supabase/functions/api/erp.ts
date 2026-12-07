@@ -20,6 +20,18 @@ export const BODEGA_CABINA_3 = "55555555-5555-4555-8555-555555555553";
 /** TK27: bodega de consignación aparte de Venta (20261117_beta_bodega_consignacion.sql). */
 export const BODEGA_CONSIGNACION = "66666666-6666-4666-8666-666666666666";
 
+/** DEV-74b (Emilia 07/12/2026): hay UNA sola bodega de Venta. Ahí están los productos de consignación
+ *  (HT, VK, ML, AS, PH…) y los propios (JN, SU, Bazar). Consignación es solo el dueño (propietario),
+ *  que sirve para pagar al proveedor. Todo movimiento que apunte a la bodega CONSIGNACION entra a Venta
+ *  con dueño consignación. */
+export function unaBodegaVenta<T extends { op?: string; bodega_id?: string; propietario?: string }>(steps: T[]): T[] {
+  // Solo lo que ENTRA (recepción, restock, devolución, transferencia). Si la antigua bodega todavía tuviera
+  // saldo, una salida explícita de ahí la puede vaciar; nunca se crea stock nuevo en ella.
+  return steps.map((st) => st && st.op === "move" && String(st.bodega_id || "") === BODEGA_CONSIGNACION && Number((st as { delta?: unknown }).delta) > 0
+    ? { ...st, bodega_id: BODEGA_VENTA, propietario: st.propietario || "consignacion" }
+    : st);
+}
+
 export function usoCompatible(uso: string, tipoBodega: string): boolean {
   if (tipoBodega === "casa" || tipoBodega === "ubicacion" || tipoBodega === "consignacion") return true;
   if (uso === "ambos") return tipoBodega === "cabina" || tipoBodega === "venta";
@@ -271,6 +283,7 @@ async function commitErpTx(db: Db, actor: string, op: string, steps: Step[], now
 }
 
 export async function applyPlan(db: Db, actor: string, steps: Step[], now = new Date().toISOString(), op = ""): Promise<Row> {
+  steps = unaBodegaVenta(steps as never[]) as Step[];
   const productos = await db.all("erp_productos");
   const bodegas = await db.all("erp_bodegas");
   const stock0 = await db.all("erp_stock");
@@ -843,8 +856,8 @@ export async function runErp(op: string, body: Row, db: Db, actor: string, now =
       if (vendeDesdeCabina(p)) bodegaId = String(cabina?.id || BODEGA_CABINA);
       if (!vendeDesdeCabina(p) && !bodegaId && s(p.uso) === "cabina") bodegaId = String(cabina?.id || "");
       if (!vendeDesdeCabina(p) && !bodegaId && s(p.uso) === "venta") bodegaId = String(venta?.id || "");
-      // t974u: consignación no entra a Venta, aunque la línea o el cliente manden VENTA.
-      if (consigEfectiva(p, famsOn) && bod.get(BODEGA_CONSIGNACION)) bodegaId = BODEGA_CONSIGNACION;
+      // DEV-74b: consignación entra a Venta (una sola bodega); el dueño consignación va en el movimiento.
+      if (bodegaId === BODEGA_CONSIGNACION || (consigEfectiva(p, famsOn) && !vendeDesdeCabina(p))) bodegaId = String(venta?.id || BODEGA_VENTA);
       if (!bodegaId) return { error: `Elige bodega para ${s(p.sku)} (uso ambos)` };
       const b = bod.get(bodegaId);
       if (!b) return { error: "Bodega no existe" };

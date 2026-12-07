@@ -41,8 +41,8 @@ function delta(db: MemoryDb, pid: string, bod: string) {
   return (db.tables.get("erp_movimientos") || []).filter((x) => x.producto_id === pid && x.bodega_id === bod).reduce((a, x) => a + Number(x.delta), 0);
 }
 
-describe("t974u consignación no entra a Venta", () => {
-  it("rcp_recibir ignora bodega Venta que mande el cliente y postea en CONSIGNACION", async () => {
+describe("DEV-74b una sola bodega Venta (antes t974u)", () => {
+  it("rcp_recibir: consignación y propio entran a Venta; nada a la bodega CONSIGNACION; el dueño va en el movimiento", async () => {
     const db = semilla();
     const h = mk("2026-11-26T20:00:00Z");
     const oc = await h(db, "cmpb_crear", { proveedor_id: "p1", lineas: [{ producto_id: "ht", cantidad: 10 }, { producto_id: "vk", cantidad: 5 }, { producto_id: "su", cantidad: 3 }] });
@@ -56,22 +56,27 @@ describe("t974u consignación no entra a Venta", () => {
       ],
     });
     assert.equal(r.ok, true, JSON.stringify(r));
-    assert.equal(delta(db, "ht", BOD_CONSIG), 10);
-    assert.equal(delta(db, "ht", BOD_VENTA), 0);
-    assert.equal(delta(db, "vk", BOD_CONSIG), 5);
-    assert.equal(delta(db, "vk", BOD_VENTA), 0);
+    assert.equal(delta(db, "ht", BOD_CONSIG), 0);
+    assert.equal(delta(db, "ht", BOD_VENTA), 10);
+    assert.equal(delta(db, "vk", BOD_CONSIG), 0);
+    assert.equal(delta(db, "vk", BOD_VENTA), 5);
     assert.equal(delta(db, "su", BOD_VENTA), 3);
     assert.equal(delta(db, "su", BOD_CONSIG), 0);
+    const dueno = (pid: string) => (db.tables.get("erp_movimientos") || []).find((m) => m.producto_id === pid && Number(m.delta) > 0)?.propietario;
+    assert.equal(dueno("ht"), "consignacion");
+    assert.equal(dueno("vk"), "consignacion");
+    assert.equal(dueno("su"), "sunsu");
   });
 
-  it("oc_recibir fuerza CONSIGNACION aunque la línea de OC diga Venta", async () => {
+  it("oc_recibir: consignación entra a Venta con dueño consignación, aunque la línea diga CONSIGNACION", async () => {
     const db = semilla();
     const now = new Date("2026-11-26T20:00:00Z");
     await db.write("admin", "erp_oc", "insert", {}, { id: "oc1", numero: "OC-T974", proveedor_id: "p1", estado: "abierta", flujo: "Enviada", fecha: "2026-11-26" });
-    await db.write("admin", "erp_oc_lineas", "insert", {}, { id: "l1", oc_id: "oc1", producto_id: "ht", cantidad: 4, recibido: 0, no_recibido: 0, precio: 10, bodega_id: BOD_VENTA });
-    const out = await runErp("oc_recibir", { oc_id: "oc1", lineas: [{ oc_linea_id: "l1", cantidad: 4, bodega_id: BOD_VENTA }] }, db, "admin", now);
+    await db.write("admin", "erp_oc_lineas", "insert", {}, { id: "l1", oc_id: "oc1", producto_id: "ht", cantidad: 4, recibido: 0, no_recibido: 0, precio: 10, bodega_id: BOD_CONSIG });
+    const out = await runErp("oc_recibir", { oc_id: "oc1", lineas: [{ oc_linea_id: "l1", cantidad: 4, bodega_id: BOD_CONSIG }] }, db, "admin", now);
     assert.equal((out as Row).ok, true, JSON.stringify(out));
-    assert.equal(delta(db, "ht", BOD_CONSIG), 4);
-    assert.equal(delta(db, "ht", BOD_VENTA), 0);
+    assert.equal(delta(db, "ht", BOD_CONSIG), 0);
+    assert.equal(delta(db, "ht", BOD_VENTA), 4);
+    assert.equal((db.tables.get("erp_movimientos") || []).find((m) => m.producto_id === "ht")?.propietario, "consignacion");
   });
 });

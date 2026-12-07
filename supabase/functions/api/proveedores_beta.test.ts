@@ -49,7 +49,7 @@ describe("🏭 proveedores · 🤝 consignación (TK34)", () => {
     assert.equal(origenDe({ sku: "VK-001" }, on), "propio");
     assert.equal(origenDe({ sku: "VK-001" }, new Set(["HT", "VK"])), "consignacion");
     assert.equal(origenDe({ sku: "ML-010" }, new Set(["ML"])), "propio"); // máscara que se vende desde Cabina
-    assert.equal(destinoDe({ sku: "HT-001" }, on).bodega_id, BOD_CONSIG);
+    assert.equal(destinoDe({ sku: "HT-001" }, on).bodega_id, BOD_VENTA, "DEV-74b: consignación entra a Venta (solo cambia el dueño)");
     assert.equal(destinoDe({ sku: "HT-001", beta_origen: "propio" }, on).bodega_id, BOD_VENTA);
     assert.equal(origenDe({ sku: "HT-001" }), "consignacion"); // sin lista: como antes
   });

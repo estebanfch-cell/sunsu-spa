@@ -95,6 +95,7 @@ export function bodegaDeLinea(l: Row, c: Row): string {
 }
 /** Etiqueta visible: Consignación si el proveedor está ON y el producto no está apagado (área Proveedores). */
 export function origenConteo(p: Row | undefined, on: Set<string>): { origen: string; origenNombre: string } {
+  // DEV-74b: una sola bodega de Venta; cada línea dice de quién es (consignación del proveedor o propio), como en Proveedores.
   if (p && consigEfectiva(p, on)) return { origen: "consignacion", origenNombre: "Consignación" };
   return { origen: "propio", origenNombre: "Propio/Nuestro" };
 }

@@ -8,7 +8,7 @@ import "./tickets_beta_api.ts";
 import "./tickets_cancelar_api.ts";
 import { lineasDeFacturaATicket } from "./migo_cuadre_api.ts";
 import { BODEGA_CABINA, BODEGA_CONSIGNACION, BODEGA_VENTA } from "./erp.ts";
-import { CORTE_STOCK_TICKETS, despuesDelCorte, destinoVenta, planStockTicket, qtyProductos, sincronizarStockTicket } from "./stock_ticket.ts";
+import { BODEGA_DE, CORTE_STOCK_TICKETS, despuesDelCorte, destinoVenta, planStockTicket, qtyProductos, sincronizarStockTicket } from "./stock_ticket.ts";
 import type { Row } from "./domain.ts";
 
 const P: Row[] = [
@@ -44,7 +44,7 @@ const NOW = new Date("2026-12-07T17:00:00Z");
 const TK_POST = { id: 9001, beta_num: "TK-20261207-1", so_num: "TK-SO-9001", timestamp: "2026-12-07 11:00:00+00", orig: { beta: true } };
 
 describe("DEV-74 destino de la venta", () => {
-  it("consignación → CONSIGNACION; propio → VENTA; uso cabina y máscaras ML-009 → CABINA; producto apagado «propio» → VENTA", () => {
+  it("consignación → CONSIGNACION (dueño; misma bodega Venta, DEV-74b); propio → VENTA; uso cabina y máscaras ML-009 → CABINA; producto apagado «propio» → VENTA", () => {
     const m = prodMap();
     assert.equal(destinoVenta(m.get("VK-012")!, ON), "CONSIGNACION");
     assert.equal(destinoVenta(m.get("HT-006")!, ON), "CONSIGNACION", "todo HT es consignación");
@@ -54,6 +54,7 @@ describe("DEV-74 destino de la venta", () => {
     assert.equal(destinoVenta(m.get("INV-002")!, ON), "CABINA", "uso cabina también descuenta");
     assert.equal(destinoVenta(m.get("ML-009")!, ON), "CABINA");
     assert.equal(destinoVenta(m.get("ML-001")!, ON), "VENTA");
+    assert.equal(BODEGA_DE.CONSIGNACION, BODEGA_VENTA, "DEV-74b: consignación y propio salen de la misma bodega Venta");
   });
   it("corte del conteo 04/12 18:45 (reloj de pared)", () => {
     assert.equal(CORTE_STOCK_TICKETS, "2026-12-04T18:45:00");
@@ -67,47 +68,48 @@ describe("DEV-74 destino de la venta", () => {
     const plan = planStockTicket({ ref: "R", quiere, base: "kardex", movs, prods: prodMap(), famsOn: ON });
     assert.equal(plan.length, 2);
     const vk = plan.find((m) => m.producto_id === "vk12")!;
-    assert.equal(vk.delta, -1); assert.equal(vk.bodega_id, BODEGA_CONSIGNACION); assert.equal(vk.propietario, "consignacion");
+    assert.equal(vk.delta, -1); assert.equal(vk.bodega_id, BODEGA_VENTA, "DEV-74b: una sola bodega Venta"); assert.equal(vk.propietario, "consignacion");
     const su = plan.find((m) => m.producto_id === "su9")!;
     assert.equal(su.delta, -1); assert.equal(su.bodega_id, BODEGA_VENTA); assert.equal(su.propietario, "sunsu");
     const dev = planStockTicket({ ref: "R", quiere: new Map(), base: "kardex", movs, prods: prodMap(), famsOn: ON });
-    assert.deepEqual(dev.map((m) => [m.producto_id, m.bodega_id, m.delta, m.tipo]), [["vk12", BODEGA_CONSIGNACION, 1, "anulacion"]]);
+    // Lo que salió de la antigua bodega Consignación vuelve a Venta, con dueño consignación.
+    assert.deepEqual(dev.map((m) => [m.producto_id, m.bodega_id, m.delta, m.tipo, m.propietario]), [["vk12", BODEGA_VENTA, 1, "anulacion", "consignacion"]]);
   });
 });
 
 describe("DEV-74 sincronizarStockTicket (kardex en memoria)", () => {
-  it("alta: consignación sale de Consignación, cabina de Cabina; repetir no descuenta otra vez", async () => {
+  it("alta: consignación sale de Venta con dueño consignación, cabina de Cabina; repetir no descuenta otra vez", async () => {
     const db = db0([
-      { producto_id: "vk12", bodega_id: BODEGA_CONSIGNACION, sububicacion: "", lote: "", cantidad: 5, propietario: "consignacion" },
+      { producto_id: "vk12", bodega_id: BODEGA_VENTA, sububicacion: "", lote: "", cantidad: 5, propietario: "consignacion" },
       { producto_id: "inv2", bodega_id: BODEGA_CABINA, sububicacion: "", lote: "", cantidad: 23, propietario: "sunsu" },
     ]);
     const tk = { ...TK_POST, orig: { beta: true, "VK-012": 1, "INV-002": 3 } };
     const m1 = await sincronizarStockTicket(db, "test", tk, NOW);
     assert.equal(m1.length, 2);
-    assert.equal(stockDe(db, "vk12", BODEGA_CONSIGNACION), 4);
-    assert.equal(stockDe(db, "vk12", BODEGA_VENTA), 0, "nada en Venta");
+    assert.equal(stockDe(db, "vk12", BODEGA_VENTA), 4);
+    assert.equal(stockDe(db, "vk12", BODEGA_CONSIGNACION), 0, "DEV-74b: nada en la antigua bodega Consignación");
     assert.equal(stockDe(db, "inv2", BODEGA_CABINA), 20);
     const m2 = await sincronizarStockTicket(db, "test", tk, NOW);
     assert.equal(m2.length, 0, "idempotente");
-    assert.equal(stockDe(db, "vk12", BODEGA_CONSIGNACION), 4);
+    assert.equal(stockDe(db, "vk12", BODEGA_VENTA), 4);
     assert.equal(movsDe(db, "TK-20261207-1").find((m) => m.producto_id === "vk12")!.propietario, "consignacion");
   });
   it("edición: 1 → 3 descuenta 2; 3 → 1 devuelve 2 a la misma bodega", async () => {
-    const db = db0([{ producto_id: "as9", bodega_id: BODEGA_CONSIGNACION, sububicacion: "", lote: "", cantidad: 5, propietario: "consignacion" }]);
+    const db = db0([{ producto_id: "as9", bodega_id: BODEGA_VENTA, sububicacion: "", lote: "", cantidad: 5, propietario: "consignacion" }]);
     await sincronizarStockTicket(db, "t", TK_POST, NOW, { despues: [{ tipo: "producto", sku: "AS-009", cantidad: 1 }] });
-    assert.equal(stockDe(db, "as9", BODEGA_CONSIGNACION), 4);
+    assert.equal(stockDe(db, "as9", BODEGA_VENTA), 4);
     await sincronizarStockTicket(db, "t", TK_POST, NOW, { despues: [{ tipo: "producto", sku: "AS-009", cantidad: 3 }], antes: [{ tipo: "producto", sku: "AS-009", cantidad: 1 }] });
-    assert.equal(stockDe(db, "as9", BODEGA_CONSIGNACION), 2);
+    assert.equal(stockDe(db, "as9", BODEGA_VENTA), 2);
     await sincronizarStockTicket(db, "t", TK_POST, NOW, { despues: [{ tipo: "producto", sku: "AS-009", cantidad: 1 }], antes: [{ tipo: "producto", sku: "AS-009", cantidad: 3 }] });
-    assert.equal(stockDe(db, "as9", BODEGA_CONSIGNACION), 4);
+    assert.equal(stockDe(db, "as9", BODEGA_VENTA), 4);
     await sincronizarStockTicket(db, "t", TK_POST, NOW, { despues: [{ tipo: "producto", sku: "AS-009", cantidad: 1 }] });
-    assert.equal(stockDe(db, "as9", BODEGA_CONSIGNACION), 4, "volver a guardar igual no mueve");
+    assert.equal(stockDe(db, "as9", BODEGA_VENTA), 4, "volver a guardar igual no mueve");
   });
   it("si una llamada anterior falló, la siguiente completa la venta (TK-SO-2106)", async () => {
-    const db = db0([{ producto_id: "vk12", bodega_id: BODEGA_CONSIGNACION, sububicacion: "", lote: "", cantidad: 5, propietario: "consignacion" }]);
+    const db = db0([{ producto_id: "vk12", bodega_id: BODEGA_VENTA, sububicacion: "", lote: "", cantidad: 5, propietario: "consignacion" }]);
     // El alta no tenía productos (vienen de la factura) y la factura escribió las líneas sin mover stock.
     await sincronizarStockTicket(db, "t", TK_POST, NOW, { despues: [{ tipo: "producto", sku: "VK-012", cantidad: 1 }] });
-    assert.equal(stockDe(db, "vk12", BODEGA_CONSIGNACION), 4);
+    assert.equal(stockDe(db, "vk12", BODEGA_VENTA), 4);
   });
   it("ticket anterior al conteo: no re-descuenta huecos viejos, solo el cambio de esta edición", async () => {
     const db = db0([{ producto_id: "su9", bodega_id: BODEGA_VENTA, sububicacion: "", lote: "", cantidad: 13, propietario: "sunsu" }]);
@@ -119,19 +121,19 @@ describe("DEV-74 sincronizarStockTicket (kardex en memoria)", () => {
     assert.equal(stockDe(db, "su9", BODEGA_VENTA), 12);
   });
   it("ticket cancelado devuelve lo que sacó", async () => {
-    const db = db0([{ producto_id: "vk12", bodega_id: BODEGA_CONSIGNACION, sububicacion: "", lote: "", cantidad: 5, propietario: "consignacion" }]);
+    const db = db0([{ producto_id: "vk12", bodega_id: BODEGA_VENTA, sububicacion: "", lote: "", cantidad: 5, propietario: "consignacion" }]);
     await sincronizarStockTicket(db, "t", { ...TK_POST, orig: { beta: true, "VK-012": 2 } }, NOW);
-    assert.equal(stockDe(db, "vk12", BODEGA_CONSIGNACION), 3);
+    assert.equal(stockDe(db, "vk12", BODEGA_VENTA), 3);
     await sincronizarStockTicket(db, "t", { ...TK_POST, orig: { beta: true, "VK-012": 2, anulado: true } }, NOW);
-    assert.equal(stockDe(db, "vk12", BODEGA_CONSIGNACION), 5);
+    assert.equal(stockDe(db, "vk12", BODEGA_VENTA), 5);
   });
 });
 
 describe("DEV-74 líneas de la factura Migo descuentan stock", () => {
-  it("asociar la factura con productos (AS-009, VK-012) descuenta de Consignación, una sola vez", async () => {
+  it("asociar la factura con productos (AS-009, VK-012) descuenta de Venta (dueño consignación), una sola vez", async () => {
     const db = db0([
-      { producto_id: "vk12", bodega_id: BODEGA_CONSIGNACION, sububicacion: "", lote: "", cantidad: 5, propietario: "consignacion" },
-      { producto_id: "as9", bodega_id: BODEGA_CONSIGNACION, sububicacion: "", lote: "", cantidad: 5, propietario: "consignacion" },
+      { producto_id: "vk12", bodega_id: BODEGA_VENTA, sububicacion: "", lote: "", cantidad: 5, propietario: "consignacion" },
+      { producto_id: "as9", bodega_id: BODEGA_VENTA, sububicacion: "", lote: "", cantidad: 5, propietario: "consignacion" },
     ]);
     db.tables.set("tickets", [{ ...TK_POST, id: 646397, so_num: "TK-SO-2106", beta_num: "TK-20261205-1751", timestamp: "2026-12-05 15:23:34+00" }]);
     db.tables.set("beta_migo_facturas_vivo", [{ factura: "001-001-000003104", seq: 3104, fecha: "2026-12-05", total: 73.17, lineas: [
@@ -149,25 +151,26 @@ describe("DEV-74 líneas de la factura Migo descuentan stock", () => {
     assert.equal(r.ok, true);
     const prods = (db.tables.get("beta_ticket_lineas") || []).filter((l) => l.tipo === "producto").map((l) => l.sku).sort();
     assert.deepEqual(prods, ["AS-009", "VK-012"]);
-    assert.equal(stockDe(db, "vk12", BODEGA_CONSIGNACION), 4);
-    assert.equal(stockDe(db, "as9", BODEGA_CONSIGNACION), 4);
+    assert.equal(stockDe(db, "vk12", BODEGA_VENTA), 4);
+    assert.equal(stockDe(db, "as9", BODEGA_VENTA), 4);
     await lineasDeFacturaATicket(ctx, "test", "001-001-000003104", tk);
-    assert.equal(stockDe(db, "vk12", BODEGA_CONSIGNACION), 4, "reasociar no descuenta otra vez");
-    assert.equal(stockDe(db, "as9", BODEGA_CONSIGNACION), 4);
+    assert.equal(stockDe(db, "vk12", BODEGA_VENTA), 4, "reasociar no descuenta otra vez");
+    assert.equal(stockDe(db, "as9", BODEGA_VENTA), 4);
   });
 });
 
 describe("DEV-74 alta de ticket por la API", () => {
-  it("crearTicket con un producto de consignación descuenta de Consignación (no de Venta)", async () => {
-    const db = db0([{ producto_id: "vk12", bodega_id: BODEGA_CONSIGNACION, sububicacion: "", lote: "", cantidad: 5, propietario: "consignacion" }]);
+  it("crearTicket con un producto de consignación descuenta de Venta con dueño consignación (DEV-74b)", async () => {
+    const db = db0([{ producto_id: "vk12", bodega_id: BODEGA_VENTA, sububicacion: "", lote: "", cantidad: 5, propietario: "consignacion" }]);
     db.tables.set("sesiones", [{ token: "adm", uid: "admin", rol: "admin", name: "Emilia", exp: "2099-01-01T00:00:00.000Z" }]);
     db.tables.set("usuarios", [{ id: "admin", nombre: "Emilia", rol: "admin" }]);
     for (const t of ["log_acciones", "tickets", "gift_cards", "gift_cards_digitales", "catalogo", "paquetes", "beta_tickets", "beta_ticket_lineas"]) db.tables.set(t, []);
     const h = (a: string, p: Row = {}) => handle(a, { token: "adm", ...p }, { now: NOW, env: {}, fetchImpl: fetch, legacyLogin: async () => ({}), db, token: "adm" } as never) as Promise<Row>;
     const r = await h("crearTicket", { nombre: "Jazmín", apellido: "Jurado", cedula: "1700000001", estimado: 45, cosmetologa: "Daniela Mora", productos: { "VK-012": 1 }, ignorar_borrador: true, forzar_duplicado: true });
     assert.equal(r.ok, true, JSON.stringify(r));
-    assert.equal(stockDe(db, "vk12", BODEGA_CONSIGNACION), 4);
-    assert.equal(stockDe(db, "vk12", BODEGA_VENTA), 0);
+    assert.equal(stockDe(db, "vk12", BODEGA_VENTA), 4);
+    assert.equal(stockDe(db, "vk12", BODEGA_CONSIGNACION), 0);
+    assert.equal(movsDe(db, (db.tables.get("erp_movimientos") || []).find((m) => m.producto_id === "vk12")!.ticket_ref as string)[0].propietario, "consignacion");
   });
 });
 
