@@ -16,7 +16,7 @@ import {
 } from "./productos.ts";
 import { FLAG_PENDIENTE_CONTEO, skuInternoDe, skuVentaDe } from "./inventario_modelo.ts";
 import { codigoSunsuDe } from "./etiquetas.ts";
-import { consigEfectiva, famsConsig } from "./consig_config.ts";
+import { consigEfectiva, famDe, famsConsig } from "./consig_config.ts";
 import { consultar } from "./query.ts";
 
 /** Del diff del audit_log quita lo que no se muestra (miniatura base64, sellos de edición). */
@@ -189,8 +189,11 @@ function fila(p: Row, b: Base): Row {
     codigoInterno: s(p.codigo_interno) || (cab ? s(cab.codigo) : ""),
     skuVenta: skuVentaDe(p, code),
     skuCabina: skuInternoDe(p, s(p.codigo_interno) || s(cab?.codigo) || code),
-    pendienteConteo: p.beta_pendiente_conteo === true,
-    pendienteConteoTxt: p.beta_pendiente_conteo === true ? FLAG_PENDIENTE_CONTEO : "",
+    // DEV-74c (Emilia 07/12/2026): los PH existen, pero ella aún no dio la cantidad → se marcan para el próximo conteo.
+    pendienteConteo: p.beta_pendiente_conteo === true || (famDe(code) === "PH" && !s(p.beta_eliminado_at)),
+    pendienteConteoTxt: famDe(code) === "PH" && !s(p.beta_eliminado_at)
+      ? "Pendiente de conteo: Emilia no ha dado la cantidad"
+      : (p.beta_pendiente_conteo === true ? FLAG_PENDIENTE_CONTEO : ""),
     beta_origen: s(p.beta_origen),
     bodega_origen_venta: s(p.bodega_origen_venta),
     // Código Sunsu (SUNSU-HT-001) para la pistola y Migo. No entra en `barras`:

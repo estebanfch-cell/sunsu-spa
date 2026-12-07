@@ -6,6 +6,12 @@
 import { n, round2, s, skuCode, type Row } from "./domain.ts";
 
 export const CAJA_GIFT = { sku: "INV-123", nombre: "Caja de gift card", pvp: 3, tipo: "producto" } as const;
+
+/** DEV-74c (Emilia 07/12/2026): las cajas de gift card no se controlan en stock todavía.
+ *  Siguen en el ticket solo por el precio; no se descuenta, no alertan negativo. */
+export function esSinControlStock(sku: unknown): boolean {
+  return skuCode(s(sku)) === CAJA_GIFT.sku;
+}
 export const GIFT_SKU = "35";
 export const GIFT_CODIGO = "SUNSU-35";
 export const GIFT_PREMIUM_IVA = 65;
