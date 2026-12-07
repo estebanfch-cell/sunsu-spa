@@ -4,7 +4,7 @@ import { MemoryDb } from "./db.ts";
 import { handle } from "./handlers.ts";
 import "./clientes_beta_api.ts";
 import "./gift_beta_api.ts";
-import { estadoGift, leerNotas, repetidos, siguienteGift, validoPorDefecto } from "./gift_beta.ts";
+import { estadoGift, leerNotas, repetidos, siguienteGift, siguientesGift, validoPorDefecto } from "./gift_beta.ts";
 import type { Row } from "./domain.ts";
 
 function semilla(fetchImpl?: typeof fetch) {
@@ -39,6 +39,14 @@ describe("🎁 Gift cards (TK20)", () => {
     assert.deepEqual([...repetidos(rows)].sort(), ["26-008", "26-011"]);
     assert.deepEqual(siguienteGift(rows, "26"), { codigo: "26-010", id: 3 });
     assert.deepEqual(siguienteGift(rows.filter((r) => r.id !== 3), "26"), { codigo: "26-012", id: null });
+    const hueco = [
+      { id: 188, sheet_row: 442, codigo_gc: "26-188" },
+      { id: 189, sheet_row: 443, codigo_gc: "26-189", dia: 2, nombre_comprador: "Rommy" },
+      { id: 190, sheet_row: 444, codigo_gc: "26-190", dia: 3, nombre_comprador: "Maria" },
+      { id: 193, sheet_row: 447, codigo_gc: "26-193" },
+      { id: 194, sheet_row: 448, codigo_gc: "26-194" },
+    ];
+    assert.deepEqual(siguientesGift(hueco, "26", 3).map((x) => x.codigo), ["26-188", "26-193", "26-194"]);
     assert.equal(validoPorDefecto("2026-11-17"), "2027-05-17");
     assert.equal(validoPorDefecto("2026-11-28"), "2027-05-28");
   });

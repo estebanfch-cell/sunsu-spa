@@ -1455,7 +1455,7 @@ function renderTicket(c){
       +'<input type="checkbox" '+(T.paq2gc&&!T.pack6?'checked':'')+' onchange="toggleP2GC(this.checked,3)" style="width:14px;height:14px">♻️ Cliente convierte sesiones a Gift Card(s)'
       +'</label>'
       +'<div id="p2gc-box-3" style="display:'+(T.paq2gc&&!T.pack6?'block':'none')+';margin-top:10px">'
-      +'<div style="font-size:0.65rem;color:var(--gray);margin-bottom:8px">3 Gift Cards — una por sesión del paquete</div>'
+      +'<div style="font-size:0.65rem;color:var(--gray);margin-bottom:8px">3 Gift Cards — una por sesión. Los códigos aparecen solos; escríbelos en las tarjetas solo cuando los veas aquí.</div>'
       +'<div id="p2gc-slots-3"></div>'
       +'</div>'
       +'</div>'
@@ -1467,7 +1467,7 @@ function renderTicket(c){
       +'<input type="checkbox" '+(T.paq2gc&&!T.pack3?'checked':'')+' onchange="toggleP2GC(this.checked,6)" style="width:14px;height:14px">♻️ Cliente convierte sesiones a Gift Card(s)'
       +'</label>'
       +'<div id="p2gc-box-6" style="display:'+(T.paq2gc&&!T.pack3?'block':'none')+';margin-top:10px">'
-      +'<div style="font-size:0.65rem;color:var(--gray);margin-bottom:8px">6 Gift Cards — una por sesión del paquete</div>'
+      +'<div style="font-size:0.65rem;color:var(--gray);margin-bottom:8px">6 Gift Cards — una por sesión. Los códigos aparecen solos; escríbelos en las tarjetas solo cuando los veas aquí.</div>'
       +'<div id="p2gc-slots-6"></div>'
       +'</div>'
       +'</div>'
@@ -2377,6 +2377,45 @@ function _allReservedFilas(excludeIdx, excludePack, excludeGCVenta){
   if(!excludeGCVenta && T.gcVenta&&T.gcVenta.gcFila) filas.push(T.gcVenta.gcFila);
   return filas;
 }
+function _allReservedCodigos(excludeIdx, excludePack, excludeGCVenta){
+  var cods=[];
+  (T.paq2gcSlots3||[]).forEach(function(s,i){
+    if(excludePack===3&&i===excludeIdx) return;
+    if(s&&s.codigo) cods.push(s.codigo);
+  });
+  (T.paq2gcSlots6||[]).forEach(function(s,i){
+    if(excludePack===6&&i===excludeIdx) return;
+    if(s&&s.codigo) cods.push(s.codigo);
+  });
+  if(!excludeGCVenta && T.gcVenta&&T.gcVenta.codigo) cods.push(T.gcVenta.codigo);
+  return cods;
+}
+function _codigosGcCorrelativos(codigos){
+  var nums=[];
+  for(var i=0;i<(codigos||[]).length;i++){
+    var m=/^(\d{2})-(\d+)$/.exec(String(codigos[i]||'').trim());
+    if(m) nums.push(Number(m[2]));
+  }
+  if(nums.length<2) return true;
+  for(var i=1;i<nums.length;i++) if(nums[i]!==nums[i-1]+1) return false;
+  return true;
+}
+function _escGcCod(c){ return String(c||'').replace(/[<>&"]/g,''); }
+function _p2gcBannerHtml(slots){
+  var codes=(slots||[]).map(function(s){return s&&s.codigo;}).filter(Boolean);
+  if(!codes.length){
+    return '<div style="font-size:0.72rem;color:var(--gray);margin-bottom:8px">Buscando los códigos… escríbelos en las tarjetas solo cuando aparezcan aquí.</div>';
+  }
+  var lista=codes.map(function(c){return '<b style="font-size:0.95rem">'+_escGcCod(c)+'</b>';}).join(' · ');
+  var html='<div id="p2gc-banner" style="background:#F3F0FA;border:1.5px solid var(--lavender);border-radius:10px;padding:9px 10px;margin-bottom:8px">';
+  html+='<div style="font-size:0.7rem;font-weight:700;color:var(--lavender);margin-bottom:4px">Escribe en las tarjetas exactamente estos códigos</div>';
+  html+='<div style="letter-spacing:0.02em">'+lista+'</div>';
+  if(!_codigosGcCorrelativos(codes)){
+    html+='<div style="font-size:0.68rem;color:#8A5A00;margin-top:6px;font-weight:600">No son correlativos: algunos números intermedios ya están vendidos. No completes la serie (si el primero es 26-188, el siguiente puede ser 26-193, no 26-189).</div>';
+  }
+  html+='</div>';
+  return html;
+}
 function toggleP2GC(v, n){
   T.paq2gc=v;
   n = n || (T.pack3 ? 3 : T.pack6 ? 6 : 0);
@@ -2390,7 +2429,7 @@ function toggleP2GC(v, n){
   T.paq2gcSlots = T[slotKey] || [];
   var box = document.getElementById('p2gc-box-'+n);
   if(box) box.style.display = v ? 'block' : 'none';
-  if(v) _renderP2GCSlots(n);
+  if(v){ _renderP2GCSlots(n); _asignarCodigosPaqGC(n); }
 }
 
 function _renderP2GCSlots(n){
@@ -2399,7 +2438,7 @@ function _renderP2GCSlots(n){
   var box = document.getElementById('p2gc-slots-'+n);
   if(!box) return;
   var slots = T[slotKey] || [];
-  var html = '';
+  var html = _p2gcBannerHtml(slots);
   slots.forEach(function(slot, i){
     var hasCode = !!slot.codigo;
     var isDig = slot.tipo!=='fisica';
@@ -2478,12 +2517,43 @@ function selPaqGCTipo(idx, tipo, n){
   updatePreview();
 }
 
+function _asignarCodigosPaqGC(n){
+  n = n || T.paq2gcN || (T.pack3?3:6);
+  var slotKey = n===3?'paq2gcSlots3':'paq2gcSlots6';
+  if(!T[slotKey] || !T.paq2gc) return;
+  var slots = T[slotKey];
+  var faltan = 0;
+  for(var i=0;i<slots.length;i++) if(!slots[i] || !slots[i].codigo) faltan++;
+  if(!faltan){ _renderP2GCSlots(n); return; }
+  var usedFilas = _allReservedFilas(-1, n);
+  var usedCodigos = _allReservedCodigos(-1, n);
+  fetch(APPS_SCRIPT_URL+'?action=getCodigosGC&n='+encodeURIComponent(faltan)+'&excludeFilas='+encodeURIComponent(usedFilas.join(','))+'&excludeCodigos='+encodeURIComponent(usedCodigos.join(',')))
+    .then(function(r){return r.json();})
+    .then(function(d){
+      if(d.error){toast('❌ '+d.error,'#B86B6B');return;}
+      var lista=d.codigos||[];
+      var j=0;
+      for(var i=0;i<slots.length;i++){
+        if(!slots[i]) slots[i]={tipo:'digital'};
+        if(slots[i].codigo) continue;
+        var c=lista[j++];
+        if(!c) break;
+        slots[i].codigo=c.codigo;
+        slots[i].gcFila=c.fila;
+      }
+      T.paq2gcSlots=T[slotKey];
+      _renderP2GCSlots(n);
+      updatePreview();
+    })
+    .catch(function(){toast('❌ Error de conexión','#B86B6B');});
+}
 function generarCodigoGC_paq(idx, n){
   n = n || T.paq2gcN || (T.pack3?3:6);
   var slotKey = n===3?'paq2gcSlots3':'paq2gcSlots6';
   if(!T[slotKey]) T[slotKey]=[];
   var usedFilas = _allReservedFilas(idx, n);
-  fetch(APPS_SCRIPT_URL+'?action=getCodigoGC&excludeFilas='+encodeURIComponent(usedFilas.join(',')))
+  var usedCodigos = _allReservedCodigos(idx, n);
+  fetch(APPS_SCRIPT_URL+'?action=getCodigoGC&excludeFilas='+encodeURIComponent(usedFilas.join(','))+'&excludeCodigos='+encodeURIComponent(usedCodigos.join(',')))
     .then(function(r){return r.json();})
     .then(function(d){
       if(d.error){toast('❌ '+d.error,'#B86B6B');return;}
@@ -2525,7 +2595,8 @@ function generarCodigoGC(){
   if(btn){btn.disabled=true;btn.textContent='⏳...';}
   // Exclude all filas already reserved in this ticket
   var usedFilas = _allReservedFilas(-1, -1, true);
-  fetch(APPS_SCRIPT_URL+'?action=getCodigoGC&excludeFilas='+encodeURIComponent(usedFilas.join(',')))
+  var usedCodigos = _allReservedCodigos(-1, -1, true);
+  fetch(APPS_SCRIPT_URL+'?action=getCodigoGC&excludeFilas='+encodeURIComponent(usedFilas.join(','))+'&excludeCodigos='+encodeURIComponent(usedCodigos.join(',')))
     .then(function(r){return r.json();})
     .then(function(d){
       if(btn){btn.disabled=false;btn.textContent='🎲 Generar';}
@@ -3247,7 +3318,7 @@ function updatePreview(){
       if(gcCodes.length){
         breakdown+=`<div style="${rowGray}"><span>♻️ Conv. GC: ${gcCodes.map(function(s){return s.codigo+(s.tipo==='fisica'?' 📦':'');}).join(', ')}</span><span style="color:var(--lavender)">${gcCodes.length}/${_allGCSlots.length}</span></div>`;
       } else {
-        breakdown+=`<div style="${rowGray}"><span>♻️ Conversión a GC — pendiente generar códigos</span><span></span></div>`;
+        breakdown+=`<div style="${rowGray}"><span>♻️ Conversión a GC — esperando códigos</span><span></span></div>`;
       }
       if(gcCajas>0) breakdown+=`<div style="${rowGray}"><span>📦 Caja(s) física(s)</span><span>+$${(gcCajas*3).toFixed(2)}</span></div>`;
     }

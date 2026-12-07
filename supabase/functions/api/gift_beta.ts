@@ -59,16 +59,52 @@ export function giftReactivable(rows: Row[], codigo: string): Row | null {
   if (mismas.some((r) => !r.borrado_at)) return null;
   return mismas.filter(anuladaPorCancelacion).sort((a, b) => s(b.borrado_at).localeCompare(s(a.borrado_at)))[0] || null;
 }
-/** Siguiente código para vender: el primer código en blanco del año que no esté repetido;
- *  si no queda, YY-(máximo+1), que es nuevo y único. */
-export function siguienteGift(rows: Row[], yy: string): { codigo: string; id: unknown | null } {
-  const blancos = blancosGift(rows, yy);
-  if (blancos.length) return { codigo: s(blancos[0].codigo_gc).trim(), id: blancos[0].id ?? null };
+/** N siguientes códigos para vender, en el mismo orden que «Siguiente código».
+ *  Primero los blancos del año (p. ej. 26-188 libre, 189-192 vendidos → 193, 194);
+ *  si no alcanzan, YY-(máximo+1), +2, … Solo calcula: no reserva ni escribe filas.
+ *  excludeFilas / excludeCodigos evitan devolver códigos ya mostrados en el mismo ticket. */
+export type CodigoGiftSig = { codigo: string; id: unknown | null; fila: unknown };
+export function siguientesGift(
+  rows: Row[],
+  yy: string,
+  nNeed = 1,
+  excludeFilas: Record<string, boolean> = {},
+  excludeCodigos: Iterable<string> = [],
+): CodigoGiftSig[] {
+  const nWant = Math.max(0, nNeed);
+  const skipCod = new Set([...excludeCodigos].map((c) => normCod(c)).filter(Boolean));
+  const out: CodigoGiftSig[] = [];
+  for (const r of blancosGift(rows, yy)) {
+    if (out.length >= nWant) break;
+    const fila = r.sheet_row;
+    if (fila != null && excludeFilas[String(fila)]) continue;
+    const codigo = s(r.codigo_gc).trim();
+    if (skipCod.has(normCod(codigo))) continue;
+    skipCod.add(normCod(codigo));
+    out.push({ codigo, id: r.id ?? null, fila: fila ?? null });
+  }
+  if (out.length >= nWant) return out;
   let max = 0;
-  for (const r of rows) { const m = /^(\d{2})-(\d+)$/.exec(s(r.codigo_gc).trim()); if (m && m[1] === yy) max = Math.max(max, Number(m[2])); }
-  let cand = yy + "-" + String(max + 1).padStart(3, "0");
-  while (codigoTomado(rows, cand)) { max++; cand = yy + "-" + String(max + 1).padStart(3, "0"); }
-  return { codigo: cand, id: null };
+  for (const r of rows) {
+    const m = /^(\d{2})-(\d+)$/.exec(s(r.codigo_gc).trim());
+    if (m && m[1] === yy) max = Math.max(max, Number(m[2]));
+  }
+  while (out.length < nWant) {
+    max++;
+    let cand = yy + "-" + String(max).padStart(3, "0");
+    while (codigoTomado(rows, cand) || skipCod.has(normCod(cand))) {
+      max++;
+      cand = yy + "-" + String(max).padStart(3, "0");
+    }
+    skipCod.add(normCod(cand));
+    out.push({ codigo: cand, id: null, fila: null });
+  }
+  return out;
+}
+/** Siguiente código para vender: el primero de siguientesGift. */
+export function siguienteGift(rows: Row[], yy: string): { codigo: string; id: unknown | null } {
+  const x = siguientesGift(rows, yy, 1)[0];
+  return x ? { codigo: x.codigo, id: x.id } : { codigo: yy + "-001", id: null };
 }
 function numDe(c: unknown): number { const m = /-(\d+)$/.exec(s(c).trim()); return m ? Number(m[1]) : 1e9; }
 export function ordenCodigo(a: Row, b: Row): number {
