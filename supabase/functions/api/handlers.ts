@@ -14,7 +14,6 @@ import { ETIQUETA_TARDE, factorComisionTicket } from "./fecha_atencion.ts";
 import { patchSlotsGC } from "./paquete_venta.ts";
 import { backfillSO, backfillSQ, filasSerie, leerSerie, tomarNumero } from "./series.ts";
 import { BODEGA_CABINA, BODEGA_CABINA_2, BODEGA_CABINA_3, BODEGA_CASA, BODEGA_VENTA } from "./erp.ts";
-import { descontarVentaTicket } from "./compras_flujo.ts";
 import { mensajeTicketParecido, ticketParecido, ticketRecienCreado } from "./ticket_idempotencia.ts";
 import { CORTE_MIN, CORTE_VENTA, aperturaVenta, aplicarTrasCorte, despuesDeTicket, type MovCorte } from "./stock_corte.ts";
 import { datosGiftConvPaquete, etiquetaGift, familiaDe, infoSaldoGift, montoGcAplicado, notasConServicio, notasConvPaqueteGC, saldoGift, servicioDesignadoGift } from "./ventas.ts";
@@ -1158,9 +1157,16 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
   if (facCli && saved) {
     try { const { completarClienteDeFactura } = await import("./cliente_factura.ts"); await completarClienteDeFactura(ctx, ses, facCli, saved, s(p.nombre), s(p.apellido)); } catch { /* el ticket ya quedó */ }
   }
+  // DEV-74: la venta descuenta en el momento, de la bodega correcta (consignación / cabina / venta), idempotente.
   let inventario = 0;
-  try { inventario = await descontarVentaTicket(ctx.db, actor, ticket, base, ctx.now); }
-  catch { inventario = 0; }
+  try {
+    const { sincronizarStockTicket } = await import("./stock_ticket.ts");
+    const movs = await sincronizarStockTicket(ctx.db, actor, { ...base, ...(saved || {}), beta_num: ident.beta_num, so_num: soNum }, ctx.now, { nota: "venta" });
+    inventario = movs.reduce((a, m) => a + Math.max(0, -n(m.delta)), 0);
+  } catch (e) {
+    inventario = 0;
+    try { await logAccion(ctx.db, actor, "STOCK TICKET ERROR", ticket + " · " + (e instanceof Error ? e.message : String(e)).slice(0, 300)); } catch { /* */ }
+  }
   const out: R = {
     ok: true, fila: null, ticket, beta_num: ident.beta_num, so_num: soNum, origin: ident.origin, id: saved?.id,
     inventario: inventario || undefined,

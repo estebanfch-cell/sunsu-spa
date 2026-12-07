@@ -622,27 +622,9 @@ export async function comprasReporte(db: Db, p: Row): Promise<Row> {
   };
 }
 
+/** DEV-74: delega en sincronizarStockTicket (bodega correcta, uso cabina incluido, idempotente). */
 export async function descontarVentaTicket(db: Db, actor: string, ticketRef: string, row: Row, now: Date): Promise<number> {
-  const qs = productQtys(row);
-  if (!qs.length) return 0;
-  // Solo sku/clase/uso (sin fotos): antes bajaba erp_productos completo con miniaturas en cada ticket.
-  const prods = porSku((await consultar(db, "erp_productos", { cols: ["id", "sku", "clase", "uso"] })).rows);
-  const moves: Row[] = [];
-  for (const pr of qs) {
-    const prod = prods.get(skuCode(pr.sku));
-    if (!prod) continue;
-    const clase = s(prod.clase) || "producto";
-    if (clase !== "producto") continue;
-    const uso = s(prod.uso) || "venta";
-    if (uso === "cabina") continue;
-    moves.push({
-      sku: pr.sku, bodega_id: BODEGA_VENTA, delta: -pr.qty, tipo: "venta",
-      ticket_ref: ticketRef, nota: "venta " + ticketRef,
-      legacy_ref: "vta-beta:" + ticketRef + ":" + skuCode(pr.sku),
-    });
-  }
-  if (!moves.length) return 0;
-  const out = await runErp("stock_delta", { moves, aprobar_negativo: true }, db, actor, now);
-  if (out.error) return 0;
-  return moves.reduce((a, m) => a + Math.abs(n(m.delta)), 0);
+  const { sincronizarStockTicket } = await import("./stock_ticket.ts");
+  const movs = await sincronizarStockTicket(db, actor, { ...row, beta_num: s(row.beta_num) || ticketRef }, now, { nota: "venta" });
+  return movs.reduce((a, m) => a + Math.max(0, -n(m.delta)), 0);
 }
