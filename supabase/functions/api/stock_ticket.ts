@@ -25,6 +25,7 @@ import { BODEGA_CABINA, BODEGA_CONSIGNACION, BODEGA_VENTA, runErp } from "./erp.
 import { consigEfectiva, famsConsigDb } from "./consig_config.ts";
 import { vendeDesdeCabina } from "./ventas.ts";
 import { PROP_CONSIG, PROP_SUNSU } from "./inventario_modelo.ts";
+import { esSinControlStock } from "./alias_migo.ts";
 
 /** Conteo físico de Emilia registrado el 04/12/2026 a las 18:45 (hora de Ecuador, reloj de pared como tickets.timestamp). */
 export const CORTE_STOCK_TICKETS = "2026-12-04T18:45:00";
@@ -54,6 +55,8 @@ export function qtyProductos(L: LineaQty[]): Map<string, number> {
   for (const l of L) {
     if (l.tipo != null && s(l.tipo) !== "producto") continue;
     const k = skuCode(s(l.sku)); const q = n(l.cantidad);
+    // DEV-74c (Emilia 07/12/2026): INV-123 (caja de gift card) queda en el ticket solo por el precio.
+    if (esSinControlStock(k)) continue;
     if (!k || !(q > 0)) continue;
     m.set(k, r4((m.get(k) || 0) + q));
   }
@@ -109,6 +112,7 @@ export function planStockTicket(x: PlanIn): Row[] {
   for (const sku of [...skus].sort()) {
     const p = x.prods.get(sku);
     if (!p || (s(p.clase) || "producto") !== "producto") continue;
+    if (esSinControlStock(sku)) continue;
     const pid = s(p.id);
     const sacado = sacadoPorBodega(x.movs, pid);
     const yaFuera = r4([...sacado.values()].reduce((a, v) => a + v, 0));
