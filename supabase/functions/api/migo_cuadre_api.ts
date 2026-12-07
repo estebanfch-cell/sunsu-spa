@@ -1028,6 +1028,13 @@ export async function lineasDeFacturaATicket(ctx: Ctx, actor: string, factura: s
   if (i > 0) await ctx.db.write(actor, "beta_tickets", "update", { clave }, fila);
   else { await logSafe(ctx, actor, "MIGO LINEAS SIN ESCRIBIR", clave + " ← " + fac + " · sin líneas, no se activa lineas_beta"); return { ok: false }; }
   await logSafe(ctx, actor, "MIGO BORRADOR LINEAS", clave + " ← " + fac + " · " + armado.lineas.length + " líneas · $" + total.toFixed(2));
+  // DEV-74: las líneas de la factura son la venta real: el stock se ajusta a ellas (antes no se movía nada → TK-SO-2106).
+  try {
+    let fila: Row = ticket;
+    if (n(ticket.id)) { const f1 = await unaFila("tickets", "id", String(n(ticket.id))); if (f1[0]) fila = { ...f1[0], ...ticket, orig: f1[0].orig ?? ticket.orig, timestamp: f1[0].timestamp ?? ticket.timestamp }; }
+    const { sincronizarStockTicket } = await import("./stock_ticket.ts");
+    await sincronizarStockTicket(ctx.db, actor, fila, ctx.now, { despues: lineasT as unknown as { tipo?: string; sku: string; cantidad: number }[], nota: "factura " + fac });
+  } catch (e) { await logSafe(ctx, actor, "STOCK TICKET ERROR", clave + " ← " + fac + " · " + (e instanceof Error ? e.message : String(e)).slice(0, 300)); }
   // TK110: la venta de paquete de la factura crea su paquete si falta (idempotente).
   try { const pq = await asegurarPaquetesVenta(ctx, actor, ticket, lineasTicketDeBorrador(armado.lineas), fac); if (pq.length) await logSafe(ctx, actor, "PAQUETE VENTA", clave + " → " + pq.join(", ")); } catch { /* sin paquete no frena el ticket */ }
   return { ok: true, total, lineas: armado.lineas.length };

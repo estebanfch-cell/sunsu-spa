@@ -37,7 +37,7 @@ import { snapProducto, ventaNetaLineas } from "./productos.ts";
 import { mapaCostoReal } from "./costos_reales.ts";
 import { esDiferenciaMejora, esServicioSuelto, skuMigoABeta } from "./migo_lineas.ts";
 import { fechaGye, namesMatch } from "./migo_cuadre.ts";
-import { ajustarStockLineas } from "./tickets_cancelar_api.ts";
+import { sincronizarStockTicket } from "./stock_ticket.ts";
 
 const FALTA = "Falta aplicar 0048_tickets_beta.sql";
 const TIPOS = new Set(["producto", "facial", "extra", "paquete", "gift", "servicio"]);
@@ -637,7 +637,8 @@ async function guardar(ctx: Ctx, ses: Ses, r: Row, p: Row): Promise<Row> {
   if (errJust) return { error: errJust };
   if (entrada) {
     // Quitar un producto devuelve a su bodega lo que el ticket sacó; agregar uno lo descuenta (kardex).
-    try { await ajustarStockLineas(ctx, ses, r, actuales, L); }
+    // DEV-74: mismo camino que el alta: bodega correcta, uso cabina incluido, solo el delta (idempotente).
+    try { await sincronizarStockTicket(ctx.db, actorOf(ses), r, ctx.now, { despues: L, antes: actuales, nota: "editar" }); }
     catch (e) { return { error: "No se pudo mover el stock: " + (e instanceof Error ? e.message : String(e)) }; }
   }
   const actor = actorOf(ses), now = ctx.now.toISOString();

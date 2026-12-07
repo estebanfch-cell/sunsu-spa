@@ -47,42 +47,9 @@ async function movsDe(ctx: Ctx, r: Row): Promise<Row[]> {
  * de venta. Devuelve los movimientos hechos.
  */
 export async function ajustarStockLineas(ctx: Ctx, ses: Ses, r: Row, antes: { tipo: string; sku: string; cantidad: number }[], despues: { tipo: string; sku: string; cantidad: number }[]): Promise<Row[]> {
-  const q = (L: { tipo: string; sku: string; cantidad: number }[]) => {
-    const m = new Map<string, number>();
-    for (const l of L) if (l.tipo === "producto") m.set(skuCode(l.sku), (m.get(skuCode(l.sku)) || 0) + n(l.cantidad));
-    return m;
-  };
-  const A = q(antes), D = q(despues);
-  const skus = [...new Set([...A.keys(), ...D.keys()])].filter((k) => (D.get(k) || 0) !== (A.get(k) || 0));
-  if (!skus.length) return [];
-  const prods = (await consultar(ctx.db, "erp_productos", { cols: ["id", "sku", "clase", "uso"] })).rows;
-  const porSku = new Map(prods.map((p) => [skuCode(s(p.sku)), p]));
-  const movs = await movsDe(ctx, r);
-  const ref = refsTicket(r)[0] || String(r.id);
-  const esBeta = s(r.origin) === "beta" || (r.orig as Row | undefined)?.beta === true;
-  const moves: Row[] = [];
-  const stamp = Date.now();
-  for (const k of skus) {
-    const p = porSku.get(k);
-    if (!p || (s(p.clase) || "producto") !== "producto" || s(p.uso) === "cabina") continue;
-    const dif = (D.get(k) || 0) - (A.get(k) || 0);
-    if (dif < 0) {
-      // Devolver solo lo que este ticket sacó (hay tickets viejos que nunca descontaron del kardex).
-      let falta = -dif;
-      for (const x of netoPorBodega(movs.filter((m) => s(m.producto_id) === s(p.id))).values()) {
-        if (falta <= 0 || x.neto >= 0) continue;
-        const dev = Math.min(falta, -x.neto);
-        moves.push({ producto_id: x.producto_id, bodega_id: x.bodega_id, delta: dev, tipo: "anulacion", ticket_ref: ref, nota: "quitar línea " + ref, legacy_ref: "tk-quitar:" + ref + ":" + k + ":" + stamp });
-        falta -= dev;
-      }
-    } else if (esBeta) {
-      moves.push({ producto_id: s(p.id), bodega_id: BODEGA_VENTA, delta: -dif, tipo: "venta", ticket_ref: ref, nota: "agregar línea " + ref, legacy_ref: "tk-agregar:" + ref + ":" + k + ":" + stamp });
-    }
-  }
-  if (!moves.length) return [];
-  const out = await runErp("stock_delta", { moves, aprobar_negativo: true }, ctx.db, actorOf(ses), ctx.now);
-  if (out.error) throw new Error(s(out.error));
-  return moves;
+  // DEV-74: un solo camino (stock_ticket.ts): bodega correcta, uso cabina incluido, idempotente.
+  const { sincronizarStockTicket } = await import("./stock_ticket.ts");
+  return await sincronizarStockTicket(ctx.db, actorOf(ses), r, ctx.now, { despues, antes, nota: "editar" });
 }
 
 /** Anota en el historial del paquete (beta_paquete_ajustes). */
