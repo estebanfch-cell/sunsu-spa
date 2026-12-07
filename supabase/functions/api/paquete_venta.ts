@@ -1,3 +1,4 @@
+import { extraerCodigosGc } from "./gift_beta.ts";
 // TK110 (Emilia 18/11): toda venta de paquete en un ticket tiene su registro en Spa › Paquetes.
 // Venta = columna compra_pack_3/6 del ticket o línea beta tipo «paquete» con precio > 0.
 // Si no hay un paquete de esa venta (misma factura + SKU, ticket de origen, o misma clienta + SKU ±3 días), se crea.
@@ -92,7 +93,7 @@ export async function asegurarPaquetesVenta(ctx: { db: { all: (t: string) => Pro
 export function patchSlotsGC(row: Row, slots: Row[]): Row {
   const patch: Row = {};
   const total = Math.max(1, packSesiones(s(row.sku), s(row.paquete)) || 3);
-  const ya = new Set(USO_FIELDS.map(([, f]) => (s(row[f]).match(/\b\d{2}-\d{3}\b/) || [""])[0]).filter(Boolean));
+  const ya = new Set(USO_FIELDS.map(([, f]) => extraerCodigosGc(row[f])[0] || "").filter(Boolean));
   const pend = (slots || []).map((x) => s(x.codigo)).filter((c, k, A) => c && !ya.has(c) && A.indexOf(c) === k);
   let i = 0;
   for (const [u, f] of USO_FIELDS.slice(0, total)) {

@@ -1,3 +1,4 @@
+import { extraerCodigosGc } from "./gift_beta.ts";
 // Cancelar ticket (Emilia 17/11, admin). El ticket NO se borra: queda «Cancelado» (orig.anulado/cancelado,
 // que un trigger conserva aunque la importación horaria reescriba la fila). Devuelve el stock que el ticket
 // sacó a la bodega de donde salió (movimiento «anulacion» en el kardex), ANULA los paquetes nacidos de (TK58)
@@ -180,12 +181,11 @@ export async function cancelarTicket(p: Row, ctx: Ctx, ses: Ses): Promise<Row> {
     gifts_anuladas: rev.gifts_anuladas, gifts_restauradas: rev.gifts_restauradas, pagos_anulados: rev.pagos_anulados.length, factura_liberada: rev.factura_liberada };
 }
 
-const GC_COD = /\b\d{2}-\d{3,}\b/g;
 /** Códigos de gift card vendidos en el ticket (columna venta_gift «SI, 26-171, …»). */
 export function giftsVendidasDe(r: Row): string[] {
   const t = s(r.venta_gift).trim();
   if (!/^SI\b/i.test(t)) return [];
-  return [...new Set((t.match(GC_COD) || []).map((x) => x.toUpperCase()))];
+  return extraerCodigosGc(t);
 }
 
 /**

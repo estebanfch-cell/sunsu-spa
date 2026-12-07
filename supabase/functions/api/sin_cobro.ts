@@ -1,3 +1,4 @@
+import { extraerCodigosGc } from "./gift_beta.ts";
 // TK98 (Emilia 18/11): tickets en $0 que no se cobran ni se facturan.
 //  · Gift card de cortesía («CORTESIA, 26-173, PREMIUM. De: Emilia. Para: Mónica Ribadeneira.»)
 //  · Consumo interno (clienta «Sunsu Spa» o RUC de Sunsu): productos sacados para cabina/carrito.
@@ -13,7 +14,7 @@ function sinTildes(v: unknown): string { return s(v).normalize("NFD").replace(/[
 export function giftCortesia(v: unknown): GiftCortesia | null {
   const x = s(v).trim();
   if (!/^cortes[ií]a\b/i.test(x)) return null;
-  const cod = (x.match(/\b\d{2}-\d{3}\b/) || [""])[0];
+  const cod = extraerCodigosGc(x)[0] || "";
   const resto = x.replace(/^cortes[ií]a\s*,?\s*/i, "").replace(cod, "").replace(/^\s*,\s*/, "");
   const tipo = s(resto.split(/[.,]/)[0]).replace(/^(de|para):.*/i, "").trim();
   const de = s((resto.match(/\bDe:\s*([^.]+)/i) || [])[1]).trim();

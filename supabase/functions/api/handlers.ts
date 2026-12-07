@@ -27,7 +27,7 @@ import { cedVariantes, consultar, type Filtro } from "./query.ts";
 import { comisionUnidad, preciosDe, tipoDe, utilidadProducto } from "./productos.ts";
 import { aplicarSnapsATicket, cargarPreciosOc, snapsPorClave } from "./costos_reales.ts";
 import { claveDe } from "./ticket_beta.ts";
-import { fechaVenta as fechaVentaGift, giftReactivable, normCod as normCodGc, siguientesGift, validoPorDefecto, vendidaGift as vendidaGc } from "./gift_beta.ts";
+import { extraerCodigosGc, fechaVenta as fechaVentaGift, giftReactivable, leerNotas, normCod as normCodGc, parseCodigoGc, proponerCodigoFisico, siguientesGift, validoPorDefecto, vendidaGift as vendidaGc } from "./gift_beta.ts";
 import { buscarPaquetesEn } from "./paq_buscar.ts";
 import { lineasRecepDe, periodoLabel as periodoRecepLabel, recepcionDeCiclo } from "./comision_recepcion.ts";
 
@@ -1146,6 +1146,14 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
     paqueteFila = paqSaved && paqSaved.sheet_row != null && paqSaved.sheet_row !== "" ? n(paqSaved.sheet_row) : paqRow;
     const slots = ([] as R[]).concat((p.paq2gcSlots3 as R[]) || [], (p.paq2gcSlots6 as R[]) || []).filter((x) => x && x.codigo);
     if (slots.length) {
+      if (!ctx.db.prueba) {
+        const errSlots = resolverCodigosFisicosSlots(await ctx.db.all("gift_cards"), slots);
+        if (errSlots.length) ventaGc.errores.push(...errSlots);
+      }
+      const colSlots = "SI, " + slots.map((x) => s(x.codigo)).filter(Boolean).join(", ");
+      const ventaSlots = await registrarVentaGiftTicket(ctx, ses, { ...p, colS: colSlots }, soNum || ticket);
+      ventaGc.hechos.push(...ventaSlots.hechos);
+      ventaGc.errores.push(...ventaSlots.errores);
       await marcarSlotsGC(ctx, actor, paqueteFila, slots);
       await enriquecerGiftsDePaquete(ctx, actor, slots, paqSaved);
     }
@@ -1243,7 +1251,7 @@ async function enriquecerGiftsDePaquete(ctx: Ctx, actor: string, slots: R[], pac
   for (const sl of slots) {
     const codigo = s(sl.codigo);
     if (!codigo) continue;
-    const row = cards.find((r) => !r.borrado_at && s(r.codigo_gc) === codigo);
+    const row = cards.find((r) => !r.borrado_at && normCodGc(r.codigo_gc) === normCodGc(codigo));
     if (!row) continue;
     const d = datosGiftConvPaquete(pack, cats, s(sl.tipo));
     const orig = { ...(row.orig && typeof row.orig === "object" ? row.orig as R : {}), ...d.orig };
@@ -2195,11 +2203,10 @@ function notasYValorConv(p: R): { notas: string; valor: string; orig: R } {
 
 // TK189: venta de gift card registrada en el SERVIDOR al crear el ticket (antes dependía de un registrarGC del
 // navegador que podía fallar en silencio y dejar el ticket con un código colgado, p. ej. 26-176 / TK-SO-1946).
-const GC_COD_TK = /\b\d{2}-\d{3,}\b/g;
 export function codigosVentaGift(colS: unknown): string[] {
   const t = s(colS).trim();
   if (!/^SI\b/i.test(t)) return [];
-  return [...new Set((t.match(GC_COD_TK) || []).map((x) => x.toUpperCase()))];
+  return extraerCodigosGc(t);
 }
 function mismoComprador(g: R, cedula: string, nombre: string, apellido: string): boolean {
   const c1 = normCedula(s(g.cedula_comprador)), c2 = normCedula(cedula);
@@ -2209,10 +2216,31 @@ function mismoComprador(g: R, cedula: string, nombre: string, apellido: string):
   return !c1 && !n1;
 }
 /** Antes de guardar: el código no puede estar vendido a OTRA persona. */
+function slotsPaq2gcDe(p: R): R[] {
+  return ([] as R[]).concat((p.paq2gcSlots3 as R[]) || [], (p.paq2gcSlots6 as R[]) || []).filter((x) => x && s(x.codigo));
+}
+/** Reescribe el código de cada slot con el sufijo libre (-B, …) si el base ya está vendido. */
+export function resolverCodigosFisicosSlots(rows: R[], slots: R[]): string[] {
+  const errores: string[] = [];
+  const exclude: string[] = [];
+  for (const sl of slots) {
+    const prop = proponerCodigoFisico(rows, s(sl.codigo), exclude);
+    if (prop.error) { errores.push(prop.error); continue; }
+    sl.codigo = prop.codigo;
+    if (prop.aviso) sl.aviso = prop.aviso;
+    exclude.push(prop.codigo);
+  }
+  return errores;
+}
 export async function validarVentaGift(ctx: Ctx, p: R): Promise<string | null> {
-  const cods = codigosVentaGift(p.colS);
+  const slots = slotsPaq2gcDe(p);
+  const rows = (!ctx.db.prueba && (codigosVentaGift(p.colS).length || slots.length)) ? await ctx.db.all("gift_cards") : [];
+  if (slots.length && !ctx.db.prueba) {
+    const errSlots = resolverCodigosFisicosSlots(rows, slots);
+    if (errSlots.length) return errSlots[0];
+  }
+  const cods = [...codigosVentaGift(p.colS), ...slots.map((x) => s(x.codigo)).filter(Boolean)];
   if (!cods.length || ctx.db.prueba) return null;
-  const rows = await ctx.db.all("gift_cards");
   for (const c of cods) {
     const vivas = rows.filter((r) => !r.borrado_at && s(r.origin) !== "test" && normCodGc(r.codigo_gc) === c);
     const otra = vivas.find((r) => vendidaGc(r) && !mismoComprador(r, s(p.cedula), s(p.nombre), s(p.apellido)));
@@ -2331,7 +2359,28 @@ reg("registrarGC", "any", async (p, ctx, ses) => {
     const re = giftReactivable(todasGc, s(p.codigo) || s(row?.codigo_gc));
     if (re) { row = re; reactivar = true; }
   }
-  if (!row || (row.borrado_at && !reactivar)) return { error: "Código no encontrado" };
+  if (!row || (row.borrado_at && !reactivar)) {
+    const deseado = s(p.codigo);
+    const prop = proponerCodigoFisico(todasGc, deseado);
+    if (prop.error) return { error: prop.error };
+    const parsed = parseCodigoGc(prop.codigo);
+    if (!parsed) return { error: "Código no encontrado" };
+    if (todasGc.some((r) => normCodGc(r.codigo_gc) === parsed.codigo)) {
+      return { error: parsed.codigo + " está eliminada; pide a administración que la restaure" };
+    }
+    const ecNew = ecuadorParts(ctx.now);
+    const convNew = notasYValorConv(p);
+    const sheet_row = await nextSheet(ctx.db, "gift_cards");
+    const created = await ctx.db.write(actorOf(ses), "gift_cards", "insert", {}, {
+      sheet_row, codigo_gc: parsed.codigo, dia: ecNew.d, mes: ecNew.m, ano: ecNew.y,
+      cedula_comprador: s(p.cedula), nombre_comprador: s(p.nombre), apellido_comprador: s(p.apellido),
+      sku: "SUNSU-35", notas: convNew.notas, valor: convNew.valor || "Gift Card", usado: false, origin: "beta",
+      orig: { codigo: parsed.codigo, beta: true, ts: ecNew.isoWall, ...convNew.orig },
+    });
+    if (!created) return { error: "No se pudo crear " + parsed.codigo };
+    await asegurarValidoHasta(ctx, actorOf(ses), created, {}, "VÁLIDO HASTA");
+    return { ok: true, codigo: parsed.codigo, fila: created.sheet_row, creada: true };
+  }
   if (!reactivar && !blankDia(row.dia)) return { error: "Ese código ya está vendido" };
   const ec = ecuadorParts(ctx.now);
   const conv = notasYValorConv(p);
@@ -2348,11 +2397,27 @@ reg("registrarGC", "any", async (p, ctx, ses) => {
   if (reactivar) await logAccion(ctx.db, actorOf(ses), "GC REACTIVADA", s(row.codigo_gc) + " (antes anulada por " + s(go.anulado_por_ticket) + ")");
   return { ok: true, codigo: s(row.codigo_gc), fila: row.sheet_row };
 });
+reg("proponerCodigoGC", "any", async (p, ctx) => {
+  const deseado = s(p.codigo);
+  const exclude = s(p.excludeCodigos).split(",").map((x) => x.trim()).filter(Boolean);
+  if (ctx.db.prueba) {
+    const r = proponerCodigoFisico([], deseado, exclude);
+    if (r.error) return { error: r.error };
+    const c = r.codigo.startsWith("TEST-") ? r.codigo : ("TEST-" + r.codigo);
+    return { codigo: c, aviso: r.aviso, fila: "prueba" };
+  }
+  const rows = await ctx.db.all("gift_cards");
+  const r = proponerCodigoFisico(rows, deseado, exclude);
+  if (r.error) return { error: r.error };
+  const fila = rows.find((x) => !x.borrado_at && normCodGc(x.codigo_gc) === r.codigo)?.sheet_row ?? null;
+  return { codigo: r.codigo, aviso: r.aviso, fila };
+});
 reg("buscarGiftCards", "any", async (p, ctx) => {
   const q = s(p.q).toLowerCase();
   if (!q) return { resultados: [] };
   const todas = q === "*";
-  const resultados = [];
+  const esCodigo = !!parseCodigoGc(q);
+  const resultados: R[] = [];
   const cats = await ctx.db.all("catalogo").catch(() => [] as R[]);
   const packs = await ctx.db.all("paquetes").catch(() => [] as R[]);
   const digs = new Map((await ctx.db.all("gift_cards_digitales").catch(() => [] as R[])).map((d) => [s(d.codigo).trim().toUpperCase(), d]));
@@ -2363,18 +2428,30 @@ reg("buscarGiftCards", "any", async (p, ctx) => {
     if (r.borrado_at) continue;
     const nom = s(r.nombre_comprador), ape = s(r.apellido_comprador);
     const blob = [codigo, s(r.cedula_comprador), nom, ape, nom + " " + ape, s(r.usado_por), s(r.notas)].join(" ").toLowerCase();
-    if (!todas && !blob.includes(q)) continue;
-    const extra = { facial: digs.get(codigo.toUpperCase())?.facial, servicio: ajs.get(String(r.id))?.servicio };
+    const porCodigo = esCodigo && (parseCodigoGc(codigo)?.base === parseCodigoGc(q)?.base);
+    if (!todas && !porCodigo && !blob.includes(q)) continue;
+    const aj = ajs.get(String(r.id));
+    const notas = leerNotas(r.notas);
+    const go = r.orig && typeof r.orig === "object" ? r.orig as R : {};
+    const ticket = s(aj?.ticket_venta) || s(go.ticket_venta);
+    const extra = { facial: digs.get(codigo.toUpperCase())?.facial || aj?.servicio, servicio: aj?.servicio };
     const info = infoSaldoGift(r, cats, packs, extra);
+    const titular = (nom + " " + ape).trim();
     resultados.push({
       fila: r.sheet_row, codigo, dia: r.dia, mes: r.mes, ano: r.ano, cedula: s(r.cedula_comprador),
-      nombre: nom, apellido: ape, factura: s(r.factura), sku: s(r.sku), valor: s(r.valor),
+      nombre: nom, apellido: ape, titular, factura: s(r.factura), sku: s(r.sku), valor: s(r.valor),
       usado: b(r.usado), fechaUso: s(r.fecha_uso), usadoPor: s(r.usado_por), notas: s(r.notas),
+      de: s(aj?.de) || notas.de, para: s(aj?.para) || notas.para, ticket, ticket_venta: ticket,
       saldo: info.saldo, facial: info.facial, saldoOrigen: info.origen,
       etiqueta: etiquetaGift(r, cats, packs, extra), prueba: s(r.origin) === "test",
     });
   }
-  return { resultados };
+  if (esCodigo) {
+    const base = parseCodigoGc(q)!.base;
+    const fam = resultados.filter((x) => parseCodigoGc(x.codigo)?.base === base);
+    for (const x of fam) { x.familia = true; x.conflicto = fam.length > 1; }
+  }
+  return { resultados, conflicto: esCodigo && resultados.filter((x) => x.familia).length > 1 };
 });
 reg("marcarGCUsada", "any", async (p, ctx, ses) => {
   let row = n(p.fila) ? await rowBySheet(ctx.db, "gift_cards", n(p.fila)) : null;

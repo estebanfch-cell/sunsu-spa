@@ -1,6 +1,7 @@
 // Título corto y claro de una solicitud de cambio/eliminación.
 // Evita mezclas como «Eliminación · Edición de TK-SO-2047».
 import { s, type Row } from "./domain.ts";
+import { extraerCodigosGc } from "./gift_beta.ts";
 
 function ticketDe(fila: string, etq: string): string {
   const m = (fila || etq).match(/TK-SO-\d+/i);
@@ -12,8 +13,8 @@ function ticketDe(fila: string, etq: string): string {
 function giftDe(fila: string, etq: string): string {
   if (/^eliminar\s+gift card\b/i.test(etq)) return etq.replace(/^eliminar\s+/i, "").trim();
   if (/^gift card\b/i.test(etq)) return etq;
-  const m = (etq || fila).match(/\d{2}-\d{3,}/);
-  if (m) {
+  const m = extraerCodigosGc(etq || fila);
+  if (m.length) {
     const rest = etq.includes("·") ? " " + etq.slice(etq.indexOf("·")).trim() : "";
     return "Gift card " + m[0] + rest;
   }

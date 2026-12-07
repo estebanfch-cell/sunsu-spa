@@ -1,3 +1,4 @@
+import { extraerCodigosGc } from "./gift_beta.ts";
 // Clientes, edición de tickets, consumos, quincena de consignación y saldo de gift card.
 // El saldo, si ya se usó en parte, vive en gift_cards.saldo, en notas (SALDO:n) y en orig.usos.
 // Si nunca se usó, la columna valor suele decir «Gift Card» (no el monto): el monto está en el catálogo (SUNSU-35 = $65).
@@ -239,7 +240,7 @@ function facSeqGift(v: unknown): number {
 function codigoEnFechaGc(fecha: unknown, codigo: string): boolean {
   const t = s(fecha), c = s(codigo).trim();
   if (!t || !c) return false;
-  const hit = (t.match(/\b\d{2}-\d{3}\b/g) || []).some((x) => x === c);
+  const hit = extraerCodigosGc(t).includes(s(c).trim().toUpperCase());
   return hit && /gift\s*card/i.test(t);
 }
 

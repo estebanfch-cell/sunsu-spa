@@ -96,7 +96,8 @@ describe("DEV-75 códigos de gift card en un paquete (huecos y sin quemar númer
     assert.match(bs, /action=getCodigosGC&n=/);
     assert.match(bs, /_renderP2GCSlots\(n\); _asignarCodigosPaqGC\(n\)/);
     assert.match(bs, /function _p2gcBannerHtml\(/);
-    assert.match(bs, /Escribe en las tarjetas exactamente estos códigos/);
+    assert.match(bs, /Códigos a guardar — puedes cambiarlos al de la tarjeta física/);
+    assert.match(bs, /function aplicarCodigoFisicoPaqGC\(/);
     assert.match(bs, /No son correlativos: algunos números intermedios ya están vendidos/);
     assert.match(bs, /si el primero es 26-188, el siguiente puede ser 26-193, no 26-189/);
     assert.match(bs, /excludeCodigos=/);
