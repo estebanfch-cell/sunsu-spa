@@ -27,7 +27,7 @@ import { cedVariantes, consultar, type Filtro } from "./query.ts";
 import { comisionUnidad, preciosDe, tipoDe, utilidadProducto } from "./productos.ts";
 import { aplicarSnapsATicket, cargarPreciosOc, snapsPorClave } from "./costos_reales.ts";
 import { claveDe } from "./ticket_beta.ts";
-import { blancosGift, fechaVenta as fechaVentaGift, giftReactivable, normCod as normCodGc, validoPorDefecto, vendidaGift as vendidaGc } from "./gift_beta.ts";
+import { fechaVenta as fechaVentaGift, giftReactivable, normCod as normCodGc, siguientesGift, validoPorDefecto, vendidaGift as vendidaGc } from "./gift_beta.ts";
 import { buscarPaquetesEn } from "./paq_buscar.ts";
 import { lineasRecepDe, periodoLabel as periodoRecepLabel, recepcionDeCiclo } from "./comision_recepcion.ts";
 
@@ -2114,13 +2114,13 @@ reg("marcarAgendadasLote", "any", async (p, ctx, ses) => {
 reg("getCodigoGC", "any", async (p, ctx, ses) => unoGC(p, ctx, ses));
 reg("getCodigosGC", "any", async (p, ctx, ses) => {
   const nNeed = Math.max(1, n(p.n) || 1);
-  if (ctx.db.prueba) return { codigos: await codigosPruebaGC(ctx, nNeed) };
-  const libres = await libresGC(ctx, {}, ses, nNeed);
-  if (libres.length < nNeed) return { error: "Solo hay " + libres.length + " código(s) disponibles, se necesitan " + nNeed };
-  return { codigos: libres.slice(0, nNeed) };
+  const ex = excludeGC(p);
+  if (ctx.db.prueba) return { codigos: await codigosPruebaGC(ctx, nNeed, ex.codigos) };
+  return { codigos: await libresGC(ctx, ex.filas, ses, nNeed, ex.codigos) };
 });
 // Códigos GC: YY-NNN con secuencia POR AÑO. Se usan primero los códigos en blanco del año en curso
-// (pre-cargados en la hoja); si no quedan, se crea el siguiente (p. ej. al cambiar de año: 27-001).
+// (pre-cargados en la hoja); si no quedan, se calcula el siguiente (p. ej. al cambiar de año: 27-001)
+// SIN escribir filas: la venta las crea al guardar el ticket (TK188 / TK189).
 // Los de años anteriores que quedaron en blanco ya no se reparten.
 export function siguienteCodigoGC(codigos: string[], yy: string): string {
   let max = 0;
@@ -2130,30 +2130,21 @@ export function siguienteCodigoGC(codigos: string[], yy: string): string {
   }
   return yy + "-" + String(max + 1).padStart(3, "0");
 }
-async function libresGC(ctx: Ctx, exclude: R, ses?: Ses, nNeed = 1) {
+function excludeGC(p: R): { filas: R; codigos: string[] } {
+  const filas: R = {};
+  for (const f of s(p.excludeFilas).split(",")) if (n(f) !== 0) filas[String(n(f))] = true;
+  const codigos = s(p.excludeCodigos).split(",").map((x) => x.trim()).filter(Boolean);
+  return { filas, codigos };
+}
+async function libresGC(ctx: Ctx, exclude: R, _ses?: Ses, nNeed = 1, excludeCodigos: string[] = []) {
   const yy = String(ecuadorParts(ctx.now).y).slice(-2);
   const todas = await ctx.db.all("gift_cards");
-  // TK188: mismo orden que «Siguiente código» (gcb_siguiente / gcb_vender): por número de código, sin repetidos.
-  const out: R[] = [];
-  for (const r of blancosGift(todas, yy)) {
-    if (exclude[String(r.sheet_row)]) continue;
-    if (!blankDia(r.dia)) continue;
-    out.push({ codigo: s(r.codigo_gc).trim(), fila: r.sheet_row });
-  }
-  if (out.length < nNeed && ses && !ctx.db.prueba) {
-    const usados = todas.map((r) => s(r.codigo_gc));
-    while (out.length < nNeed) {
-      const codigo = siguienteCodigoGC(usados, yy);
-      usados.push(codigo);
-      const saved = await ctx.db.write(actorOf(ses), "gift_cards", "insert", {}, { sheet_row: 1, codigo_gc: codigo, orig: { creado: "beta", ts: ecuadorParts(ctx.now).isoWall } });
-      out.push({ codigo, fila: saved && saved.sheet_row != null ? saved.sheet_row : null });
-    }
-  }
-  return out;
+  // TK188: mismo orden que «Siguiente código» (gcb_siguiente / gcb_vender). Nunca inserta.
+  return siguientesGift(todas, yy, nNeed, exclude, excludeCodigos).map((x) => ({ codigo: x.codigo, fila: x.fila }));
 }
 // Modo prueba: el código refleja el siguiente código REAL con prefijo TEST- (TEST-26-161 si el
 // siguiente blanco real es 26-161), sin consumirlo. Si ese TEST- ya existe, el siguiente (TEST-26-162).
-async function codigosPruebaGC(ctx: Ctx, nNeed: number): Promise<R[]> {
+async function codigosPruebaGC(ctx: Ctx, nNeed: number, excludeCodigos: string[] = []): Promise<R[]> {
   const yy = String(ecuadorParts(ctx.now).y).slice(-2);
   const todas = await ctx.db.all("gift_cards");
   const usadosTest = new Set(todas.filter((r) => s(r.origin) === "test").map((r) => s(r.codigo_gc)));
@@ -2163,20 +2154,20 @@ async function codigosPruebaGC(ctx: Ctx, nNeed: number): Promise<R[]> {
   const out: R[] = [];
   const candidatos = blancos.slice();
   const todosCod = reales.map((r) => s(r.codigo_gc));
+  const skip = new Set(excludeCodigos.map((c) => c.replace(/^TEST-/i, "").toUpperCase()));
   while (out.length < nNeed) {
     let c = candidatos.shift();
     if (!c) { c = siguienteCodigoGC(todosCod, yy); todosCod.push(c); }
-    if (usadosTest.has("TEST-" + c)) continue;
+    if (skip.has(c.toUpperCase()) || usadosTest.has("TEST-" + c)) continue;
     usadosTest.add("TEST-" + c);
     out.push({ codigo: "TEST-" + c, fila: "prueba" });
   }
   return out;
 }
 async function unoGC(p: R, ctx: Ctx, ses?: Ses) {
-  if (ctx.db.prueba) return (await codigosPruebaGC(ctx, 1))[0];
-  const exclude: R = {};
-  for (const f of s(p.excludeFilas).split(",")) if (n(f) !== 0) exclude[String(n(f))] = true;
-  const libres = await libresGC(ctx, exclude, ses);
+  const ex = excludeGC(p);
+  if (ctx.db.prueba) return (await codigosPruebaGC(ctx, 1, ex.codigos))[0];
+  const libres = await libresGC(ctx, ex.filas, ses, 1, ex.codigos);
   if (!libres.length) return { error: "Sin códigos GC disponibles" };
   return libres[0];
 }
