@@ -3,6 +3,100 @@
 import { n, s, type Row } from "./domain.ts";
 
 export const normCod = (c: unknown) => s(c).trim().toUpperCase();
+
+/** Código YY-NNN con sufijo opcional (-A, -B, …). El número de la serie no cambia. */
+export const RE_CODIGO_GC = /\b(\d{2}-\d{3,})(?:-([A-Za-z]+))?\b/g;
+export const RE_CODIGO_GC_FULL = /^(\d{2})-(\d{3,})(?:-([A-Za-z]+))?$/i;
+export type CodigoGc = { codigo: string; base: string; sufijo: string; yy: string; num: number };
+
+export function parseCodigoGc(c: unknown): CodigoGc | null {
+  const m = RE_CODIGO_GC_FULL.exec(normCod(c));
+  if (!m) return null;
+  const sufijo = m[3] ? m[3].toUpperCase() : "";
+  const base = m[1] + "-" + m[2];
+  return { codigo: sufijo ? base + "-" + sufijo : base, base, sufijo, yy: m[1], num: Number(m[2]) };
+}
+
+/** Extrae códigos completos (26-189-B, no 26-189) de un texto. */
+export function extraerCodigosGc(texto: unknown): string[] {
+  const t = s(texto);
+  const out: string[] = [];
+  const re = new RegExp(RE_CODIGO_GC.source, "gi");
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(t))) {
+    const p = parseCodigoGc(m[0]);
+    if (p && !out.includes(p.codigo)) out.push(p.codigo);
+  }
+  return out;
+}
+
+export function baseCodigoGc(c: unknown): string {
+  return parseCodigoGc(c)?.base || normCod(c);
+}
+
+/** Buscar «26-189» o «26-189-B» encuentra toda la familia (base y sufijos). */
+export function coincideBusquedaGc(codigo: unknown, q: unknown): boolean {
+  const p = parseCodigoGc(codigo);
+  const query = normCod(q);
+  if (!p || !query) return false;
+  const pq = parseCodigoGc(query);
+  if (pq) return p.base === pq.base;
+  return p.codigo.includes(query);
+}
+
+function letrasOcupadas(rows: Row[], base: string, exclude: Iterable<string> = []): Set<string> {
+  const b = parseCodigoGc(base)?.base || normCod(base);
+  const ocupados = new Set<string>();
+  const marca = (c: unknown) => {
+    const p = parseCodigoGc(c);
+    if (!p || p.base !== b) return;
+    ocupados.add(p.sufijo || "A");
+    if (p.sufijo) ocupados.add(p.sufijo);
+  };
+  for (const r of rows) {
+    if (r.borrado_at) continue;
+    marca(r.codigo_gc);
+  }
+  for (const e of exclude) marca(e);
+  return ocupados;
+}
+
+/** Siguiente sufijo libre. Si el base sin letra ya está vendido, A se considera ocupada y el siguiente es B. */
+export function siguienteSufijoLibre(rows: Row[], base: string, exclude: Iterable<string> = []): string {
+  const b = parseCodigoGc(base)?.base || normCod(base);
+  const ocupados = letrasOcupadas(rows, b, exclude);
+  for (let i = 0; i < 26; i++) {
+    const L = String.fromCharCode(65 + i);
+    if (!ocupados.has(L)) return b + "-" + L;
+  }
+  return b + "-Z";
+}
+
+export type PropuestaCodigoGc = { codigo: string; aviso?: string; error?: string };
+
+/**
+ * Código físico que el staff puede escribir al convertir un paquete.
+ * Si el exacto está libre y no hay familia vendida, se usa tal cual.
+ * Si el base ya está tomado, se propone el siguiente sufijo (p. ej. 26-189-B).
+ */
+export function proponerCodigoFisico(rows: Row[], deseado: unknown, exclude: Iterable<string> = []): PropuestaCodigoGc {
+  const p = parseCodigoGc(deseado);
+  if (!p) return { codigo: "", error: "Código inválido. Usa el formato 26-189 o 26-189-B." };
+  const excl = [...exclude].map((c) => normCod(c));
+  const exactoVendido = rows.some((r) => !r.borrado_at && normCod(r.codigo_gc) === p.codigo && (vendidaGift(r) || usadaGift(r))) || excl.includes(p.codigo);
+  const familiaVendida = rows.some((r) => !r.borrado_at && parseCodigoGc(r.codigo_gc)?.base === p.base && (vendidaGift(r) || usadaGift(r)));
+  const familiaEnTicket = excl.some((c) => parseCodigoGc(c)?.base === p.base && parseCodigoGc(c)!.codigo !== p.codigo);
+  if (!exactoVendido && (p.sufijo || (!familiaVendida && !familiaEnTicket))) {
+    return { codigo: p.codigo };
+  }
+  if (p.sufijo && exactoVendido) return { codigo: p.codigo, error: p.codigo + " ya está vendido." };
+  const sig = siguienteSufijoLibre(rows, p.base, exclude);
+  if (excl.includes(sig) || rows.some((r) => !r.borrado_at && normCod(r.codigo_gc) === sig && (vendidaGift(r) || usadaGift(r)))) {
+    return { codigo: sig, error: sig + " ya está vendido." };
+  }
+  return { codigo: sig, aviso: p.base + " ya está usado. Se usará " + sig + "." };
+}
+
 export function sinDia(v: unknown): boolean { return v == null || s(v) === "" || s(v) === "0"; }
 export function vendidaGift(r: Row): boolean { return !sinDia(r.dia) || !!s(r.nombre_comprador) || !!s(r.cedula_comprador); }
 export const usadaGift = (r: Row) => r.usado === true || r.usado === "true" || s(r.usado).toUpperCase() === "SI";
@@ -43,7 +137,7 @@ export function codigoTomado(rows: Row[], codigo: string, propioId?: unknown): b
  *  Lo usan «Siguiente código» (Gift Cards y ticket), gcb_vender y el «Generar» del ticket: siempre el mismo código. */
 export function blancosGift(rows: Row[], yy: string): Row[] {
   const rep = repetidos(rows);
-  return rows.filter((r) => !r.borrado_at && s(r.origin) !== "test" && !vendidaGift(r) && !usadaGift(r) && s(r.codigo_gc).trim().startsWith(yy + "-") && !rep.has(normCod(r.codigo_gc)))
+  return rows.filter((r) => !r.borrado_at && s(r.origin) !== "test" && !vendidaGift(r) && !usadaGift(r) && s(r.codigo_gc).trim().startsWith(yy + "-") && !parseCodigoGc(r.codigo_gc)?.sufijo && !rep.has(normCod(r.codigo_gc)))
     .sort((a, b) => numDe(a.codigo_gc) - numDe(b.codigo_gc));
 }
 /** TK189: la gift card quedó eliminada SOLO porque se canceló el ticket que la vendió (TK155): su código se puede reactivar. */
@@ -86,8 +180,8 @@ export function siguientesGift(
   if (out.length >= nWant) return out;
   let max = 0;
   for (const r of rows) {
-    const m = /^(\d{2})-(\d+)$/.exec(s(r.codigo_gc).trim());
-    if (m && m[1] === yy) max = Math.max(max, Number(m[2]));
+    const p = parseCodigoGc(r.codigo_gc);
+    if (p && p.yy === yy) max = Math.max(max, p.num);
   }
   while (out.length < nWant) {
     max++;
@@ -106,10 +200,16 @@ export function siguienteGift(rows: Row[], yy: string): { codigo: string; id: un
   const x = siguientesGift(rows, yy, 1)[0];
   return x ? { codigo: x.codigo, id: x.id } : { codigo: yy + "-001", id: null };
 }
-function numDe(c: unknown): number { const m = /-(\d+)$/.exec(s(c).trim()); return m ? Number(m[1]) : 1e9; }
+function numDe(c: unknown): number { return parseCodigoGc(c)?.num ?? 1e9; }
+function rangoSufijo(c: unknown): number {
+  const p = parseCodigoGc(c);
+  if (!p) return -1;
+  if (!p.sufijo) return 0;
+  return p.sufijo.charCodeAt(0);
+}
 export function ordenCodigo(a: Row, b: Row): number {
-  const pa = /^(\d{2})-(\d+)$/.exec(s(a.codigo_gc).trim()), pb = /^(\d{2})-(\d+)$/.exec(s(b.codigo_gc).trim());
-  if (pa && pb) return Number(pb[1]) - Number(pa[1]) || Number(pb[2]) - Number(pa[2]) || n(b.sheet_row) - n(a.sheet_row);
+  const pa = parseCodigoGc(a.codigo_gc), pb = parseCodigoGc(b.codigo_gc);
+  if (pa && pb) return pb.yy.localeCompare(pa.yy) || pb.num - pa.num || rangoSufijo(b.codigo_gc) - rangoSufijo(a.codigo_gc) || n(b.sheet_row) - n(a.sheet_row);
   if (pa) return -1; if (pb) return 1;
   return n(b.sheet_row) - n(a.sheet_row);
 }

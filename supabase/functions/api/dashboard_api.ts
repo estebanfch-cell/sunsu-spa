@@ -1,3 +1,4 @@
+import { extraerCodigosGc } from "./gift_beta.ts";
 // Dashboard estilo MineCore: periodo Hoy/Semana/Mes/Año/Rango contra el periodo anterior.
 // Acción nueva `getDashboard`. `getDashboardHoy` sigue igual para lo que ya lo usa.
 import { extend } from "./handlers.ts";
@@ -231,7 +232,7 @@ export function hechoDe(t: Row, pr: Precios, snaps?: SnapLeido[]): Hecho | null 
   // Venta de gift card (col S "SI, 26-077, 26-078"): el valor es lo que queda del ticket sin IVA.
   const vg = texto(t.venta_gift);
   if (vg.toUpperCase().startsWith("SI")) {
-    h.gcN = Math.max(1, (vg.match(/\b\d{2}-\d{3}\b/g) || []).length);
+    h.gcN = Math.max(1, extraerCodigosGc(vg).length);
     const otros = (h.facial?.val || 0) + h.paquetes.reduce((a, x) => a + x.val, 0) + h.productos.reduce((a, x) => a + x.val, 0) + h.extrasVal;
     h.gcVal = Math.max(0, tot / IVA - otros);
   }

@@ -1434,7 +1434,7 @@ function renderTicket(c){
       '<div class="gc-box" id="gc-box" style="display:'+(T.cobro==='giftcard'?'block':'none')+'">'+
         '<span class="box-lbl" style="color:var(--pink-d)">Detalle del canje de gift card</span>'+
         '<input type="text" style="width:100%;padding:9px 11px;border:1.5px solid var(--pink-m);border-radius:9px;font-size:0.84rem;outline:none;background:white;color:var(--text);font-family:inherit;margin-bottom:8px" placeholder="Código GC: 26-050..." oninput="onGcCodigo(this.value)">'+
-        '<div id="gc-saldo-hint" style="display:none;margin:-4px 0 8px;padding:6px 10px;border-radius:8px;background:#F4F0FA;color:var(--navy);font-size:0.78rem;font-weight:700"></div>'+
+        '<div id="gc-saldo-hint" style="display:none;margin:-4px 0 8px;padding:6px 10px;border-radius:8px;background:#F4F0FA;color:var(--navy);font-size:0.78rem;font-weight:700"></div>'+'<div id="gc-saldo-pick" style="display:none;margin:-2px 0 8px"></div>'+
         '<input id="gc-aplica" type="number" min="0" step="0.01" inputmode="decimal" style="width:100%;padding:9px 11px;border:1.5px solid var(--pink-m);border-radius:9px;font-size:0.84rem;outline:none;background:white;color:var(--text);font-family:inherit;margin-bottom:8px" placeholder="Monto a aplicar, ej. 95" oninput="T.gcAplica=parseFloat(this.value)||0;updatePreview()">'+
         '<div id="gc-dif" class="gc-lines" style="color:var(--navy)">Si el facial cuesta más que la gift card, se cobra y se factura solo la diferencia.</div>'+
         '<label style="display:flex;align-items:center;gap:7px;font-size:0.74rem;font-weight:600;color:var(--pink-d);cursor:pointer">'+
@@ -2171,29 +2171,49 @@ function onGcCodigo(v){
   clearTimeout(window._gcBusca);
   window._gcBusca=setTimeout(function(){
     var q=(v||'').trim();
-    if(q.length<3){ T._gcLookup=false; T._gcFacial=''; T._gcEtiqueta=''; var h0=document.getElementById('gc-saldo-hint'); if(h0){h0.textContent='';h0.style.display='none';} updatePreview(); return; }
-    fetch(APPS_SCRIPT_URL+'?action=buscarGiftCards&q='+encodeURIComponent(q))
-      .then(function(r){return r.json();})
-      .then(function(d){
-        var lista=(d&&d.resultados)||[];
-        var hit=lista.find(function(x){return String(x.codigo).toLowerCase()===q.toLowerCase();})||lista[0];
-        if(!hit){ T._gcLookup=false; T.gcSaldo=0; T._gcFacial=''; T._gcEtiqueta=''; var h0=document.getElementById('gc-saldo-hint'); if(h0){h0.textContent='';h0.style.display='none';} updatePreview(); return; }
+    var h0=document.getElementById('gc-saldo-hint');
+    var pk=document.getElementById('gc-saldo-pick');
+    function clearPick(){ if(pk){pk.style.display='none';pk.innerHTML='';} }
+    if(q.length<3){ T._gcLookup=false; T._gcFacial=''; T._gcEtiqueta=''; if(h0){h0.textContent='';h0.style.display='none';} clearPick(); updatePreview(); return; }
+    _gcBuscarLista(q).then(function(d){
+      var fam=(d&&d.familia)||[];
+      if(!fam.length){ T._gcLookup=false; T.gcSaldo=0; T._gcFacial=''; T._gcEtiqueta=''; if(h0){h0.textContent='';h0.style.display='none';} clearPick(); updatePreview(); return; }
+      function aplicar(hit){
         var saldo=hit.usado?0:(hit.saldo!=null&&String(hit.saldo)!==''?Number(hit.saldo):0);
         if(!isFinite(saldo)||saldo<0) saldo=0;
+        T.codigoGC=hit.codigo;
         T.gcSaldo=saldo;
         T._gcLookup=true;
         T._gcFacial=hit.facial||'';
-        T._gcEtiqueta=hit.etiqueta||(hit.codigo? (hit.codigo+' · $'+saldo.toFixed(saldo%1?2:0)+(hit.facial?(' ('+hit.facial+')'):'')) : '');
-        var hint=document.getElementById('gc-saldo-hint');
-        if(hint){ hint.textContent=T._gcEtiqueta||('Saldo $'+saldo.toFixed(2)); hint.style.display=T._gcEtiqueta||saldo?'block':'none'; }
+        T._gcEtiqueta=_gcLineaPersona(hit);
+        if(h0){ h0.textContent=T._gcEtiqueta; h0.style.display='block'; h0.style.color='var(--navy)'; h0.style.background='#F4F0FA'; }
         var f=FACIALES.find(function(x){return x.sku===T.facial;});
         if(!(Number(T.gcAplica)>0)) T.gcAplica=Math.min(saldo, f?f.p:saldo);
         var inp=document.getElementById('gc-aplica');
         if(inp && document.activeElement!==inp) inp.value=T.gcAplica||'';
         updatePreview();
-      }).catch(function(){ updatePreview(); });
+      }
+      if(fam.length>1){
+        T._gcLookup=false; T.gcSaldo=0; T._gcFacial=''; T._gcEtiqueta='';
+        if(h0){ h0.textContent='Hay más de una gift card con este número. Elige por el nombre (titular o Para).'; h0.style.display='block'; h0.style.color='#8B1E1E'; h0.style.background='#FDECEC'; }
+        if(pk){
+          pk.style.display='block';
+          pk.innerHTML=fam.map(function(x,i){
+            return '<button type="button" data-i="'+i+'" style="display:block;width:100%;text-align:left;margin:0 0 6px;padding:10px 12px;min-height:44px;border:1.5px solid #E8A0A0;background:#fff;border-radius:10px;font:inherit;font-size:.8rem;font-weight:700;cursor:pointer">'+_escGcCod(_gcLineaPersona(x))+'</button>';
+          }).join('');
+          pk.querySelectorAll('button').forEach(function(b){
+            b.onclick=function(){ var hit=fam[+b.getAttribute('data-i')]; clearPick(); aplicar(hit); };
+          });
+        }
+        updatePreview();
+        return;
+      }
+      clearPick();
+      aplicar(fam[0]);
+    }).catch(function(){ updatePreview(); });
   }, 280);
 }
+
 function selP3(sku){
   T.pack3=T.pack3===sku?null:sku;T.pack6=null;
   // Reset GC conversion when pack changes
@@ -2393,7 +2413,7 @@ function _allReservedCodigos(excludeIdx, excludePack, excludeGCVenta){
 function _codigosGcCorrelativos(codigos){
   var nums=[];
   for(var i=0;i<(codigos||[]).length;i++){
-    var m=/^(\d{2})-(\d+)$/.exec(String(codigos[i]||'').trim());
+    var m=/^(\d{2})-(\d+)(?:-[A-Za-z]+)?$/.exec(String(codigos[i]||'').trim());
     if(m) nums.push(Number(m[2]));
   }
   if(nums.length<2) return true;
@@ -2408,10 +2428,13 @@ function _p2gcBannerHtml(slots){
   }
   var lista=codes.map(function(c){return '<b style="font-size:0.95rem">'+_escGcCod(c)+'</b>';}).join(' · ');
   var html='<div id="p2gc-banner" style="background:#F3F0FA;border:1.5px solid var(--lavender);border-radius:10px;padding:9px 10px;margin-bottom:8px">';
-  html+='<div style="font-size:0.7rem;font-weight:700;color:var(--lavender);margin-bottom:4px">Escribe en las tarjetas exactamente estos códigos</div>';
+  html+='<div style="font-size:0.7rem;font-weight:700;color:var(--lavender);margin-bottom:4px">Códigos a guardar — puedes cambiarlos al de la tarjeta física</div>';
   html+='<div style="letter-spacing:0.02em">'+lista+'</div>';
   if(!_codigosGcCorrelativos(codes)){
-    html+='<div style="font-size:0.68rem;color:#8A5A00;margin-top:6px;font-weight:600">No son correlativos: algunos números intermedios ya están vendidos. No completes la serie (si el primero es 26-188, el siguiente puede ser 26-193, no 26-189).</div>';
+    html+='<div style="font-size:0.68rem;color:#8A5A00;margin-top:6px;font-weight:600">No son correlativos: algunos números intermedios ya están vendidos. No completes la serie (si el primero es 26-188, el siguiente puede ser 26-193, no 26-189), salvo que escribas un sufijo (-B) porque la tarjeta física ya tiene ese número.</div>';
+  }
+  if(codes.some(function(c){return /-\d+-[A-Za-z]+$/.test(String(c));})){
+    html+='<div style="font-size:0.68rem;color:var(--navy);margin-top:6px">El sufijo (-A, -B) distingue tarjetas físicas con el mismo número. Si la tarjeta dice 26-189 y ese código ya existía, el sistema usa 26-189-B. Al canjear, busca 26-189 y elige por el nombre.</div>';
   }
   html+='</div>';
   return html;
@@ -2454,6 +2477,8 @@ function _renderP2GCSlots(n){
     html += '<button data-i="'+i+'" data-t="digital" onclick="selPaqGCTipo(+this.dataset.i,this.dataset.t,'+n+')" style="flex:1;padding:6px;border-radius:8px;border:1.5px solid '+(isDig?bordLav:bordGray)+';background:'+(isDig?bgLav:'white')+';font-size:0.68rem;font-weight:700;cursor:pointer;color:'+(isDig?bordLav:'var(--gray)')+'">📱 Digital</button>';
     html += '<button data-i="'+i+'" data-t="fisica" onclick="selPaqGCTipo(+this.dataset.i,this.dataset.t,'+n+')" style="flex:1;padding:6px;border-radius:8px;border:1.5px solid '+(isFis?bordLav:bordGray)+';background:'+(isFis?bgLav:'white')+';font-size:0.68rem;font-weight:700;cursor:pointer;color:'+(isFis?bordLav:'var(--gray)')+'">📦 Física</button>';
     html += '</div>';
+    html += '<label style="font-size:0.65rem;font-weight:700;color:var(--navy)">Código de la tarjeta física</label>';
+    html += '<input type="text" autocomplete="off" value="'+_escGcCod(slot.codigo)+'" placeholder="Ej: 26-188 o 26-189-B" onchange="aplicarCodigoFisicoPaqGC('+i+','+n+',this.value)" style="width:100%;box-sizing:border-box;margin:2px 0 7px;padding:7px 9px;min-height:40px;border:1.5px solid var(--cream-d);border-radius:8px;font:inherit;font-size:0.8rem;letter-spacing:0.04em">';
     html += '<button data-i="'+i+'" onclick="generarCodigoGC_paq(+this.dataset.i,'+n+')" style="width:100%;padding:7px;background:'+(hasCode?'var(--green-l)':'var(--lavender)')+';color:'+(hasCode?'var(--green)':'white')+';border:none;border-radius:9px;font-size:0.72rem;font-weight:700;cursor:pointer">';
     html += (hasCode?'🔄 Regenerar':'🎲 Generar código')+'</button>';
     html += '</div>';
@@ -2570,6 +2595,35 @@ function generarCodigoGC_paq(idx, n){
 
 /* TK188: «Siguiente código: 26-XXX» en la venta de gift card del ticket (y en la venta suelta). Solo lectura
    (gcb_siguiente): no reserva ni escribe nada; «Generar» y el ticket usan exactamente ese mismo código. */
+function aplicarCodigoFisicoPaqGC(idx, n, raw){
+  n = n || T.paq2gcN || (T.pack3?3:6);
+  var slotKey = n===3?'paq2gcSlots3':'paq2gcSlots6';
+  if(!T[slotKey]) T[slotKey]=[];
+  if(!T[slotKey][idx]) T[slotKey][idx]={tipo:'digital'};
+  var deseado=String(raw||'').trim().toUpperCase();
+  if(!deseado){
+    T[slotKey][idx].codigo='';
+    T[slotKey][idx].gcFila=null;
+    T.paq2gcSlots=T[slotKey];
+    _renderP2GCSlots(n);
+    if(typeof updatePreview==='function') updatePreview();
+    return;
+  }
+  var used=_allReservedCodigos(idx, n);
+  var call=(typeof api==='function'?api:(typeof window.api==='function'?window.api:null));
+  var req=call?Promise.resolve(call('proponerCodigoGC',{codigo:deseado,excludeCodigos:used.join(',')})):Promise.reject(new Error('sin api'));
+  req.then(function(d){
+    if(d&&d.error){ toast(d.error,'#B86B6B'); return; }
+    T[slotKey][idx].codigo=(d&&d.codigo)||deseado;
+    T[slotKey][idx].gcFila=(d&&d.fila!=null)?d.fila:null;
+    T.paq2gcSlots=T[slotKey];
+    if(d&&d.aviso) toast(d.aviso,'#C9A227');
+    else toast('GC #'+(idx+1)+' → '+T[slotKey][idx].codigo,'var(--green)');
+    _renderP2GCSlots(n);
+    if(typeof updatePreview==='function') updatePreview();
+  }).catch(function(){ toast('No se pudo validar el código','#B86B6B'); });
+}
+
 function _gcSigPintar(id){
   var el=document.getElementById(id||'gc-sig-hint'); if(!el||typeof api!=='function') return;
   api('gcb_siguiente',{}).then(function(r){
@@ -2847,24 +2901,61 @@ function _gcLineaEsPack(sku){
   var l=L.find(function(x){return x.k===sku;});
   return !!(l&&l.b==='pack');
 }
-function _gcBuscarCodigo(q){
+function _gcLineaPersona(x){
+  if(!x) return '';
+  var saldo=(x.usado?0:(x.saldo!=null&&String(x.saldo)!==''?Number(x.saldo):0));
+  if(!isFinite(saldo)||saldo<0) saldo=0;
+  var parts=[String(x.codigo||'')];
+  var tit=(x.titular||((x.nombre||'')+' '+(x.apellido||'')).trim()||'').trim();
+  if(tit) parts.push(tit);
+  if(x.para) parts.push('Para: '+x.para);
+  parts.push(x.usado?'usada':('$'+(saldo.toFixed(saldo%1?2:0))));
+  var tk=x.ticket||x.ticket_venta||'';
+  if(tk) parts.push(tk);
+  return parts.join(' · ');
+}
+function _gcFamiliaDe(lista, q){
+  lista=lista||[];
+  q=String(q||'').trim().toUpperCase();
+  var m=q.match(/^(\d{2}-\d+)/);
+  var base=m?m[1]:'';
+  var fam=base?lista.filter(function(x){
+    var c=String(x.codigo||'').toUpperCase();
+    return c===q || c===base || c.indexOf(base+'-')===0 || x.familia;
+  }):lista;
+  if(!fam.length) fam=lista;
+  return fam;
+}
+function _gcBuscarLista(q){
   q=String(q||'').trim();
-  if(q.length<3) return Promise.resolve(null);
+  if(q.length<3) return Promise.resolve({resultados:[],familia:[],conflicto:false,q:q});
   var call=(typeof api==='function'?api:(typeof window.api==='function'?window.api:null));
-  var p=call?Promise.resolve(call('buscarGiftCards',{q:q})):Promise.reject(new Error('sin api'));
-  function pick(d){
+  function pack(d){
     var lista=(d&&d.resultados)||[];
-    var low=q.toLowerCase();
-    return lista.find(function(x){return String(x.codigo).toLowerCase()===low;})||lista[0]||null;
+    var fam=_gcFamiliaDe(lista,q);
+    var conf=!!(d&&d.conflicto)||fam.length>1;
+    return {resultados:lista,familia:fam,conflicto:conf,q:q};
   }
-  return p.then(pick).catch(function(){
-    if(typeof APPS_SCRIPT_URL==='undefined'||!APPS_SCRIPT_URL) return null;
+  var req=call?Promise.resolve(call('buscarGiftCards',{q:q})):Promise.reject(new Error('sin api'));
+  return req.then(pack).catch(function(){
+    if(typeof APPS_SCRIPT_URL==='undefined'||!APPS_SCRIPT_URL) return {resultados:[],familia:[],conflicto:false,q:q};
     return fetch(APPS_SCRIPT_URL+'?action=buscarGiftCards&q='+encodeURIComponent(q))
       .then(function(r){return r.json();})
-      .then(pick)
-      .catch(function(){return null;});
+      .then(pack)
+      .catch(function(){return {resultados:[],familia:[],conflicto:false,q:q};});
   });
 }
+function _gcBuscarCodigo(q){
+  return _gcBuscarLista(q).then(function(d){
+    var lista=(d&&d.familia)||(d&&d.resultados)||[];
+    var low=String(q||'').trim().toLowerCase();
+    var exact=lista.find(function(x){return String(x.codigo).toLowerCase()===low;});
+    if(exact) return exact;
+    if(lista.length===1) return lista[0];
+    return null;
+  });
+}
+
 function _gcSaldoConocido(hit){
   if(!hit||hit.usado) return 0;
   var origen=String(hit.saldoOrigen||hit.origen||'');
@@ -2955,7 +3046,7 @@ function _gcCruzarAbrir(sku){
     '<p style="margin:8px 0 12px;font-size:.82rem;color:var(--gray)">Cruza el código con <b>'+_tkEsc(linea.n)+'</b> ($'+bruto.toFixed(2)+'). El valor de la gift se descuenta de esa línea (paquete, producto u otro). Si es el paquete de este ticket y hoy usan la 1.ª sesión, el facial queda en $0 — no se cobra aparte.</p>'+
     '<label style="font-size:.75rem;font-weight:700;color:var(--navy)">Código de gift card</label>'+
     '<input id="gc-cruzar-cod" type="text" autocomplete="off" placeholder="ej. 26-160" style="width:100%;margin:4px 0 8px;padding:10px 12px;min-height:44px;border:1.5px solid var(--cream-d);border-radius:10px;font:inherit">'+
-    '<div id="gc-cruzar-hint" style="display:none;font-size:.78rem;font-weight:700;margin:0 0 10px"></div>'+
+    '<div id="gc-cruzar-hint" style="display:none;font-size:.78rem;font-weight:700;margin:0 0 10px"></div>'+'<div id="gc-cruzar-pick" style="display:none;margin:0 0 10px"></div>'+
     '<div style="font-size:.75rem;font-weight:700;color:var(--navy);margin-bottom:6px">Valor:</div>'+
     '<div id="gc-cruzar-modos" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">'+
       '<button type="button" id="gc-val-auto" data-modo="automatico" style="'+btnEst(true)+'">Automático</button>'+
@@ -3004,25 +3095,54 @@ function _gcCruzarAbrir(sku){
     pintarModos();
     if(modo==='manual'&&inpM&&!(opts&&opts.silent)) setTimeout(function(){ inpM.focus(); inpM.select&&inpM.select(); },30);
   }
+  function pintarPick(fam){
+    var box=document.getElementById('gc-cruzar-pick');
+    if(!box) return;
+    if(!fam||fam.length<2){ box.style.display='none'; box.innerHTML=''; return; }
+    box.style.display='block';
+    box.innerHTML=fam.map(function(x,i){
+      return '<button type="button" data-i="'+i+'" style="display:block;width:100%;text-align:left;margin:0 0 6px;padding:10px 12px;min-height:44px;border:1.5px solid #E8A0A0;background:#fff;border-radius:10px;font:inherit;font-size:.8rem;font-weight:700;cursor:pointer">'+_escGcCod(_gcLineaPersona(x))+'</button>';
+    }).join('');
+    box.querySelectorAll('button').forEach(function(b){
+      b.onclick=function(){ aplicarHit(fam[+b.getAttribute('data-i')]); };
+    });
+  }
+  function aplicarHit(r){
+    var box=document.getElementById('gc-cruzar-pick');
+    if(box){ box.style.display='none'; box.innerHTML=''; }
+    hit=r;
+    if(!r){ pintarHint(false,'Gift card no encontrada'); pintarModos(); return; }
+    if(r.usado){ pintarHint(false,'Esa gift card ya está usada'); hit=null; pintarModos(); return; }
+    var saldo=_gcSaldoConocido(r);
+    var sin=_gcSinValorRegistrado(r);
+    if(sin){
+      pintarHint(true,_gcLineaPersona(r)+' · sin valor registrado');
+      setModo('manual',{silent:true});
+      return;
+    }
+    if(!(saldo>0)){ pintarHint(false,'Esa gift card no tiene saldo'); hit=null; pintarModos(); return; }
+    pintarHint(true,_gcLineaPersona(r));
+    if(inpC && document.activeElement!==inpC) inpC.value=r.codigo||inpC.value;
+    if(modo==='automatico'&&inpM&&document.activeElement!==inpM) inpM.value=Math.min(saldo,bruto).toFixed(2);
+    pintarModos();
+  }
   function buscar(){
     var q=(inpC&&inpC.value||'').trim();
-    if(q.length<3){ hit=null; pintarHint(false,''); pintarModos(); return; }
-    _gcBuscarCodigo(q).then(function(r){
+    if(q.length<3){ hit=null; pintarHint(false,''); pintarPick(null); pintarModos(); return; }
+    _gcBuscarLista(q).then(function(d){
       if((inpC&&inpC.value||'').trim().toLowerCase()!==q.toLowerCase()) return;
-      hit=r;
-      if(!r){ pintarHint(false,'Gift card no encontrada'); pintarModos(); return; }
-      if(r.usado){ pintarHint(false,'Esa gift card ya está usada'); hit=null; pintarModos(); return; }
-      var saldo=_gcSaldoConocido(r);
-      var sin=_gcSinValorRegistrado(r);
-      if(sin){
-        pintarHint(true,(r.etiqueta||('Gift card '+r.codigo))+' · sin valor registrado');
-        setModo('manual',{silent:true});
+      var fam=(d&&d.familia)||[];
+      if(!fam.length){ hit=null; pintarHint(false,'Gift card no encontrada'); pintarPick(null); pintarModos(); return; }
+      if(fam.length>1){
+        hit=null;
+        pintarHint(false,'Hay más de una gift card con este número. Elige por el nombre (titular o Para).');
+        if(hint){ hint.style.color='#8B1E1E'; }
+        pintarPick(fam);
+        pintarModos();
         return;
       }
-      if(!(saldo>0)){ pintarHint(false,'Esa gift card no tiene saldo'); hit=null; pintarModos(); return; }
-      pintarHint(true,(r.etiqueta||('Gift card '+r.codigo))+' · saldo $'+saldo.toFixed(2));
-      if(modo==='automatico'&&inpM&&document.activeElement!==inpM) inpM.value=Math.min(saldo,bruto).toFixed(2);
-      pintarModos();
+      pintarPick(null);
+      aplicarHit(fam[0]);
     });
   }
   var tBus;
@@ -3057,8 +3177,12 @@ function _gcCruzarAbrir(sku){
       if(!(monto>0)){ toast('Indica el monto a cruzar','#B86B6B'); return; }
       if(_gcCruzarAplicar(sku,r.codigo||codigo,monto,r.etiqueta||'',modo,valor)) _gcCruzarCerrar();
     }
-    if(hit&&String(hit.codigo).toLowerCase()===codigo.toLowerCase()) go(hit);
-    else _gcBuscarCodigo(codigo).then(go);
+    if(hit) go(hit);
+    else _gcBuscarLista(codigo).then(function(d){
+      var fam=(d&&d.familia)||[];
+      if(fam.length>1){ toast('Hay más de una gift card con este número. Elige por el nombre.','#B86B6B'); return; }
+      go(fam[0]||null);
+    });
   };
 }
 function _ldRender(){
@@ -4028,10 +4152,10 @@ function enviarTicket(){
 
   // Registrar todos los slots de conversión paquete→GC
   // Registrar GCs en sheet GIFT CARDS (slots de ambos packs)
-  const _slotsGC = (T.paq2gcSlots3||[]).concat(T.paq2gcSlots6||[]).filter(function(s){return s&&s.codigo&&s.gcFila;});
+  const _slotsGC = (T.paq2gcSlots3||[]).concat(T.paq2gcSlots6||[]).filter(function(s){return s&&s.codigo;});
   const _slotPromises = _slotsGC.map(function(s){
     return fetch(APPS_SCRIPT_URL+'?action=registrarGC'
-        +'&fila='+encodeURIComponent(s.gcFila)
+        +'&fila='+encodeURIComponent(s.gcFila||'')
         +'&codigo='+encodeURIComponent(s.codigo)
         +'&cedula='+encodeURIComponent((payload.cedula||''))
         +'&nombre='+encodeURIComponent((payload.nombre||''))

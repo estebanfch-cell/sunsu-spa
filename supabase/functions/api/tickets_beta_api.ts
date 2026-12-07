@@ -1,3 +1,4 @@
+import { extraerCodigosGc } from "./gift_beta.ts";
 // Detalle de ticket de la beta (Emilia 17/11, como la orden de venta de MineCore).
 import { compararLineasVisual, exigeJustificacionDescuento, resumenCuadre } from "./cuadre_lineas.ts";
 import { mapaAliases } from "./inventario_modelo.ts";
@@ -948,7 +949,7 @@ export function faseA(r: Row): boolean {
   const fotos = [r.fotos, r.fotos_antes, r.fotos_despues].some((v) => /https?:/.test(s(v)));
   return !!fac && fac !== "-" && !!notas && fotos;
 }
-function codigosGc(v: unknown): string[] { return [...new Set((s(v).match(/\b\d{2}-\d{3}\b/g) || []))]; }
+function codigosGc(v: unknown): string[] { return extraerCodigosGc(v); }
 function hhmm(v: unknown): string { return hmUtc(v).replace(":", ""); }
 function claveTarjeta(r: Row): string { return "tk_" + ymdUtc(r.timestamp) + "_" + hhmm(r.timestamp) + "_" + s(r.id_3).split(".")[0]; }
 
