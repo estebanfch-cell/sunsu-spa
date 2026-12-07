@@ -60,3 +60,17 @@ export function alertaCanje(t: Row, lineas: Row[], paqs: Row[] = [], gcCanje = f
   if (!uso && hay && !gcCanje && lineas.some((l) => /canje paquete/i.test(s(l.nombre)))) return ["Línea de canje de paquete sin uso de paquete ese día"];
   return [];
 }
+
+/**
+ * DEV-77 (Emilia 2026-12-07): una mejora de paquete (p. ej. Porcelana → Reset) NO se hace cerrando el paquete anterior y vendiendo otro
+ * (cuenta dos ventas y paga doble comisión). Aviso en el ticket cuando se marcan 2 o más sesiones del MISMO paquete (comprado otro día)
+ * el día del ticket y ese ticket vende un paquete nuevo. No bloquea: una admin decide si es un cierre legítimo.
+ */
+export function alertaMejoraMalHecha(t: Row, lineas: Row[], paqs: Row[] = []): string[] {
+  const dia = ymd(t.timestamp);
+  const vendePaquete = lineas.some((l) => s(l.tipo) === "paquete" && l.excluir_comision !== true && n(l.precio_unit) > 0);
+  if (!vendePaquete) return [];
+  const cerrado = paqs.find((p) => s(p.fechaCompra).slice(0, 10) !== dia && ((p.usos as Row[]) || []).filter((u) => u.usado && s(u.fecha).slice(0, 10) === dia).length >= 2);
+  if (!cerrado) return [];
+  return ["Posible mejora de paquete mal hecha: se marcaron varias sesiones" + (s(cerrado.codigo) ? " de " + s(cerrado.codigo) : "") + " hoy y se vende un paquete nuevo. Pide a una admin que cambie el MISMO paquete al nuevo y cobra solo la diferencia («Diferencia por mejora de paquete»)."];
+}

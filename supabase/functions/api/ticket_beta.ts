@@ -3,6 +3,7 @@
 // Total del ticket = Σ líneas − promo − descuento del ticket. Subtotal = total / 1.15; IVA = total − subtotal.
 import { IVA, PACK_X3, PACK_X6, facDigitosDe, facialSku, giftAddBackPaquete, giftNetoDeLinea, motivosPaqueteComision, n, netoPaqueteReal, packSesiones, round2, s, skuCode, skuSunsu, type FacialLinea, type PaqueteLinea, type PromoPaq, type Row, type TicketIn } from "./domain.ts";
 
+import { esDiferenciaMejora } from "./migo_lineas.ts";
 export const IVA_TK = 1.15;
 export interface LineaTk { id?: string; tipo: string; sku: string; nombre?: string; cantidad: number; precio_unit: number; descuento_tipo?: string | null; descuento_valor?: number; excluir_comision?: boolean; estimado?: boolean; canje?: boolean; cortesia?: boolean; promo?: string; paqueteSesion?: string; consumoInterno?: boolean; valorNominal?: number; gcCodigo?: string }
 export interface Promo { nombre: string; tipo: string; valor: number; valor2?: number; codigos: string[] }
@@ -277,7 +278,7 @@ export function lineasEditadasAMano(cab: Row | undefined): boolean {
 }
 
 /** Comisiones: aplica sobre el ticket del sistema las exclusiones y TODAS las líneas de la beta (varios faciales/paquetes). */
-export function overlayComision<T extends { productos: { sku: string; qty: number; ventaNeta?: number; compraComision?: number }[]; exclFacial: boolean; exclPaquete: boolean; exclProducto: boolean; exclExtras: boolean; extras?: string; facial?: string; pack3?: string; pack6?: string; netoPack?: number; netoPack6?: number; faciales?: FacialLinea[]; paquetes?: PaqueteLinea[] }>(t: T, cab: Row | undefined, lineas: Row[] | undefined): T {
+export function overlayComision<T extends { productos: { sku: string; qty: number; ventaNeta?: number; compraComision?: number }[]; exclFacial: boolean; exclPaquete: boolean; exclProducto: boolean; exclExtras: boolean; extras?: string; facial?: string; pack3?: string; pack6?: string; netoPack?: number; netoPack6?: number; faciales?: FacialLinea[]; paquetes?: PaqueteLinea[]; mejoras?: { neto: number }[] }>(t: T, cab: Row | undefined, lineas: Row[] | undefined): T {
   if (!cab) return t;
   const out = { ...t };
   if (cab.neto_pack != null && cab.neto_pack !== "") out.netoPack = n(cab.neto_pack);
@@ -334,6 +335,25 @@ export function overlayComision<T extends { productos: { sku: string; qty: numbe
       if (p6.length) { out.pack6 = p6.map((p) => p.texto).join(" | "); if (p6[0].neto) out.netoPack6 = p6[0].neto; }
     }
   } else if (L.some((l) => s(l.tipo) === "paquete" && l.excluir_comision === true)) out.exclPaquete = true;
+  // DEV-77: «Diferencia por mejora de paquete» cobrada (solo la diferencia): comisión proporcional, nunca un paquete vendido.
+  const mej = mejorasDeLineas(L);
+  if (mej.length) out.mejoras = mej;
+  return out;
+}
+
+/** DEV-77: diferencias por mejora de paquete cobradas (neto sin IVA). El canje en $0 y las líneas con comisión excluida no cuentan. */
+export function mejorasDeLineas(L: Row[]): { neto: number }[] {
+  const out: { neto: number }[] = [];
+  for (const l of L) {
+    if (!esDiferenciaMejora({ tipo: l.tipo, nombre: l.nombre, promo: l.promo })) continue;
+    if (l.excluir_comision === true || l.canje === true) continue;
+    // Las líneas guardan el precio CON IVA; la venta neta (sin IVA) ya viene en el snapshot. Sin snapshot: total de línea ÷ 1.15.
+    const bruto = l.snapshot_at != null && l.snapshot_at !== "" && l.venta_neta != null && l.venta_neta !== ""
+      ? n(l.venta_neta)
+      : (l.total_linea != null && l.total_linea !== "" ? n(l.total_linea) : n(l.precio_unit) * (n(l.cantidad) || 1) - n(l.descuento_monto)) / IVA;
+    const neto = round2(bruto);
+    if (neto > 0) out.push({ neto });
+  }
   return out;
 }
 

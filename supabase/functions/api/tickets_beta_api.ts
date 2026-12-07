@@ -28,10 +28,10 @@ import { ETQ_SIN_COBRO, giftCortesia, nombreLineaGift, paqueteDeCanje, sesionPaq
 import { listaProductos } from "./productos_api.ts";
 import { SOLICITUD_HOOKS, veTicket } from "./inline_api.ts";
 import { asegurarPaquetesVenta } from "./paquete_venta.ts";
-import { alertaCanje } from "./canje_linea.ts";
+import { alertaCanje, alertaMejoraMalHecha } from "./canje_linea.ts";
 import { avisosDuplicado } from "./ticket_idempotencia.ts";
 import { calcularTicket, claveDe, type LineaTk, type Promo } from "./ticket_beta.ts";
-import { cicloInicio, comisionFacialLinea, compraParaComision, marcaDePersona, pagaComisionFacial, toCosmMark, aplicarAprendiz } from "./domain.ts";
+import { MEJORA_PROPORCIONAL_DESDE, cicloInicio, comisionFacialLinea, compraParaComision, marcaDePersona, pagaComisionFacial, toCosmMark, aplicarAprendiz } from "./domain.ts";
 import { canonStaff, esNombreAdmin, listaStaffActivo } from "./tickets_staff.ts";
 import { cfgAplicada } from "./comision_cfg.ts";
 import { snapProducto, ventaNetaLineas } from "./productos.ts";
@@ -327,6 +327,15 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
   const L = await lineasDe(ctx, r, cab, cat);
   const promo = cab && s(cab.promo_nombre) ? (promoDe(cab, promos) || { nombre: s(cab.promo_nombre), tipo: "$", valor: n(cab.promo_monto), codigos: [] }) : null;
   const calc = calcularTicket(L, { tipo: s(cab?.descuento_tipo) || null, valor: n(cab?.descuento_valor) }, promo);
+  // DEV-77: la «Diferencia por mejora de paquete» muestra la MISMA comisión que Comisiones (% del tramo × diferencia sin IVA); nunca un paquete vendido.
+  try {
+    const mejLin = (calc.lineas as unknown as Row[]).filter((l) => l.mejoraPaquete === true && n(l.precio_unit) > 0 && l.canje !== true && l.excluir_comision !== true);
+    if (mejLin.length && ymdUtc(r.timestamp) >= MEJORA_PROPORCIONAL_DESDE && cab?.excluir_cosmetologa !== true) {
+      const { cicloDe } = await import("./handlers.ts");
+      const m = (await cicloDe(ctx, ymdUtc(r.timestamp))).mejorasTk.get(clave);
+      mejLin.forEach((l, i) => { l.comision = i === 0 && m ? m.monto : 0; if (i === 0 && m) l.comisionNota = m.nota; });
+    }
+  } catch { /* sin comisión visible: Comisiones sigue calculándola */ }
   const orig = r.orig && typeof r.orig === "object" ? r.orig as Row : {};
   const anulado = orig.anulado === true;
   const fac = b(r.fac), cob = b(r.cob);
@@ -349,6 +358,9 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
   } catch { linkFac = ""; }
   const facRealLed = hayFactura(r.fac_7, dFac, linkFac);
   const pagoDirLed = esPagoDirecto(r);
+  const paqsMejora = cab?.lineas_beta === true && !vacias && ymdUtc(r.timestamp) >= FALTA_DESDE
+    ? await paquetesDe(ctx.db, normCedula(s(r.id_3)), normNombre(s(r.nombre) + " " + s(r.apellido))).catch(() => [] as Row[])
+    : [] as Row[];
   const faltaFacLed = faltaFacturaTicket({ anulado, facReal: facRealLed, total: calc.total, fecha: ymdUtc(r.timestamp), pagoDirecto: pagoDirLed });
   return {
     ok: true, clave, admin, falta: (await hay(ctx)) ? "" : FALTA, nombresSku,
@@ -375,7 +387,7 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
     documentos: [...docsDe(r), ...docsBeta(cab)],
     ...(((cab?.datos || {}) as Row).cruce_ticket ? { cruce_ticket: ((cab!.datos || {}) as Row).cruce_ticket } : {}),
     ...(Array.isArray(((cab?.datos || {}) as Row).abonos_recibidos) ? { abonos_recibidos: ((cab!.datos || {}) as Row).abonos_recibidos } : {}),
-    faltan: [...faltaDe(r, (cab?.datos || {}) as Row), ...(cab?.lineas_beta === true && !vacias && ymdUtc(r.timestamp) >= FALTA_DESDE ? alertaCanje(r, calc.lineas as unknown as Row[], await paquetesDe(ctx.db, normCedula(s(r.id_3)), normNombre(s(r.nombre) + " " + s(r.apellido))).catch(() => []), !!parseGcCanje(r.gift_card) && !/^\s*SI\b/i.test(s(r.paquete))) : []), ...(avisoCobro ? [avisoCobro] : [])], promos, puedeEditar: admin && !anulado, puedeCancelar: admin && !anulado, puedePedir: !admin && !esVisor(ses.rol), soloLectura: esVisor(ses.rol),
+    faltan: [...faltaDe(r, (cab?.datos || {}) as Row), ...(cab?.lineas_beta === true && !vacias && ymdUtc(r.timestamp) >= FALTA_DESDE ? [...alertaCanje(r, calc.lineas as unknown as Row[], paqsMejora, !!parseGcCanje(r.gift_card) && !/^\s*SI\b/i.test(s(r.paquete))), ...(ymdUtc(r.timestamp) >= MEJORA_PROPORCIONAL_DESDE ? alertaMejoraMalHecha(r, calc.lineas as unknown as Row[], paqsMejora) : [])] : []), ...(avisoCobro ? [avisoCobro] : [])], promos, puedeEditar: admin && !anulado, puedeCancelar: admin && !anulado, puedePedir: !admin && !esVisor(ses.rol), soloLectura: esVisor(ses.rol),
     productosSistema: productQtys(r).length,
     ...(await extrasTicket(ctx, ses, r, cab, calc.total)),
     ...(await cuadreVista(ctx, r, calc.lineas as unknown as Row[], cab, ses, cat, promos)),

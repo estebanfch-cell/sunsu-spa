@@ -778,6 +778,8 @@ export interface TicketIn {
   paquetes?: PaqueteLinea[];
   /** TK210: 0.5 si el ticket se subió tarde (desde el 21/11/2026); ausente = 1. Aplica a servicios y productos. */
   factor?: number;
+  /** DEV-77: «Diferencia por mejora de paquete» cobradas en el ticket (neto sin IVA). No son un paquete vendido: pagan % del tramo × la diferencia. */
+  mejoras?: { neto: number }[];
 }
 
 /** TK210: factor de comisión de un ticket (1 salvo «Subido tarde · 50%»). */
@@ -997,6 +999,43 @@ export function comisionPaqueteMonto(neto: number, pct: number, ciclo?: string):
   if (dia && dia >= CICLO_PAQ_CENTAVOS_DESDE) return round2(bruto);
   return Math.floor(round2(bruto) + 1e-9);
 }
+/**
+ * DEV-77 (Emilia 2026-12-07): mejorar un paquete (p. ej. Porcelana → Reset) cambia el MISMO paquete y se cobra solo la diferencia.
+ * La mejora NO es un paquete vendido (no suma al tramo ni al nivel) y paga el % del tramo donde caería el siguiente paquete
+ * × la diferencia sin IVA. Equivale a: comisión del paquete nuevo × (diferencia ÷ precio del paquete nuevo).
+ * Rige para tickets desde esta fecha; lo anterior no se toca.
+ */
+export const MEJORA_PROPORCIONAL_DESDE = "2026-12-07";
+
+export interface MejoraTk { t: TicketIn; neto: number; pos: number; fx: number; fecha: string }
+
+/** Mejoras de una persona en un ciclo, con la posición de tramo (paquetes ya contados + 1) en el momento de cada ticket. Misma fuente para Comisiones, el resumen de hoy y el ticket. */
+export function mejorasDePersona(tickets: TicketIn[], cosm: string, ciclo: string, fin: string): MejoraTk[] {
+  const out: MejoraTk[] = [];
+  let unidades = 0;
+  for (const t of tickets) {
+    if (t.cosm !== cosm || t.fecha < ciclo || t.fecha > fin || esInterno(t.cosm, t.cedula)) continue;
+    if (!t.exclPaquete) {
+      unidades += paquetesDeTicket(t).length;
+      if (t.fecha >= MEJORA_PROPORCIONAL_DESDE) {
+        for (const m of t.mejoras || []) {
+          const neto = round2(n(m.neto));
+          if (neto > 0) out.push({ t, neto, pos: unidades + 1, fx: factorTk(t), fecha: t.fecha });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/** Comisión de una mejora: % del tramo de su posición × diferencia sin IVA (al centavo), × factor de ticket tarde y de aprendiz. */
+export function comisionMejoraLinea(m: Pick<MejoraTk, "neto" | "pos" | "fx" | "fecha">, mark: CosmMark | undefined, ciclo: string, tramos: TramoPaquete[]): number {
+  if (!(mark && mark.es)) return 0;
+  const pct = pctTramoDe(m.pos, tramos);
+  const base = round2((pct / 100) * n(m.neto)) * (m.fx == null ? 1 : m.fx);
+  return aplicarAprendiz(base, mark, m.fecha, ciclo);
+}
+
 /** Nº de factura del ticket (fac_7, # FAC o datos.factura), solo dígitos, para cruzar con Migo. */
 export function facDigitosDe(r: { fac_7?: unknown; orig?: unknown; datos?: unknown } | null | undefined): string {
   if (!r) return "";
@@ -1574,11 +1613,24 @@ export function calcularCiclo(
         if (r.paquetes < m.meta) { next = { nivel: "N" + m.nivel, faltan: m.meta - r.paquetes, premio: m.premio }; break; }
       }
     }
+    // DEV-77: las mejoras de paquete (solo la diferencia) no son un paquete vendido: no suman al tramo y pagan % × diferencia.
+    let comMejoras = 0, nMejoras = 0, netoMejoras = 0;
+    if (regimen === "tramo" && !congelado) {
+      for (const m of mejorasDePersona(propios, r.cosm, ciclo, fin)) {
+        const c = comisionMejoraLinea(m, mark, ciclo, tarifas);
+        tardePaquetes = round2(tardePaquetes + comisionMejoraLinea({ ...m, fx: 1 }, mark, ciclo, tarifas) - c);
+        comMejoras = round2(comMejoras + c);
+        netoMejoras = round2(netoMejoras + m.neto);
+        nMejoras += 1;
+      }
+      premio = round2(premio + comMejoras);
+    }
     r.comPaquetes = premio;
     r.nivel = nivel;
     const aprendizEtiqueta = etiquetaAprendizDe(mark, ciclo, fin, r.fechas);
     return {
       ...r, es, congelado, next, comFaciales: round2(r.comFaciales), comExtras: round2(r.comExtras), comPaquetes: round2(premio),
+      comMejoras, nMejoras, netoMejoras,
       tardeFaciales: round2(r.tardeFaciales), tardeExtras: round2(r.tardeExtras), tardePaquetes, tardeProductos: 0,
       aprendizEtiqueta,
     };

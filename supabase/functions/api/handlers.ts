@@ -5,7 +5,7 @@ import { acceso, clampPersonal, esAdmin, esPropio, flagsDeRol, gateAccion, lectu
 import { actorOf, asignarTicketBeta, conTelefono, ensureUsers, espejo, expSesion, guardarArchivo, kvGet, kvSet, loadSes, loadUsuario, logAccion, nextSheet, publico, rowBySheet } from "./lib.ts";
 import {
   ADMIN, ALL_ROLES, APP_VERSION, BETA_TABLES, IVA, LEGACY_APPS_SCRIPT_URL,
-  PROD_COLS, RECEP, USO_FIELDS, addDays, b, calcularCiclo, cantAmpollas, cicloFin, cicloInicio, ciclosEntre, comisionProductos, comisionRecepcionDia, contarExtras,
+  PROD_COLS, RECEP, USO_FIELDS, addDays, b, calcularCiclo, comisionMejoraLinea, mejorasDePersona, cantAmpollas, cicloFin, cicloInicio, ciclosEntre, comisionProductos, comisionRecepcionDia, contarExtras,
   compraParaComision, desglosePaquetesTramo, listaExtrasPagados, marcaDePersona, PCT_COMISION_PRODUCTO, toCosmMark,
   cotCalcular, ecuadorParts, esCanje, esCanjeSinCobro, esInterno, estadoTicket, facialSku, hashPin, hmUtc, isAdmin, n, newSalt,
   nombreEsAdmin, normCedula, normNombre, normalizarTramos, packSesiones, puedeCotizar, prodCol, productQtys, repartirPagos, rolCalcular, round2,
@@ -398,6 +398,9 @@ export async function cicloDe(ctx: Ctx, fecha?: string) {
   const marcas = await marks(ctx);
   const calc = calcularCiclo(tks, marcas, cfg, ciclo, hit ? n(hit.n_cosmetologas) : null, admins, tramos);
   const lineas = new Map<string, LineasPersona>();
+  // DEV-77: comisión de cada «Diferencia por mejora de paquete» (misma función que Comisiones); el ticket la muestra con este valor.
+  const clavePorTk = new Map<TicketIn, string>(tks.map((t, i) => [t, claveTk(rowsTk[i])]));
+  const mejorasTk = new Map<string, { monto: number; pct: number; neto: number; nota: string }>();
   const finCiclo = cicloFin(ciclo);
   for (const p of calc.personas) {
     const enCiclo = (t: TicketIn) => t.fecha >= ciclo && t.fecha <= finCiclo && t.cosm === p.cosm;
@@ -464,6 +467,22 @@ export async function cicloDe(ctx: Ctx, fecha?: string) {
       prev.vendido = round2(prev.vendido + pk.neto);
       packMap.set(kPk, prev);
     });
+    // DEV-77: las mejoras de paquete van en su propia línea (no cuentan como paquete vendido).
+    if (calc.regimen === "tramo") {
+      const markMj = marcaDePersona(marcas, p.cosm);
+      const mejoraLinea: LineaCom = { sku: "MEJORA", nombre: "Mejora de paquete (solo la diferencia)", qty: 0, monto: 0, vendido: 0 };
+      for (const m of mejorasDePersona(tks, p.cosm, ciclo, finCiclo)) {
+        const monto = comisionMejoraLinea(m, markMj, ciclo, tramos);
+        const pct = pctTramoDe(m.pos, tramos);
+        mejoraLinea.qty += 1;
+        mejoraLinea.monto = round2(mejoraLinea.monto + monto);
+        mejoraLinea.vendido = round2(mejoraLinea.vendido + m.neto);
+        mejoraLinea.nota = notaPaqueteComision(pct, m.neto, ["solo la diferencia"]);
+        const k = clavePorTk.get(m.t);
+        if (k) mejorasTk.set(k, { monto: round2((mejorasTk.get(k)?.monto || 0) + monto), pct, neto: round2((mejorasTk.get(k)?.neto || 0) + m.neto), nota: notaPaqueteComision(pct, m.neto, ["mejora de paquete · solo la diferencia"]) });
+      }
+      if (mejoraLinea.qty) packMap.set("MEJORA", mejoraLinea);
+    }
     const paquetes = cuadrarLineas([...packMap.values()].sort((a, b) => a.nombre.localeCompare(b.nombre)), p.comPaquetes);
     lineas.set(p.cosm, {
       productos, extras, faciales, paquetes,
@@ -487,7 +506,7 @@ export async function cicloDe(ctx: Ctx, fecha?: string) {
   for (const p of calc.personas) {
     hoyPorNombre.set(p.cosm, armarResumenHoy(tks, p.cosm, ymdHoy, ciclo, finCiclo, marcas, cfg, cmap, tramos, calc.regimen));
   }
-  return { calc, comRecep: round2(comRecep), diasRecep, vendidoRecep, lineasRecep, recepcion: rec, multas, ciclo, fin: finCiclo, admins, tramos, lineas, ymdHoy, hoyPorNombre };
+  return { calc, comRecep: round2(comRecep), diasRecep, vendidoRecep, lineasRecep, recepcion: rec, multas, ciclo, fin: finCiclo, admins, tramos, lineas, ymdHoy, hoyPorNombre, mejorasTk };
 }
 type LineaCom = { sku: string; nombre: string; qty: number; monto: number; vendido: number; nota?: string };
 type LineasPersona = {
@@ -571,6 +590,12 @@ function armarResumenHoy(
     const monto = aplicarAprendiz(basePk, mark, pk.fecha, ciclo);
     out.comPaquetes = round2(out.comPaquetes + monto);
   });
+  // DEV-77: mejora de paquete = % del tramo × diferencia, sin sumar paquete (misma función que Comisiones).
+  if (regimen === "tramo") {
+    for (const m of mejorasDePersona(tks, cosm, ciclo, fin)) {
+      if (m.fecha === ymd) out.comPaquetes = round2(out.comPaquetes + comisionMejoraLinea(m, mark, ciclo, tramos));
+    }
+  }
   out.comFaciales = round2(out.comFaciales);
   out.comExtras = round2(out.comExtras);
   out.comProductos = round2(out.comProductos);
@@ -2969,6 +2994,13 @@ function detallePersona(nombre: string, packs: Awaited<ReturnType<typeof cicloDe
         const prev = tramos.get(id) || { etiqueta, pct, n: 0, monto: 0 };
         prev.n += t.n;
         prev.monto = round2(prev.monto + t.monto);
+        tramos.set(id, prev);
+      }
+      if (p.es && n(p.nMejoras) > 0) {
+        const id = "mejora|proporcional";
+        const prev = tramos.get(id) || { etiqueta: "Mejoras de paquete", pct: "proporcional", n: 0, monto: 0 };
+        prev.n += n(p.nMejoras);
+        prev.monto = round2(prev.monto + n(p.comMejoras));
         tramos.set(id, prev);
       }
     } else if (pack.calc.regimen === "nivel" && p.es && (p.paquetes || p.comPaquetes)) {
