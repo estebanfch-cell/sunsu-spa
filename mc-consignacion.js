@@ -69,7 +69,10 @@
       (c.historial && c.historial.length ? '<div class="mccf-card"><b>OC de consignación anteriores</b><ul class="mcoc-log">' + c.historial.map(function (h) { return '<li><a href="#/m/compras/oc/' + encodeURIComponent(h.id) + '">' + e(h.numero) + "</a> · " + e(f(h.desde)) + " → " + e(f(h.hasta)) + " · " + $m(h.total) + "</li>"; }).join("") + "</ul></div>" : "");
   }
   // TK27: conteo inicial — pasa a la bodega Consignación lo que hoy está en Venta / Cabinas / Casa.
+  var UNA_BODEGA_VENTA = true;
   function conteoHtml() {
+    // DEV-74b (Emilia 07/12/2026): una sola bodega de Venta; ya no se pasa stock a una bodega «Consignación».
+    if (UNA_BODEGA_VENTA) return '<div class="mccf-card"><b>4 · Bodega</b><div class="mccf-sub">Los productos de consignación están dentro de la bodega Venta junto con los propios. Consignación es solo el dueño: sirve para pagar al proveedor lo vendido. No hace falta pasar nada a otra bodega.</div></div>';
     var c = K.c, ci = K.ci;
     var head = '<div class="mccf-card" id="cn-ci"><div class="mcoc-top"><div><b>4 · Conteo inicial consignación</b><div class="mccf-sub">Pasa a la bodega Consignación el stock real de estos productos que hoy está en Venta, Cabinas o Casa. Nada se mueve solo: tú pones cuánto y queda registrado.</div></div>' +
       (ci ? "" : '<div class="mcoc-pills"><button class="btn ghost small" type="button" id="cn-ci-abrir"' + (c.bodegaConsig === false ? " disabled" : "") + ">Abrir propuesta</button></div>") + "</div>";

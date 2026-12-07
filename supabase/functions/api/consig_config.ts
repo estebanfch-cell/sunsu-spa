@@ -22,6 +22,13 @@ export async function famsConsig(ctx: Ctx): Promise<Set<string>> {
   if (!f || !f.length) return new Set(FAM_CONSIG_DEF);
   return new Set(f.filter((r) => r.consignacion === true).map((r) => s(r.familia).toUpperCase()));
 }
+/** DEV-74b (Emilia 07/12/2026): ¿de quién es el stock? Del proveedor (consignación) si su proveedor está en
+ *  consignación y el producto no es «propio» — aunque se venda desde Cabina (ML-009…014, t1027u).
+ *  Es solo el dueño: todo está en la misma bodega Venta. */
+export function duenoConsig(p: Row | undefined, on: Set<string>): boolean {
+  if (!p) return false;
+  return on.has(famDe(s(p.sku))) && s(p.beta_origen) !== "propio";
+}
 /** ¿El producto entra a consignación? Proveedor ON y el producto no apagado; las máscaras que se venden desde Cabina nunca. */
 export function consigEfectiva(p: Row | undefined, on: Set<string>): boolean {
   if (!p || vendeDesdeCabina(p)) return false;

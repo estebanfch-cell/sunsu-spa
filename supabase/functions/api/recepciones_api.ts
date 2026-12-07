@@ -16,7 +16,7 @@ import { famsConsig } from "./consig_config.ts";
 import { recibirRestock, restockParaRecibir, restocksAbiertos } from "./consignacion_beta_api.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
-const BODEGAS_OK = ["VENTA", "CASA", "CABINA", "CAB2", "CAB3", "CONSIGNACION"];
+const BODEGAS_OK = ["VENTA", "CASA", "CABINA", "CAB2", "CAB3"];
 
 /** Si la bodega destino no existe (p. ej. sin la SQL de CONSIGNACION), entra a Venta como antes. */
 function conBodega(G: Row[], bods: Row[]): Row[] {
@@ -120,7 +120,7 @@ extend("rcp_recibir", "any", async (p, ctx, ses) => {
     let bodega = s(it.bodega_id) || s(g.bodega_id);
     const b = bods.find((x) => x.id === bodega);
     if (!b || !BODEGAS_OK.includes(s(b.codigo))) bodega = s(g.bodega_id);
-    // t974u: un producto de consignación siempre entra a CONSIGNACION, no a Venta.
+    // DEV-74b: un producto de consignación entra a Venta (su bodega de destino), con dueño consignación.
     if (s(g.origen) === "consignacion") bodega = s(g.bodega_id);
     for (const r of repartir(L.filter((x) => x.producto_id === g.producto_id), q)) recibir.push({ oc_linea_id: r.id, cantidad: r.cantidad, bodega_id: bodega });
     log.push(`${s(g.sku)} +${q} → ${s(bods.find((x) => x.id === bodega)?.nombre || bodega)}`);

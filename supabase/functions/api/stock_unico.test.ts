@@ -16,7 +16,7 @@ describe("fuente única de stock", () => {
     assert.equal(overlayCuenta({ bodega: "OFICINA" }), true);
     assert.equal(vaAlKardex("CONSIGNACION"), true); assert.equal(vaAlKardex("BCONSIG"), true); assert.equal(vaAlKardex("CABINA"), false);
     assert.equal(KARDEX_GRUPO.CONSIGNACION, "11111111-1111-4111-8111-111111111111");
-    assert.equal(KARDEX_GRUPO.BCONSIG, "66666666-6666-4666-8666-666666666666");
+    assert.equal(KARDEX_GRUPO.BCONSIG, "11111111-1111-4111-8111-111111111111", "DEV-74b: una sola bodega Venta");
     assert.equal(refStock({ producto_id: "p", sku: "X", bodega: "consignacion", delta: -1, tipo: "ajuste", doc_id: "d", doc_numero: "AJ-1", nota: "" }), "stk:d:p:CONSIGNACION");
   });
   it("la ficha ya no lee Venta del cálculo viejo (ventaLegacy) ni suma el overlay de Venta", () => {

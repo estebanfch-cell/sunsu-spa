@@ -11,8 +11,8 @@
     cur: null, ch: {}, ed: null, tab: "resumen", motivo: "",
   };
   // TK27: la clave CONSIGNACION es la bodega Venta; BCONSIG es la bodega Consignación real.
-  // TK34 (Emilia 18/11): la bodega Consignación ya no se muestra como bodega aparte (ni filtro ni columna);
-  // su stock se ve dentro de Venta como «🤝 en consignación». Los datos y la ruta de recepción no cambian.
+  // DEV-74b (Emilia 07/12/2026): hay UNA sola bodega de Venta con productos de consignación y propios.
+  // Consignación es solo el dueño (🤝 junto al stock de Venta), para pagar al proveedor.
   var GRUPOS = [["CONSIGNACION", "Venta"], ["CABINA", "Bodega Cabina"], ["OFICINA", "Bodega Oficina"]];
   function sinBodConsig(stock) {
     var L = (stock || []).slice(), i = -1;
@@ -20,7 +20,8 @@
     if (i < 0) return L;
     var c = L.splice(i, 1)[0], v = null;
     L.forEach(function (g) { if (g.grupo === "CONSIGNACION") v = g; });
-    if (v) v._consig = (Number(c.cantidad) || 0); else L.unshift({ grupo: "CONSIGNACION", nombre: "Venta", cantidad: 0, _consig: Number(c.cantidad) || 0 });
+    // DEV-74b (Emilia 07/12/2026): una sola bodega de Venta; lo que quede en la antigua bodega Consignación es Venta.
+    if (v) v.cantidad = (Number(v.cantidad) || 0) + (Number(c.cantidad) || 0); else L.unshift({ grupo: "CONSIGNACION", nombre: "Venta", cantidad: Number(c.cantidad) || 0 });
     return L;
   }
   // TK34 / t973u: la columna y el filtro «Venta» incluyen el stock de la bodega Consignación
@@ -31,10 +32,9 @@
   }
   function ventaHtml(p) {
     if (p.tipo === "servicio") return '<span class="mcp-sub">—</span>';
-    var g = p.porGrupo || {}, v = Number(g.CONSIGNACION) || 0, c = Number(g.BCONSIG) || 0;
-    if (c && !v) return q2(c) + ' <span class="mcp-sc">🤝</span>';
-    if (c && v) return q2(v + c) + ' <span class="mcp-sc">🤝 ' + q2(c) + "</span>";
-    return q2(v);
+    // DEV-74b: 🤝 = producto de consignación (dueño el proveedor); está en la misma bodega Venta.
+    var g = p.porGrupo || {}, v = (Number(g.CONSIGNACION) || 0) + (Number(g.BCONSIG) || 0);
+    return q2(v) + (p.consignacion ? ' <span class="mcp-sc" title="Consignación: se paga al proveedor al venderse">🤝</span>' : "");
   }
   var SUBS = [["CABINA_1", "Cabina 1"], ["CABINA_2", "Cabina 2"], ["CABINA_3", "Cabina 3"]];
   var PRECIO = { beta_pvp: 1, beta_compra_real: 1, beta_compra_comision: 1 };
@@ -292,9 +292,8 @@
     if (p.tipo === "servicio") return "";
     var g = p.porGrupo || {};
     var bits = [];
-    var v = Number(g.CONSIGNACION) || 0, c = Number(g.BCONSIG) || 0;
-    if (v) bits.push("Venta " + q2(v));
-    if (c) bits.push("🤝 consignación " + q2(c));
+    var v = (Number(g.CONSIGNACION) || 0) + (Number(g.BCONSIG) || 0);
+    if (v) bits.push("Venta " + q2(v) + (p.consignacion ? " 🤝" : ""));
     if (Number(g.CABINA)) bits.push("Cabina " + q2(g.CABINA));
     if (Number(g.OFICINA)) bits.push("Oficina " + q2(g.OFICINA));
     return bits.join(" · ");
@@ -749,7 +748,6 @@
   function stockChips(stock) {
     var out = [];
     sinBodConsig(stock).forEach(function (g) {
-      if (g._consig) out.push('<span class="mcp-sc">🤝 consignación</span> ' + q2(g._consig) + " u");
       if (g.grupo === "CABINA") (g.subs || []).forEach(function (s) { if (Number(s.cantidad)) out.push('<span class="mcp-sc">' + e(s.nombre) + "</span> " + q2(s.cantidad) + " u"); });
       else if (Number(g.cantidad)) out.push('<span class="mcp-sc">' + e(g.nombre) + "</span> " + q2(g.cantidad) + " u");
     });
@@ -818,7 +816,7 @@
       left = '<div class="mcp-card"><div class="mcp-sub">Cantidad disponible · todas las bodegas</div><div class="mcp-big">' + q2(tot) + "</div>" +
         sinBodConsig(r.stock).map(function (g) {
           var hh = '<div class="mcp-grp"><div class="mcp-gh"><span>▾ ' + e(g.nombre) + (g.nota ? "<small>" + e(g.nota) + "</small>" : "") + '</span><span class="mcp-gq">' + q2(g.cantidad) + " u" + (puedeAjustar() && g.grupo !== "CABINA" ? ajBtn(g.grupo, "", g.nombre, g.cantidad) : "") + "</span></div>";
-          if (g._consig) hh += '<div class="mcp-sr"><span>🤝 En consignación (del proveedor, aparte)</span><span>' + q2(g._consig) + " u</span></div>";
+          if (g.grupo === "CONSIGNACION" && r.producto && r.producto.consignacion) hh += '<div class="mcp-sr"><span>🤝 De consignación (del proveedor; se le paga al venderse)</span><span>' + q2(g.cantidad) + " u</span></div>";
           if (g.grupo === "CABINA") {
             hh += (g.subs || []).map(function (s) { return '<div class="mcp-sr' + (Number(s.cantidad) ? "" : " vac") + '"><span>' + e(s.nombre) + "</span><span>" + q2(s.cantidad) + (puedeAjustar() ? ajBtn("CABINA", s.codigo || "", g.nombre + " · " + s.nombre, s.cantidad) : "") + "</span></div>"; }).join("");
             if (g.abierto) hh += '<div class="mcp-sr"><span>Abierto en uso</span><span>' + q2(g.abierto) + " " + e(g.unidad || "") + "</span></div>";

@@ -5,10 +5,11 @@
 import type { Ctx } from "./lib.ts";
 import { s, type Row } from "./domain.ts";
 import { runErp } from "./erp.ts";
-import { BOD_CONSIG, BOD_VENTA } from "./productos.ts";
+import { BOD_VENTA } from "./productos.ts";
 
 /** Grupo de Productos → bodega del kardex. CONSIGNACION = bodega VENTA (nombre histórico del grupo). */
-export const KARDEX_GRUPO: Record<string, string> = { CONSIGNACION: BOD_VENTA, BCONSIG: BOD_CONSIG };
+// DEV-74b: BCONSIG ya no es otra bodega física; todo es Venta (el dueño consignación va en el movimiento).
+export const KARDEX_GRUPO: Record<string, string> = { CONSIGNACION: BOD_VENTA, BCONSIG: BOD_VENTA };
 
 export interface MovStock {
   producto_id: string; sku: string; bodega: string; sub?: string; delta: number;

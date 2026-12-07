@@ -18,7 +18,7 @@ import { BODEGA_CABINA, BODEGA_CASA, BODEGA_CONSIGNACION, BODEGA_VENTA, applyPla
 import { PROP_CONSIG } from "./inventario_modelo.ts";
 import { crearActa } from "./actas_api.ts";
 import { listaProductos } from "./productos_api.ts";
-import { consigEfectiva, famsConsig } from "./consig_config.ts";
+import { consigEfectiva, duenoConsig, famsConsig } from "./consig_config.ts";
 import { cargarPreciosConsig, ocLegacyDelPeriodo } from "./consig_precios.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
@@ -55,7 +55,11 @@ export async function stockConsig(ctx: Ctx, ses: Ses, familia: string): Promise<
     if (!sku.startsWith(familia + "-") || s(p.beta_eliminado_at)) continue;
     const f = fila.get(s(p.id)); if (!f) continue;
     const g = (f.porGrupo || {}) as Row;
-    const consignacion = round2(n(g.BCONSIG)), venta = round2(n(g.CONSIGNACION)), cabina = round2(n(g.CABINA)), casa = round2(n(g.OFICINA));
+    // DEV-74b (Emilia 07/12/2026): una sola bodega de Venta. Lo que un producto de consignación tiene en Venta
+    // ES su stock en consignación (el dueño es el proveedor); la antigua bodega CONSIGNACION queda en 0.
+    const esCons = duenoConsig(p, on);
+    const ventaBodega = round2(n(g.CONSIGNACION));
+    const consignacion = round2(n(g.BCONSIG) + (esCons ? ventaBodega : 0)), venta = esCons ? 0 : ventaBodega, cabina = round2(n(g.CABINA)), casa = round2(n(g.OFICINA));
     // En Sunsu = bodega CONSIGNACION + lo que todavía está en Venta (el stock del sistema viejo).
     // La bodega CONSIGNACION empieza en 0 hasta el «Conteo inicial»; esas unidades no son «fuera» de consignación.
     // TK-OC1630 (Emilia t1027u): lo recibido en la bodega CONSIGNACION del último pedido se muestra
@@ -71,7 +75,7 @@ function notaStock(stock: Row[]): string {
   const venta = stock.filter((x) => n(x.venta) > 0 && n(x.consignacion) === 0).length;
   const fuera = stock.filter((x) => n(x.fuera) > 0).length;
   const bits = [];
-  if (venta) bits.push(`${venta} producto(s) tienen el stock de consignación todavía en Venta (el del sistema viejo): la columna «En consignación» ya lo suma. Si quieres pasarlo a la bodega Consignación, usa «Conteo inicial consignación».`);
+  if (venta) bits.push(`${venta} producto(s) de esta marca no son de consignación (propios de Sunsu): su stock en Venta no se paga al proveedor.`);
   if (fuera) bits.push(`${fuera} producto(s) tienen stock en Cabinas / Casa.`);
   return bits.join(" ");
 }
@@ -235,23 +239,24 @@ export async function restockParaRecibir(ctx: Ctx, id: string, admin = false): P
   const prov = provs.find((p) => p.id === x.proveedor_id);
   const porId = new Map(prods.map((p) => [s(p.id), p]));
   const L = Array.isArray(x.lineas) ? x.lineas as Row[] : [];
-  const cons = bods.find((b) => s(b.id) === BODEGA_CONSIGNACION);
+  // DEV-74b: el restock de consignación entra a la bodega Venta (una sola bodega), con dueño consignación.
+  const cons = bods.find((b) => s(b.id) === BODEGA_VENTA);
   const recibido = L.some((l) => n(l.recibido) > 0 || n(l.no_recibido) > 0);
   const estado = s(x.estado) === "abierta" ? (recibido ? "Recibida parcial" : "Por recibir") : s(x.estado) === "recibida" ? "Recibida" : "Anulada";
   return {
     ok: true, admin,
     oc: { id: "rst:" + s(x.id), numero: s(x.numero), fecha: s(x.created_at).slice(0, 10), tipo: "restock", estado, proveedor: proveedorVisible(prov, hoja, L.map((l) => l.sku), admin), recibible: s(x.estado) === "abierta" && !!cons },
-    bloqueado: !cons ? "Falta la bodega CONSIGNACION (20261117_beta_bodega_consignacion.sql)." : s(x.estado) === "anulada" ? "Este pedido de restock está anulado." : "",
+    bloqueado: !cons ? "Falta la bodega Venta." : s(x.estado) === "anulada" ? "Este pedido de restock está anulado." : "",
     grupos: L.map((l) => {
       const p = porId.get(s(l.producto_id));
-      return { producto_id: s(l.producto_id), sku: skuCode(s(l.sku) || s(p?.sku)), codigoSunsu: codigoSunsuDe(s(p?.sku) || s(l.sku), s(p?.codigo_sunsu)), nombre: s(l.nombre) || s(p?.nombre), pedido: n(l.cantidad), recibido: n(l.recibido), no_recibido: n(l.no_recibido), pendiente: pendienteRst(l), lineas: [s(l.producto_id)], uso: "vendible", origen: "consignacion", deshacer: 0, bodega_id: BODEGA_CONSIGNACION, barras: barrasFabrica(p) };
+      return { producto_id: s(l.producto_id), sku: skuCode(s(l.sku) || s(p?.sku)), codigoSunsu: codigoSunsuDe(s(p?.sku) || s(l.sku), s(p?.codigo_sunsu)), nombre: s(l.nombre) || s(p?.nombre), pedido: n(l.cantidad), recibido: n(l.recibido), no_recibido: n(l.no_recibido), pendiente: pendienteRst(l), lineas: [s(l.producto_id)], uso: "vendible", origen: "consignacion", deshacer: 0, bodega_id: BODEGA_VENTA, barras: barrasFabrica(p) };
     }),
     bodegas: cons ? [{ id: s(cons.id), codigo: s(cons.codigo), nombre: s(cons.nombre), tipo: s(cons.tipo) }] : [],
     recepciones: actas.filter((a) => s(a.restock_id) === s(x.id)).map((a) => ({ id: s(a.id), numero: s(a.numero), fecha: s(a.created_at), por: s(a.creado_por) })),
   };
 }
 
-/** TK27: recibir un pedido de restock (RST) en 📥 Recepciones. Lo recibido entra a la bodega CONSIGNACION
+/** TK27: recibir un pedido de restock (RST) en 📥 Recepciones. Lo recibido entra a la bodega Venta con dueño consignación (DEV-74b)
  *  (kardex: recepcion, doc restock); lo no recibido se anula. Cuando no queda nada pendiente, el RST queda «recibida».
  *  Se genera el acta de entrega-recepción como en las OC. */
 export async function recibirRestock(ctx: Ctx, ses: Ses, id: string, ins: Row[], nota: string, idemIn = ""): Promise<Row> {
@@ -264,7 +269,6 @@ export async function recibirRestock(ctx: Ctx, ses: Ses, id: string, ins: Row[],
   const yaTodo = idem && (Array.isArray(x.lineas) ? x.lineas as Row[] : []).some((l) => Array.isArray(l.idems) && (l.idems as unknown[]).includes(idem));
   if (yaTodo) return { ok: true, duplicado: true, recepcion: s(x.numero), acta: "", estado: s(x.estado) };
   if (s(x.estado) !== "abierta") return { error: "Este pedido ya no está abierto" };
-  if (!(await todas(ctx, "erp_bodegas")).some((b) => s(b.id) === BODEGA_CONSIGNACION)) return { error: "Falta la bodega CONSIGNACION" };
   const L = (Array.isArray(x.lineas) ? x.lineas as Row[] : []).map((l) => ({ ...l }));
   const steps: Step[] = [], filas: Row[] = [], log: string[] = [];
   for (const it of ins) {
@@ -290,9 +294,9 @@ export async function recibirRestock(ctx: Ctx, ses: Ses, id: string, ins: Row[],
     // Con erp_tx (0071) stock + pedido van en una transacción. Sin ella, si el stock entró y falló guardar
     // el pedido, el reintento salta el movimiento (misma clave) y solo completa el pedido: nunca duplica.
     const ref = idem ? `rst:${s(x.id)}:${idem}:${s(l.producto_id)}` : `rst:${s(x.id)}:${s(l.producto_id)}:r${antes}+${q}`;
-    steps.push({ op: "move", producto_id: s(l.producto_id), bodega_id: BODEGA_CONSIGNACION, delta: q, tipo: "recepcion", doc_tipo: "restock", doc_id: s(x.id), nota: "restock " + s(x.numero), legacy_ref: ref, propietario: PROP_CONSIG, aprobar_negativo: true });
-    filas.push({ sku: s(l.sku), nombre: s(l.nombre), pedido: n(l.cantidad), recibido: q, no_recibido: 0, bodega: "Consignación" });
-    log.push(`${s(l.sku)} +${q} → Consignación`);
+    steps.push({ op: "move", producto_id: s(l.producto_id), bodega_id: BODEGA_VENTA, delta: q, tipo: "recepcion", doc_tipo: "restock", doc_id: s(x.id), nota: "restock " + s(x.numero), legacy_ref: ref, propietario: PROP_CONSIG, aprobar_negativo: true });
+    filas.push({ sku: s(l.sku), nombre: s(l.nombre), pedido: n(l.cantidad), recibido: q, no_recibido: 0, bodega: "Venta (consignación)" });
+    log.push(`${s(l.sku)} +${q} → Venta (consignación)`);
   }
   if (!filas.length) return { error: "Marca al menos un producto como Recibido (con cantidad) o No recibido" };
   const listo = L.every((l) => pendienteRst(l) <= 0);
@@ -310,6 +314,7 @@ export async function recibirRestock(ctx: Ctx, ses: Ses, id: string, ins: Row[],
   return { ok: true, recepcion: s(x.numero), acta, estado };
 }
 
+const UNA_BODEGA_VENTA: boolean = true;
 const ORIGEN_CONTEO: Record<string, { bodega: string; grupo: string; nombre: string }> = {
   VENTA: { bodega: BODEGA_VENTA, grupo: "CONSIGNACION", nombre: "Venta" },
   CABINA: { bodega: BODEGA_CABINA, grupo: "CABINA", nombre: "Bodega Cabina" },
@@ -334,6 +339,9 @@ extend("cns_conteo_inicial", "any", async (p, ctx, ses) => {
  *  📦 Productos baje lo mismo. Nunca más de lo que hay. Queda en log_acciones. */
 extend("cns_conteo_transferir", "any", async (p, ctx, ses) => {
   const no = soloAdmin(ses); if (no) return no;
+  // DEV-74b (Emilia 07/12/2026): ya no hay una bodega de consignación aparte: la consignación vive en Venta
+  // (solo cambia el dueño). Pasar stock a «Consignación» ya no tiene sentido.
+  if (UNA_BODEGA_VENTA) return { error: "Ya no hace falta: desde el 07/12/2026 los productos de consignación están dentro de la bodega Venta (solo cambia el dueño, para pagar al proveedor)." };
   const actor = actorOf(ses);
   if (!(await todas(ctx, "erp_bodegas")).some((b) => s(b.id) === BODEGA_CONSIGNACION)) return { error: "Falta la bodega CONSIGNACION" };
   const prov = (await provsConsig(ctx)).find((x) => x.id === s(p.proveedor_id));

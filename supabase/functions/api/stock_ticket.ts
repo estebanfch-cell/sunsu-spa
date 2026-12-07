@@ -9,7 +9,7 @@
 //  · Edición (ajustarStockLineas): «agregar línea» también siempre a Venta, y también saltaba uso cabina.
 //
 // Ahora todos llaman a sincronizarStockTicket():
-//  · Destino: consignación (proveedor con Consignación ON y producto no «propio») → bodega CONSIGNACION;
+//  · Destino: consignación (proveedor con Consignación ON y producto no «propio») → bodega Venta con dueño consignación (DEV-74b: una sola bodega);
 //    productos que se venden desde Cabina (uso cabina o ML-009…014) → CABINA; lo demás → VENTA.
 //  · Tickets con fecha de atención desde el corte del conteo físico (04/12/2026 18:45): se compara lo que el
 //    ticket DEBE haber sacado (sus líneas de producto) con lo que YA sacó en el kardex (movimientos con su
@@ -69,7 +69,8 @@ export function destinoVenta(p: Row, famsOn: Set<string>): Destino {
   if (consigEfectiva(p, famsOn)) return "CONSIGNACION";
   return "VENTA";
 }
-export const BODEGA_DE: Record<Destino, string> = { CONSIGNACION: BODEGA_CONSIGNACION, CABINA: BODEGA_CABINA, VENTA: BODEGA_VENTA };
+// DEV-74b: consignación y propio salen de la MISMA bodega de Venta; cambia solo el dueño del movimiento.
+export const BODEGA_DE: Record<Destino, string> = { CONSIGNACION: BODEGA_VENTA, CABINA: BODEGA_CABINA, VENTA: BODEGA_VENTA };
 
 /** Neto que el ticket sacó por bodega (positivo = unidades fuera). Solo ventas/anulaciones (la receta de cabina no). */
 export function sacadoPorBodega(movs: Row[], productoId: string): Map<string, number> {
@@ -130,8 +131,9 @@ export function planStockTicket(x: PlanIn): Row[] {
         if (falta <= 1e-9 || q <= 0) continue;
         const dev = r4(Math.min(falta, q));
         out.push({
-          producto_id: pid, bodega_id: bod, delta: dev, tipo: "anulacion", doc_tipo: "ticket", ticket_ref: x.ref,
-          propietario: bod === BODEGA_CONSIGNACION ? PROP_CONSIG : undefined, nota: "quitar línea " + x.ref,
+          // DEV-74b: lo que salió de la antigua bodega Consignación vuelve a Venta (una sola bodega), dueño consignación.
+          producto_id: pid, bodega_id: bod === BODEGA_CONSIGNACION ? BODEGA_VENTA : bod, delta: dev, tipo: "anulacion", doc_tipo: "ticket", ticket_ref: x.ref,
+          propietario: bod === BODEGA_CONSIGNACION || (bod === BODEGA_VENTA && destinoVenta(p, x.famsOn) === "CONSIGNACION") ? PROP_CONSIG : undefined, nota: "quitar línea " + x.ref,
           legacy_ref: `tk-sync:${x.ref}:${sku}:${nMovs}:dev${i++}:${r4(antes)}>${r4(antes + dif)}`,
         });
         falta = r4(falta - dev);

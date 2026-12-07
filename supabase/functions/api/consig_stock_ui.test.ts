@@ -7,7 +7,7 @@ const js = readFileSync(new URL("mc-productos.js", root), "utf8");
 const html = readFileSync(new URL("index.html", root), "utf8");
 const sw = readFileSync(new URL("sw.js", root), "utf8");
 
-const CACHE = "sunsu-2026-12-07-GC1";
+const CACHE = "sunsu-2026-12-07-BODEGA1";
 
 describe("Productos: stock de consignación se ve en Venta (t973u)", () => {
   it("la versión de la página coincide con el service worker", () => {
@@ -35,13 +35,13 @@ describe("Productos: stock de consignación se ve en Venta (t973u)", () => {
     assert.match(js, /else if \(c\.id === "g_CONSIGNACION"\) v = ventaHtml\(p\)/);
   });
 
-  it("la ficha/tarjeta muestra 🤝 consignación aparte de Venta (no las mezcla en un solo número silencioso)", () => {
-    assert.match(js, /if \(c\) bits\.push\("🤝 consignación " \+ q2\(c\)\)/);
+  it("DEV-74b: una sola bodega Venta; 🤝 marca que el producto es de consignación (dueño), no otra bodega", () => {
+    assert.match(js, /bits\.push\("Venta " \+ q2\(v\) \+ \(p\.consignacion \? " 🤝" : ""\)\)/);
     const htmlFn = js.match(/function ventaHtml\(p\) \{[\s\S]*?\n  \}/);
     assert.ok(htmlFn);
     const ventaHtml = new Function("p", "function q2(v){return String(v)}" + htmlFn[0] + "; return ventaHtml(p);");
-    assert.match(ventaHtml({ porGrupo: { CONSIGNACION: 0, BCONSIG: 7 } }), /7/);
-    assert.match(ventaHtml({ porGrupo: { CONSIGNACION: 0, BCONSIG: 7 } }), /🤝/);
-    assert.equal(ventaHtml({ porGrupo: { CONSIGNACION: 5, BCONSIG: 0 } }), "5");
+    assert.match(ventaHtml({ porGrupo: { CONSIGNACION: 7 }, consignacion: true }), /^7 .*🤝/);
+    assert.match(ventaHtml({ porGrupo: { CONSIGNACION: 0, BCONSIG: 7 } }), /^7/, "lo que quede en la antigua bodega se ve en Venta");
+    assert.equal(ventaHtml({ porGrupo: { CONSIGNACION: 5, BCONSIG: 0 } }), "5", "propio (JN, SU, Bazar): sin 🤝");
   });
 });

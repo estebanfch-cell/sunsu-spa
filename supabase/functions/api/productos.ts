@@ -38,7 +38,8 @@ export function grupoDeBodega(b: Row | undefined, sub = ""): { grupo: Grupo; sub
   const sb = raw.toUpperCase().replace(/\s+/g, "_");
   const esCab = /^CABINA_?\d+$/.test(sb) || sb === "SIN";
   const estante = raw && !esCab ? raw : "";
-  if (id === BOD_CONSIG || cod === "CONSIGNACION" || tipo === "consignacion") return { grupo: "BCONSIG", sub: estante };
+  // DEV-74b (Emilia 07/12/2026): una sola bodega de Venta; la antigua bodega CONSIGNACION se cuenta como Venta.
+  if (id === BOD_CONSIG || cod === "CONSIGNACION" || tipo === "consignacion") return { grupo: "CONSIGNACION", sub: estante };
   if (id === BOD_VENTA || cod === "VENTA" || tipo === "venta") return { grupo: "CONSIGNACION", sub: estante };
   if (id === BOD_CASA || cod === "CASA" || tipo === "casa") return { grupo: "OFICINA", sub: estante };
   if (id === BOD_CAB2 || cod === "CAB2") return { grupo: "CABINA", sub: estante || "CABINA_2" };

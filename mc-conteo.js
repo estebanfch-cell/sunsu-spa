@@ -369,7 +369,7 @@
   function pickerHtml() {
     return '<div class="cbz-card"><p class="cc-help">Elige la bodega. Se cargan todos los productos que deberían estar ahora ahí. Las sububicaciones se asignan o se crean mientras cuentas, producto por producto.</p>' +
       '<div class="cc-pick">' +
-      '<button type="button" data-cf-bod="CONSIGNACION">Venta<small>Bodega de consignación</small></button>' +
+      '<button type="button" data-cf-bod="CONSIGNACION">Venta<small>Todo lo que está a la venta: consignación y propio (cada línea dice cuál es)</small></button>' +
       '<button type="button" data-cf-bod="CABINA">Bodega Cabina<small>Del local. Cabina 1, 2 y 3 ya existen como sububicaciones.</small></button>' +
       '<button type="button" data-cf-bod="OFICINA">Bodega Oficina<small>Las sububicaciones se van creando al contar.</small></button>' +
       "</div></div>";
