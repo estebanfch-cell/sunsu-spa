@@ -111,8 +111,8 @@ describe("TK225 · UI: compactos arriba, sin banner grande", () => {
   it("cache y scripts al día", () => {
     const html = file("index.html");
     const sw = file("sw.js");
-assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-07-MEJORA2"/);
-    assert.match(sw, /const CACHE = "sunsu-2026-12-07-MEJORA2"/);
+assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-07-APROBAR-RAPIDO"/);
+    assert.match(sw, /const CACHE = "sunsu-2026-12-07-APROBAR-RAPIDO"/);
     assert.match(html, /beta-screens\.js\?v=20261205efectivo1/);
     assert.match(html, /mc-aviso-tarde\.js\?v=20261126tk226/);
   });
