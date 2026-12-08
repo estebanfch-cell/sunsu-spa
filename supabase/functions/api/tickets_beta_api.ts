@@ -49,8 +49,8 @@ async function hay(ctx: Ctx): Promise<boolean> {
 }
 async function cabDe(ctx: Ctx, clave: string): Promise<Row | undefined> {
   try {
-    const hit = (await consultar(ctx.db, "beta_tickets", { filtros: [{ col: "clave", op: "eq", val: clave }], limite: 1 })).rows[0];
-    if (hit) return hit;
+    // DEV-80: si la búsqueda directa responde y no hay fila, el ticket no tiene cabecera beta: no bajar la tabla entera.
+    return (await consultar(ctx.db, "beta_tickets", { filtros: [{ col: "clave", op: "eq", val: clave }], limite: 1 })).rows[0];
   } catch { /* cae a la tabla completa */ }
   return (await todas(ctx, "beta_tickets")).find((c) => s(c.clave) === clave);
 }
@@ -331,8 +331,9 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
   try {
     const mejLin = (calc.lineas as unknown as Row[]).filter((l) => l.mejoraPaquete === true && n(l.precio_unit) > 0 && l.canje !== true && l.excluir_comision !== true);
     if (mejLin.length && ymdUtc(r.timestamp) >= MEJORA_PROPORCIONAL_DESDE && cab?.excluir_cosmetologa !== true) {
-      const { cicloDe } = await import("./handlers.ts");
-      const m = (await cicloDe(ctx, ymdUtc(r.timestamp))).mejorasTk.get(clave);
+      // DEV-80: misma regla que Comisiones, pero solo con los tickets del ciclo (cicloDe bajaba todo y tardaba ~3 s).
+      const { mejoraComisionTicket } = await import("./mejora_comision_tk.ts");
+      const m = await mejoraComisionTicket(ctx, r, clave);
       mejLin.forEach((l, i) => { l.comision = i === 0 && m ? m.monto : 0; if (i === 0 && m) l.comisionNota = m.nota; });
     }
   } catch { /* sin comisión visible: Comisiones sigue calculándola */ }
@@ -362,6 +363,13 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
     ? await paquetesDe(ctx.db, normCedula(s(r.id_3)), normNombre(s(r.nombre) + " " + s(r.apellido))).catch(() => [] as Row[])
     : [] as Row[];
   const faltaFacLed = faltaFacturaTicket({ anulado, facReal: facRealLed, total: calc.total, fecha: ymdUtc(r.timestamp), pagoDirecto: pagoDirLed });
+  // DEV-80 rendimiento: estas cuatro lecturas no dependen entre sí; antes iban una tras otra (~2 s de espera sumada).
+  const colaExtras = await Promise.all([
+    extrasTicket(ctx, ses, r, cab, calc.total),
+    cuadreVista(ctx, r, calc.lineas as unknown as Row[], cab, ses, cat, promos),
+    listaStaffActivo(ctx),
+    import("./ticket_edicion_api.ts").then((m) => m.edicionPendienteDe(ctx, claveDe(r, leerSerie(r, "so_num")))),
+  ]);
   return {
     ok: true, clave, admin, falta: (await hay(ctx)) ? "" : FALTA, nombresSku,
     ticket: {
@@ -389,10 +397,10 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
     ...(Array.isArray(((cab?.datos || {}) as Row).abonos_recibidos) ? { abonos_recibidos: ((cab!.datos || {}) as Row).abonos_recibidos } : {}),
     faltan: [...faltaDe(r, (cab?.datos || {}) as Row), ...(cab?.lineas_beta === true && !vacias && ymdUtc(r.timestamp) >= FALTA_DESDE ? [...alertaCanje(r, calc.lineas as unknown as Row[], paqsMejora, !!parseGcCanje(r.gift_card) && !/^\s*SI\b/i.test(s(r.paquete))), ...(ymdUtc(r.timestamp) >= MEJORA_PROPORCIONAL_DESDE ? alertaMejoraMalHecha(r, calc.lineas as unknown as Row[], paqsMejora) : [])] : []), ...(avisoCobro ? [avisoCobro] : [])], promos, puedeEditar: admin && !anulado, puedeCancelar: admin && !anulado, puedePedir: !admin && !esVisor(ses.rol), soloLectura: esVisor(ses.rol),
     productosSistema: productQtys(r).length,
-    ...(await extrasTicket(ctx, ses, r, cab, calc.total)),
-    ...(await cuadreVista(ctx, r, calc.lineas as unknown as Row[], cab, ses, cat, promos)),
-    staff: await listaStaffActivo(ctx),
-    edicion: await (await import("./ticket_edicion_api.ts")).edicionPendienteDe(ctx, claveDe(r, leerSerie(r, "so_num"))),
+    ...colaExtras[0],
+    ...colaExtras[1],
+    staff: colaExtras[2],
+    edicion: colaExtras[3],
   };
 }
 
@@ -405,7 +413,8 @@ async function cuadreVista(ctx: Ctx, r: Row, lineas: Row[], cab: Row | undefined
     const facTxt = s(d.factura) || facturaTxt(r.fac_7);
     if (!facs.length && facTxt) facs.push(facTxt);
     if (!facs.length) return { cuadre_lineas: [], cuadre: null, justificacion_descuento: just || "" };
-    const vivos = (await todas(ctx, "beta_migo_facturas_vivo")).filter((f) => facs.includes(s(f.factura)));
+    // DEV-80: solo las facturas de este ticket (antes bajaba beta_migo_facturas_vivo entera, ~0,2 MB).
+    const vivos = (await consultar(ctx.db, "beta_migo_facturas_vivo", { filtros: [{ col: "factura", op: "in", val: facs }], limite: 50 })).rows.filter((f) => facs.includes(s(f.factura)));
     const lineasFac = vivos.flatMap((f) => (Array.isArray(f.lineas) ? f.lineas as Row[] : []));
     const aliases = mapaAliases(await todas(ctx, "beta_sku_alias").catch(() => [] as Row[]));
     const tk = { ...r, lineas, lineasDetalle: lineas };
@@ -972,7 +981,14 @@ async function enviosDe(ctx: Ctx, r: Row, clave: string): Promise<Row[]> {
   catch { envBeta = (await todas(ctx, "beta_ticket_envios")).filter((e) => s(e.ticket_clave) === clave); }
   for (const e of envBeta) out.push({ tipo: s(e.tipo) + (s(e.telefono_fin) === "manual" ? " (manual)" : ""), fecha: s(e.created_at), por: s(e.por), fuente: "beta", manual: s(e.telefono_fin) === "manual" });
   const ck = claveTarjeta(r), ced = s(r.id_3).split(".")[0], f = ymdUtc(r.timestamp);
-  for (const e of await todas(ctx, "envios_tarjetas")) {
+  // DEV-80: solo los envíos de esta tarjeta/cédula (antes bajaba envios_tarjetas entera, ~0,8 MB).
+  let envSis: Row[];
+  try {
+    const fl: Filtro[] = [{ col: "clave", op: "eq", val: ck }];
+    const cv = ced ? cedVariantes([ced]).slice(0, 20) : [];
+    envSis = (await consultar(ctx.db, "envios_tarjetas", { filtros: [{ op: "or", de: cv.length ? [...fl, { col: "cedula", op: "in", val: cv }] : fl }], limite: 400 })).rows;
+  } catch { envSis = await todas(ctx, "envios_tarjetas"); }
+  for (const e of envSis) {
     if (s(e.clave) === ck || (ced && s(e.cedula).split(".")[0] === ced && ymdUtc(e.fecha_del_ticket) === f)) {
       out.push({ tipo: /paquete/i.test(s(e.que_se_envio)) ? "facial+paquete" : "facial", fecha: s(e.fecha_envio), por: s(e.enviado_por), fuente: "sistema" });
     }
@@ -995,6 +1011,12 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
   const admin = esAdmin(ses.rol), clave = claveDe(r, leerSerie(r, "so_num"));
   const d = (cab?.datos && typeof cab.datos === "object" ? cab.datos : {}) as Row;
   const ced = s(r.id_3).split(".")[0];
+  // DEV-80 rendimiento: lo que no depende de lo demás arranca YA y se espera donde se usa (antes todo iba en fila).
+  const pReag = reagendadaDe(ctx, r);
+  const pEnvios = enviosDe(ctx, r, clave);
+  const pPaqs = paquetesDe(ctx.db, normCedula(ced), normNombre(s(r.nombre) + " " + s(r.apellido)));
+  const pSug: Promise<Row[]> = (async () => { try { const { facturasSugeridas } = await import("./tk_ligar_factura_api.ts"); return await facturasSugeridas(ctx, r, cab); } catch { return [] as Row[]; } })();
+  pReag.catch(() => {}); pEnvios.catch(() => {}); pPaqs.catch(() => {}); pSug.catch(() => {});
   const reg = (ced ? await registroDe(ctx, [ced], []) : []).filter((x) => !x.borrado_at && normCedula(x.cedula) === normCedula(ced)).sort((a, b0) => s(b0.timestamp).localeCompare(s(a.timestamp)))[0];
   // Ficha de la clienta (beta_clientes): manda sobre la fila vieja del ticket y el registro.
   let fc: Row = {};
@@ -1002,12 +1024,15 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
   const vf = (x: unknown) => (s(x) ? s(x) : undefined);
   let antigua: Row = {};
   try {
-    const ants = await todas(ctx, "clientas_antiguas");
-    const porCed = ced ? ants.filter((x) => normCedula(x.cedula) === normCedula(ced)) : [];
+    // DEV-80 rendimiento: busca solo a esta clienta (antes bajaba clientas_antiguas entera, ~0,6 MB).
+    const cedV = ced ? cedVariantes([ced]) : [];
+    const porCed = cedV.length ? (await consultar(ctx.db, "clientas_antiguas", { filtros: [{ col: "cedula", op: "in", val: cedV.slice(0, 20) }], limite: 20 })).rows.filter((x) => normCedula(x.cedula) === normCedula(ced)) : [];
     if (porCed.length === 1) antigua = porCed[0];
     else if (!porCed.length) {
-      const nom = normNombre([s(d.nombre ?? vf(fc.nombres) ?? r.nombre), s(d.apellido ?? vf(fc.apellido) ?? r.apellido)].filter(Boolean).join(" "));
-      const porNom = nom ? ants.filter((x) => normNombre(x.nombre) === nom) : [];
+      const nomTxt = [s(d.nombre ?? vf(fc.nombres) ?? r.nombre), s(d.apellido ?? vf(fc.apellido) ?? r.apellido)].filter(Boolean).join(" ");
+      const nom = normNombre(nomTxt);
+      const palabras = nomTxt.split(/\s+/).filter((w) => w.length >= 2).slice(0, 3);
+      const porNom = nom && palabras.length ? (await consultar(ctx.db, "clientas_antiguas", { filtros: [{ op: "palabras", cols: ["nombre"], val: palabras }], limite: 200 })).rows.filter((x) => normNombre(x.nombre) === nom) : [];
       if (porNom.length === 1) antigua = porNom[0];
     }
   } catch { antigua = {}; }
@@ -1038,16 +1063,16 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
   const stCob = estadoCobro({ cobrado: estaCobrado(r, d.factura), cobradoMonto: n(r.estimado), totalLineas: total, pagadoBeta, anulado: (r.orig && typeof r.orig === "object" ? (r.orig as Row).anulado === true : false) });
   const metodos = metodosPago(r.comp);
   const pagos = { metodos, pagado: stCob.pagado, saldo: stCob.saldo, cobrado: stCob.saldo <= 0 && !((r.orig && typeof r.orig === "object" ? (r.orig as Row).anulado === true : false)), total: stCob.total, redondeo: stCob.redondeo, dif: stCob.dif, pagadoBeta: stCob.pagadoBeta, pagosLegado: pagosLegadoSinDuplicar(stCob.pagadoSisEfectivo > 0 ? filasPagoLegado(r.comp, stCob.pagadoSisEfectivo, s(r.timestamp)) : [], betaPagos) };
-  let sugeridas: Row[] = [];
-  try { const { facturasSugeridas } = await import("./tk_ligar_factura_api.ts"); sugeridas = await facturasSugeridas(ctx, r, cab); } catch { sugeridas = []; }
+  const sugeridas: Row[] = await pSug;
   const migoVoucher = (d.pago_migo && typeof d.pago_migo === "object" ? d.pago_migo as Row : null) || (sugeridas.find((x) => !!tipoFotoPago(x.forma)) || null);
   const pagosFaltan = pagosFaltanFoto({ beta: betaPagos, legado: pagos.pagosLegado, comps: compsVivos(d), comprobanteTicket: colTicket(r, "comprobante"), fecha: s(r.timestamp), migo: migoVoucher });
   // Gift cards: vendidas en el ticket y canjeadas en el ticket.
   const codsGc = [...codigosGc(r.venta_gift), ...codigosGc(r.gift_card)];
   const gcs = codsGc.length ? (await consultar(ctx.db, "gift_cards", { filtros: [{ col: "codigo_gc", op: "in", val: codsGc }] })).rows : [];
   const dig = codsGc.length ? (await consultar(ctx.db, "gift_cards_digitales", { filtros: [{ col: "codigo", op: "in", val: codsGc }] })).rows : [];
-  const cats = await ctx.db.all("catalogo").catch(() => [] as Row[]);
-  const packsGc = await ctx.db.all("paquetes").catch(() => [] as Row[]);
+  // DEV-80: el saldo de gift card es lo único que usa catalogo/paquetes completos: sin gift cards no se bajan.
+  const cats = codsGc.length ? await ctx.db.all("catalogo").catch(() => [] as Row[]) : [] as Row[];
+  const packsGc = codsGc.length ? await ctx.db.all("paquetes").catch(() => [] as Row[]) : [] as Row[];
   const gc = (cod: string, uso: string) => {
     const g = gcs.find((x) => !x.borrado_at && s(x.codigo_gc) === cod), dg = dig.find((x) => s(x.codigo) === cod);
     return { codigo: cod, uso, valor: s(g?.valor), saldo: g && admin ? saldoGift(g, cats, packsGc) : undefined, usado: g?.usado === true,
@@ -1055,7 +1080,7 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
   };
   const giftcards = [...codigosGc(r.venta_gift).map((c) => gc(c, "vendida")), ...codigosGc(r.gift_card).map((c) => gc(c, "canjeada"))];
   // Paquete: uso en este ticket, compra y paquetes vigentes de la clienta.
-  const paqs = await paquetesDe(ctx.db, normCedula(ced), normNombre(s(r.nombre) + " " + s(r.apellido)));
+  const paqs = await pPaqs;
   const paquete = {
     uso: /^\s*SI\b/i.test(s(r.paquete)) ? s(r.paquete).replace(/^\s*SI,?\s*/i, "") : "",
     compra: [s(r.compra_pack_3), s(r.compra_pack_6)].filter((x) => x && x !== "-").join(" · "),
@@ -1063,14 +1088,14 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
     // TK111: el paquete comprado o usado en ESTE ticket se ve aunque esté completo.
     delTicket: paquetesDelTicket(paqs, r, clave).map((p) => ({ id: p.id, codigo: p.codigo, nombre: p.nombre, usados: p.usados, total: p.total, pendientes: p.pendientes, estado: p.estado })),
   };
-  const envios = await enviosDe(ctx, r, clave);
+  const envios = await pEnvios;
   let flagsSrc: Row[] = [];
   try {
     flagsSrc = (await consultar(ctx.db, "beta_ticket_flags", { filtros: [{ op: "or", de: [{ col: "ticket_clave", op: "eq", val: clave }, { col: "ticket_id", op: "eq", val: n(r.id) }] }] })).rows;
   } catch { flagsSrc = await todas(ctx, "beta_ticket_flags"); }
   const flags = flagsSrc.filter((f) => !f.resuelto && (n(f.ticket_id) === n(r.id) || s(f.ticket_clave) === clave))
     .map((f) => ({ id: s(f.id), motivo: s(f.motivo), detalle: admin ? s(f.detalle) : "", factura: s(f.factura), fuente: s(f.fuente) }));
-  const reag = await reagendadaDe(ctx, r);
+  const reag = await pReag;
   const orig = r.orig && typeof r.orig === "object" ? r.orig as Row : {};
   let linkFac: unknown = "";
   try {
@@ -1105,7 +1130,9 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
       const rec = cedVars.length
         ? (await consultar(ctx.db, "tickets", { filtros: [{ col: "id_3", op: "in", val: cedVars.slice(0, 20) }], limite: 80, orden: [{ col: "id", dir: "desc" }] })).rows
         : [r];
-      const cabMap = new Map((await todas(ctx, "beta_tickets")).map((c) => [s(c.clave), c]));
+      // DEV-80: solo las cabeceras de los tickets parecidos (antes bajaba beta_tickets entera, ~0,6 MB).
+      const clavesRec = [...new Set([...rec.map((x) => claveDe(x, leerSerie(x, "so_num"))), clave])].filter(Boolean).slice(0, 100);
+      const cabMap = new Map((await consultar(ctx.db, "beta_tickets", { filtros: [{ col: "clave", op: "in", val: clavesRec }], limite: 120 })).rows.map((c) => [s(c.clave), c]));
       const avisos = avisosDuplicado(rec.some((x) => n(x.id) === n(r.id)) ? rec : rec.concat([r]), {
         claveDe: (x) => claveDe(x, leerSerie(x, "so_num")),
         datosPorClave: cabMap,
