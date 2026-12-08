@@ -1163,8 +1163,17 @@ async function guardarDatos(ctx: Ctx, ses: Ses, r: Row, datos: Row, via: string)
   return { ok: true, clave, cosmCambio, ficha: ficha.error ? { error: ficha.error } : { ok: true, cambios: ficha.cambios || [] } };
 }
 const SOLO_DATOS = (p: Row) => p.datos && typeof p.datos === "object" && p.lineas == null && p.descuento == null && p.promo == null && p.excluir_cosmetologa == null;
+/** DEV-80: la propuesta trae algo que guarda guardar (lineas, descuento, promo, exclusiones, justificacion). */
+const traeCambiosDeLineas = (p: Row) => Array.isArray(p.lineas) || p.descuento != null || p.promo != null || p.excluir_cosmetologa != null || p.excluir_nota != null
+  || s(p.justificacion_descuento) !== "" || s((p.datos && typeof p.datos === "object" ? (p.datos as Row).justificacion_descuento : "")) !== "";
+const CLAVES_DATOS_TK = new Set(DATOS_TK.map(([k]) => k));
 export async function guardarTodo(ctx: Ctx, ses: Ses, r: Row, p: Row): Promise<Row> {
-  if (p.datos && typeof p.datos === "object" && Object.keys(p.datos as Row).length) {
+  // DEV-80 (Emilia 07/12/2026, TK-SO-2106 «Nada que cambiar»): el detalle inline manda siempre
+  // datos: { justificacion_descuento } aunque esté vacío. Ese campo no es de la cabecera (DATOS_TK), así que
+  // guardarDatos respondía «Nada que cambiar» y se abortaba ANTES de aplicar las líneas propuestas.
+  // Si datos no trae ningún campo de cabecera y hay cambios de líneas, se salta guardarDatos y se aplican las líneas.
+  const datosCab = p.datos && typeof p.datos === "object" ? Object.keys(p.datos as Row).some((k) => CLAVES_DATOS_TK.has(k)) : false;
+  if (p.datos && typeof p.datos === "object" && Object.keys(p.datos as Row).length && (datosCab || !traeCambiosDeLineas(p))) {
     const g = await guardarDatos(ctx, ses, r, p.datos as Row, s(p._via) || "edición");
     if (g.error) return g;
     if (g.cosmCambio) {
