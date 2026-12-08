@@ -6760,6 +6760,7 @@ function _tkCacheAplicar(q){
 }
 function _tkCacheLimpiar(){
   _TK_CACHE_MEM={};
+  try{ if(window.MCTickets&&typeof window.MCTickets.limpiarLineasCache==='function') window.MCTickets.limpiarLineasCache(); }catch(eL){}
   try{ for(var i=sessionStorage.length-1;i>=0;i--){ var k=sessionStorage.key(i); if(k&&k.indexOf('sunsu.tkcache.')===0) sessionStorage.removeItem(k); } }catch(e){}
   window._tkPrecalentado=false;
 }
@@ -6767,9 +6768,28 @@ function _tkCacheLimpiar(){
 function _tkPrecalentar(){
   if(typeof api!=='function') return;
   var q={desde:'',hasta:'',cosm:'',q:''}, f=_tkF();
-  if(_tkCacheLeer(q)) return;
-  Promise.resolve(api('tk_historial',{desde:'',hasta:'',cosm:'',q:'',est:f.est||'',seg:f.seg||'',offset:0,limit:50})).then(function(r){ if(r&&r.ok) _tkCacheGuardar(q,r); }).catch(function(){});
+  /* DEV-80: la lista ya trae las líneas de cada ticket: se indexan en cuanto llegan (no solo al abrir la pestaña Tickets)
+     y se precalientan los primeros detalles, así abrir un ticket nunca muestra «Cargando líneas…». */
+  var hit=_tkCacheLeer(q);
+  if(hit){ _tkIndexarLineas(hit.items); return; }
+  Promise.resolve(api('tk_historial',{desde:'',hasta:'',cosm:'',q:'',est:f.est||'',seg:f.seg||'',offset:0,limit:50})).then(function(r){ if(r&&r.ok){ _tkCacheGuardar(q,r); _tkIndexarLineas(r.items); } }).catch(function(){});
 }
+function _tkIndexarLineas(items){
+  try{ if(window.MCTickets&&typeof window.MCTickets.cacheLineasLista==='function') window.MCTickets.cacheLineasLista(items||[]); }catch(e){}
+  _tkPrecalentarDetalles(items);
+}
+/** Precalienta (de uno en uno, sin estorbar) el detalle completo de los primeros tickets de la lista. */
+function _tkPrecalentarDetalles(items){
+  try{
+    if(!window.MCTickets||typeof window.MCTickets.precargar!=='function') return;
+    try{ if(navigator.connection&&navigator.connection.saveData) return; }catch(e0){}
+    if(window._tkPreDetT) clearTimeout(window._tkPreDetT);
+    window._tkPreDetT=setTimeout(function(){
+      (items||[]).slice(0,6).forEach(function(it){ var k=it&&(it.so_num||(it.tkRow?'r'+it.tkRow:'')); if(k) window.MCTickets.precargar(k); });
+    },1500);
+  }catch(e){}
+}
+window._tkPrecalentarDetalles=_tkPrecalentarDetalles;
 window._tkCacheLimpiar=_tkCacheLimpiar; window._tkPrecalentar=_tkPrecalentar; window._tkCacheAplicar=_tkCacheAplicar;
 // ── Lista paginada desde Supabase (hotfix 17/11): 50 filas + «Mostrar más»; LED en lote; Acuity después ──
 /* TK155 (Emilia t679u): clave única de LEDs por ticket. Los tickets creados en Supabase tienen tkRow=null:
@@ -6813,6 +6833,7 @@ function _tkPedir(q, mas){
     window._tkLeds=window._tkLeds||{};
     items.forEach(_tkLedGuardar);
     if(window.MCTickets&&typeof window.MCTickets.cacheLineasLista==='function') window.MCTickets.cacheLineasLista(items);
+    if(!mas&&!off) _tkPrecalentarDetalles(items);
     _histData=mas?(window._histData||[]).concat(items):items; window._histData=_histData;
     window._tkTot={total:r.total, suma:r.suma, hayMas:r.hayMas};
     window._tkLim=_histData.length;

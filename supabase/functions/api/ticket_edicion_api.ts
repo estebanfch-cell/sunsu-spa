@@ -1,6 +1,7 @@
 // TK141: la chica edita un ticket con el formulario que ya conoce; Emilia aprueba.
 // El canje de paquete se elige explícitamente (paquete + sesión) y no se marca solo.
 import { extend } from "./handlers.ts";
+import { consultar } from "./query.ts";
 import { leerFecha, FECHA_NO_ENTIENDO } from "./fecha_flexible.ts";
 import { esAdmin } from "./permisos.ts";
 import {
@@ -566,7 +567,10 @@ export async function aplicarEdicionTicket(ctx: Ctx, ses: Ses, fila: string, pro
 }
 
 export async function edicionPendienteDe(ctx: Ctx, clave: string): Promise<Row | null> {
-  const sols = await ctx.db.all("solicitudes_cambio").catch(() => [] as Row[]);
+  // DEV-80 rendimiento: solo la solicitud pendiente de ESTE ticket (antes bajaba solicitudes_cambio entera, ~2,3 MB con imagenes).
+  let sols: Row[];
+  try { sols = (await consultar(ctx.db, "solicitudes_cambio", { filtros: [{ col: "tabla", op: "eq", val: "ticket_detalle" }, { col: "fila", op: "eq", val: clave }, { col: "estado", op: "eq", val: "pendiente" }], limite: 20 })).rows; }
+  catch { sols = await ctx.db.all("solicitudes_cambio").catch(() => [] as Row[]); }
   const hay = sols.find((x) => s(x.tabla) === "ticket_detalle" && s(x.fila) === clave && s(x.estado) === "pendiente" && x.prueba !== true);
   if (!hay) return null;
   return resumenSolicitudTicket(hay);

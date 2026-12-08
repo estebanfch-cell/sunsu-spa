@@ -301,11 +301,39 @@
     return null;
   }
   function claveDeFila(t) { return (t && t.so_num) || (t && t.tkRow ? "r" + t.tkRow : ""); }
+  /* DEV-80 (Emilia 07/12/2026, «Cargando líneas…» 10 s): las líneas de cada ticket que ya se vieron (lista o detalle) se guardan
+     también en el teléfono (localStorage), así el ticket abre con todas sus líneas al instante aunque se recargue la app. */
+  var LS_LIN = "sunsu.tklineas.v1", lsLin = null, lsTimer = 0;
+  function lsLeer() {
+    if (lsLin) return lsLin;
+    try { lsLin = JSON.parse(localStorage.getItem(LS_LIN) || "{}") || {}; } catch (x) { lsLin = {}; }
+    return lsLin;
+  }
+  function lsGuardarLuego() {
+    if (lsTimer) return;
+    lsTimer = setTimeout(function () {
+      lsTimer = 0;
+      try {
+        var m = lsLeer(), ks = Object.keys(m);
+        if (ks.length > 300) ks.sort(function (a, b) { return (m[a].ts || 0) - (m[b].ts || 0); }).slice(0, ks.length - 300).forEach(function (k) { delete m[k]; });
+        localStorage.setItem(LS_LIN, JSON.stringify(m));
+      } catch (x) {}
+    }, 1500);
+  }
+  function limpiarLineasCache() {
+    window._tkLineasCache = {}; lsLin = {};
+    try { localStorage.removeItem(LS_LIN); } catch (x) {}
+  }
   function cacheLineasClave(clave, lineas) {
     var k = String(clave || "");
     if (!k || !lineas || !lineas.length) return;
     window._tkLineasCache = window._tkLineasCache || {};
+    var prev = window._tkLineasCache[k] || (lsLeer()[k] && lsLeer()[k].l) || null;
+    var nuevaPrevia = lineas.some(function (l) { return l && l.previa; });
+    // Las líneas «previa» (armadas desde la lista) nunca pisan las reales del detalle.
+    if (nuevaPrevia && prev && prev.length && !prev.some(function (l) { return l && l.previa; })) return;
     window._tkLineasCache[k] = lineas;
+    try { lsLeer()[k] = { l: lineas, ts: Date.now() }; lsGuardarLuego(); } catch (x) {}
   }
   function cacheLineasLista(items) {
     (items || []).forEach(function (it) {
@@ -317,6 +345,8 @@
     if (window._tkLineasCache && window._tkLineasCache[k] && window._tkLineasCache[k].length) return window._tkLineasCache[k];
     var t = filaDeLista(k);
     if (t && t.lineas && t.lineas.length) return t.lineas;
+    var g = lsLeer()[k];
+    if (g && g.l && g.l.length) return g.l;
     return null;
   }
   function chipsDesdeLista(t) {
@@ -1041,13 +1071,19 @@
     var prev = previewDe(clave);
     if (prev) cargarEstado(prev);
     else {
-      K.d = { ok: true, clave: clave, hidratando: true, ticket: { clave: clave, soNum: /^r\d+$/.test(String(clave)) ? "" : String(clave), sheetRow: /^r\d+$/.test(String(clave)) ? String(clave).slice(1) : null, cobradoSistema: 0, cancelado: null }, info: {}, lineas: [], totales: {}, descuento: { tipo: null, valor: 0 }, pagos: {}, chips: [], documentos: [], faltan: [], flags: [], reagendada: {}, puedeEditar: false, puedePedir: true, puedeCancelar: false };
+      var lcache = lineasCacheDe(clave) || [];
+      K.d = { ok: true, clave: clave, hidratando: true, ticket: { clave: clave, soNum: /^r\d+$/.test(String(clave)) ? "" : String(clave), sheetRow: /^r\d+$/.test(String(clave)) ? String(clave).slice(1) : null, cobradoSistema: 0, cancelado: null }, info: {}, lineas: lcache, totales: {}, descuento: { tipo: null, valor: 0 }, pagos: {}, chips: [], documentos: [], faltan: [], flags: [], reagendada: {}, puedeEditar: false, puedePedir: true, puedeCancelar: false };
       cargarEstado(K.d);
     }
     hidratar(clave, K.hidGen);
     return html();
   }
+  // DEV-80: mientras se abre un ticket, las precargas en segundo plano esperan (no compiten por el servidor).
   async function hidratar(clave, gen) {
+    window._tkHidN = (window._tkHidN || 0) + 1;
+    try { return await hidratar0(clave, gen); } finally { window._tkHidN = Math.max(0, (window._tkHidN || 1) - 1); }
+  }
+  async function hidratar0(clave, gen) {
     var t0 = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
     var r, d, main, detAbierta, err;
     try { r = await api("tk_get", { clave: clave }); }
@@ -1726,15 +1762,28 @@
     if (row) { row.classList.remove("mctk-flash"); void row.offsetWidth; row.classList.add("mctk-flash"); try { row.scrollIntoView({ block: "nearest" }); } catch (x) {} }
     toast2("✓ " + p.nombre + " +1");
   }
+  var colaPre = [], corriendoPre = false;
+  function sigPre() {
+    if (corriendoPre) return;
+    var it = colaPre.shift();
+    if (!it) return;
+    if (window._tkVista && window._tkVista[it.k]) { it.ok(null); setTimeout(sigPre, 0); return; }
+    if (window._tkHidN > 0 || (typeof document !== "undefined" && document.hidden)) { colaPre.unshift(it); setTimeout(sigPre, 800); return; }
+    corriendoPre = true;
+    Promise.resolve(api("tk_get", { clave: it.k })).then(function (d) { if (d && d.ok) guardarVista(d); it.ok(d); }).catch(function () { it.ok(null); })
+      .then(function () { corriendoPre = false; setTimeout(sigPre, 250); });
+  }
   try { css(); } catch (x) {} escanerCrear();
   window.MCTickets = {
     render: function (route) { return render(String(route.id)); },
     wire: wire,
     precargar: function (clave) {
       // TK154: precalienta tk_get (ej. tickets con solicitud pendiente) para que abran sin esperar.
+      // DEV-80: de uno en uno y sin estorbar al ticket que se está abriendo.
       var k = String(clave || ""); if (!k || (window._tkVista && window._tkVista[k])) return Promise.resolve(null);
-      return Promise.resolve(api("tk_get", { clave: k })).then(function (d) { if (d && d.ok) guardarVista(d); return d; }).catch(function () { return null; });
+      return new Promise(function (ok) { colaPre.push({ k: k, ok: ok }); sigPre(); });
     },
+    limpiarLineasCache: limpiarLineasCache,
     tarjetaFresca: tarjetaFresca, armarCard: armarCard,
     claveDe: function (t) { return (t && t.so_num) || (t && t.tkRow ? "r" + t.tkRow : ""); }, cacheLineasLista: cacheLineasLista, lineasCacheDe: lineasCacheDe,
     isDirty: function () { return !!K.dirty; },
