@@ -123,3 +123,34 @@ describe("DEV-85 · lista, detalle y alertas", () => {
     assert.match(fn, /t\.sin_cobro==='interno'\|\|t\.sin_cobro==='cortesia'/);
   });
 });
+
+describe("DEV-85 · pago directo: la lista y el ticket muestran el mismo total ($0)", () => {
+  it("TK-SO-2130: totales del detalle = total de la lista = $0 (el producto sigue en las líneas para el stock)", async () => {
+    const { h } = semilla();
+    const lista = await h("tk_historial", { desde: "2026-12-08", hasta: "2026-12-09", offset: 0, limit: 50 });
+    const it2130 = ((lista.items || []) as Row[]).find((x) => x.so_num === "TK-SO-2130")!;
+    const d = await h("tk_get", { clave: "TK-SO-2130" });
+    const tt = d.totales as Row;
+    assert.equal(Number(it2130.total), 0);
+    assert.equal(Number(tt.total), 0);
+    assert.equal(Number(tt.subtotal), 0);
+    assert.equal(Number(tt.iva), 0);
+    assert.equal(Number(tt.total), Number(it2130.total));
+    assert.equal(d.pago_directo, true);
+    const L = d.lineas as Row[];
+    assert.ok(L.some((l) => String(l.sku) === "ML-007" && Number(l.cantidad) === 1), "el producto sigue en el ticket");
+  });
+  it("una venta normal conserva su total en el detalle y en la lista", async () => {
+    const { h } = semilla();
+    const lista = await h("tk_historial", { desde: "2026-12-08", hasta: "2026-12-09", offset: 0, limit: 50 });
+    const it9002 = ((lista.items || []) as Row[]).find((x) => x.so_num === "TK-SO-9002")!;
+    const d = await h("tk_get", { clave: "TK-SO-9002" });
+    assert.equal(Number((d.totales as Row).total), Number(it9002.total));
+    assert.ok(Number(it9002.total) > 0);
+  });
+  it("pantalla del ticket: calc() da total 0 con pago_directo y la vista previa lo hereda de la lista", () => {
+    const mt = file("mc-tickets.js");
+    assert.match(mt, /K\.d && K\.d\.pago_directo === true\) \{ dt = base; tot = 0; sub = 0; \}/);
+    assert.match(mt, /pago_directo: !!\(t\.pago_directo === true \|\| L\.pagoDirecto\)/);
+  });
+});

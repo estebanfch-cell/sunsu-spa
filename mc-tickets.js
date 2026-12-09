@@ -166,6 +166,8 @@
     var suma = r2(L.reduce(function (a, l) { return a + l.total_linea; }, 0));
     var pr = (K.d.promos || []).find(function (p) { return p.nombre === K.promo; }) || (K.promo && K.promo === K.d.promo ? { tipo: "$", valor: K.d.totales.promo, codigos: [] } : null);
     var pm = Math.min(suma, promoMonto(pr, L)), base = r2(suma - pm), dt = descDe(base, K.desc.tipo, K.desc.valor), tot = r2(base - dt), sub = r2(tot / 1.15);
+    // DEV-85: pago directo = $0 para Sunsu (descuento «Directo» al 100 %): el ticket muestra el mismo total que la lista.
+    if (K.d && K.d.pago_directo === true) { dt = base; tot = 0; sub = 0; }
     return { suma: suma, promo: pm, desc: dt, total: tot, subtotal: sub, iva: r2(tot - sub) };
   }
 
@@ -386,7 +388,7 @@
     try { forma = typeof _tkForma === "function" ? (_tkForma(t) || "") : ""; } catch (x2) {}
     pagado = !!(t.cob || L.p || (typeof _tkPagoMigo === "function" && _tkPagoMigo(t)));
     return {
-      ok: true, clave: clave, hidratando: true, admin: !!(typeof CU !== "undefined" && CU && (CU.role === "admin" || CU.role === "admin_master" || CU.role === "super_admin")),
+      ok: true, clave: clave, hidratando: true, pago_directo: !!(t.pago_directo === true || L.pagoDirecto), admin: !!(typeof CU !== "undefined" && CU && (CU.role === "admin" || CU.role === "admin_master" || CU.role === "super_admin")),
       ticket: { clave: clave, id: t.id || null, soNum: t.so_num || "", betaNum: t.beta_num || "", sheetRow: t.tkRow || t.sheet_row || null, fecha: t.fecha || "", hora: t.hora || "", nombre: t.nombre || "", apellido: t.apellido || "", cedula: t.cedula || t.id_3 || "", cosmetologa: t.cosmetologa || t.atendido_por || "", cobradoSistema: tot, factura: fac, notas: t.notas || t.notas_generales || "", cancelado: (t.anulado || (t.orig && t.orig.anulado)) ? { motivo: (t.orig && t.orig.cancelado_motivo) || "", por: (t.orig && t.orig.cancelado_por) || "", ts: (t.orig && t.orig.cancelado_ts) || "" } : null },
       info: { factura: fac, nombre: t.nombre || "", apellido: t.apellido || "", cedula: t.cedula || t.id_3 || "", cosmetologa: t.cosmetologa || t.atendido_por || "", notas: t.notas || t.notas_generales || "", local: t.local || "Sunsu Spa", fecha: t.fecha || "", hora: t.hora || "", orden: t.id || null, cabina: t.cabina || "", retorno: t.retorno || t.fecha_retorno || "", recomendaciones: t.recomendaciones || "" },
       lineas: lineasCacheDe(clave) || t.lineas || [], totales: { subtotal: tot / 1.15, iva: tot - tot / 1.15, total: tot },
