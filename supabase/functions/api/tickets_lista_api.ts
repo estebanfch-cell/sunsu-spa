@@ -17,7 +17,7 @@ import { esperandoFacturaLunes, exentoCuadre, fechaGye, formaDeTicket } from "./
 import { metodosPago } from "./pagos_caja.ts";
 import { citaDeNombre, citasRango, fechaCita } from "./acuity.ts";
 import { listarBorradoresVisibles } from "./borradores_asig.ts";
-import { tipoSinCobro } from "./sin_cobro.ts";
+import { exentoFaltaFactura, tipoSinCobro } from "./sin_cobro.ts";
 import { alertaCanje } from "./canje_linea.ts";
 import { FALTA_DESDE } from "./tickets_beta_api.ts";
 import { parseGcCanje } from "./ventas.ts";
@@ -113,7 +113,7 @@ extend("tk_historial", "any", async (p, ctx, ses) => {
     const orig = r.orig && typeof r.orig === "object" ? r.orig as Row : {};
     return orig.anulado === true || esCancelado(r);
   };
-  const faltaFacDe = (r: Row) => faltaFacturaTicket({ anulado: origAnulado(r), facReal: facDe(r), total: totalDe(r), fecha: ymdUtc(r.timestamp), pagoDirecto: esPagoDirecto(r, { datos: datosDe(r) }) });
+  const faltaFacDe = (r: Row) => faltaFacturaTicket({ anulado: origAnulado(r), facReal: facDe(r), total: totalDe(r), fecha: ymdUtc(r.timestamp), pagoDirecto: esPagoDirecto(r, { datos: datosDe(r) }), exento: exentoFaltaFactura(r) });
   const cobDe = (r: Row) => estaPagado(r, { factura: datosDe(r).factura, linkFac: linkByTk.get(n(r.id))?.factura, pagadoBeta: pagadoBetaDe(r), total: totalDe(r) });
   const cerradoDe = (r: Row) => {
     const orig = r.orig && typeof r.orig === "object" ? r.orig as Row : {};

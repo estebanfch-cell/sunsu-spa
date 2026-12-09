@@ -7564,6 +7564,8 @@ function _tkPagoDirecto(t){
 function _tkFaltaFactura(t){
   if(!t) return false;
   if(_tkPagoDirecto(t)) return false;
+  /* DEV-85: consumo interno de Sunsu y cortesía en $0 nunca muestran «Falta factura». */
+  if(t.sin_cobro==='interno'||t.sin_cobro==='cortesia') return false;
   var orig=t.orig||{};
   if(t.anulado===true||orig.anulado===true||t.cancelado===true) return false;
   if(t.borrador||t.por_completar) return false;

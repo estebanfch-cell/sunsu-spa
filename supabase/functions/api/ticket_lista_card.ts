@@ -4,6 +4,7 @@ import { consultar } from "./query.ts";
 import { claveDe } from "./ticket_beta.ts";
 import { leerSerie } from "./series.ts";
 import { lineasTicket, precioLineaTicket } from "./productos.ts";
+import { tipoSinCobro } from "./sin_cobro.ts";
 import { round2, skuCode } from "./domain.ts";
 
 export type ResumenTk = {
@@ -102,6 +103,9 @@ export function totalDeLineas(lineas: Row[] | undefined): number {
  */
 export function totalValorTicket(r: Row, opts?: { lineas?: Row[]; cab?: Row | null; map?: Map<string, Row>; canje?: boolean }): number {
   const cab = opts?.cab;
+  // DEV-85: consumo interno de Sunsu / cortesía en $0 = $0 aunque la cabecera beta tenga un total de catálogo.
+  const scT = tipoSinCobro(r);
+  if (scT === "interno" || scT === "cortesia") return 0;
   if (cab && cab.lineas_beta === true && n(cab.total) > 0) return round2(n(cab.total));
   if (opts?.lineas && opts.lineas.length) return totalDeLineas(opts.lineas);
   const canje = opts?.canje ?? /^\s*SI\b/i.test(s(r.paquete));
@@ -218,6 +222,23 @@ export function lineasSinteticas(r: Row, map: Map<string, Row> | undefined, canj
   const nombreDe = (c: string) => { const x = cat.get(skuCode(c)); return s(x?.producto_servicio || x?.nombre) || c; };
   const L0 = lineasTicket(r, pvpDe);
   if (!L0.length) return [];
+  // DEV-85: consumo interno de Sunsu y cortesía en $0 se ven con sus líneas a $0 también en la lista
+  // (el detalle ya las pone en $0): la lista y el ticket dicen lo mismo y no sale «Falta factura».
+  const scL = tipoSinCobro(r);
+  if (scL === "interno" || scL === "cortesia") {
+    const nombreDe0 = (c: string) => { const x = cat.get(skuCode(c)); return s(x?.producto_servicio || x?.nombre) || c; };
+    const vistos0 = new Set<string>();
+    const out0: Row[] = [];
+    for (const l of L0) {
+      const k = l.tipo + "|" + l.codigo;
+      if (vistos0.has(k)) continue;
+      vistos0.add(k);
+      const qty = L0.filter((x) => x.codigo === l.codigo && x.tipo === l.tipo).reduce((a, x) => a + x.qty, 0);
+      out0.push({ tipo: l.tipo, sku: l.codigo, nombre: l.tipo === "gift" ? "Gift card" : nombreDe0(l.codigo), cantidad: qty, precio_unit: 0, total_linea: 0, canje: false, estimado: false, previa: true,
+        ...(scL === "interno" ? { consumoInterno: true } : { cortesia: true }) });
+    }
+    return out0;
+  }
   let cobrado = Math.max(0, round2(n(r.estimado)));
   // Descuento por línea al crear (orig.desc_lineas): esa línea va a precio de lista con su descuento real
   // (igual que lineasDe0) y lo cobrado restante se reparte entre las demás.
@@ -367,7 +388,13 @@ export async function enriquecerItemsLista(
     it.fotosCard = tope.fotosCard;
     it.fotosMore = tope.fotosMore;
     // TK207: el monto de la tarjeta es el total de las líneas, nunca lo cobrado ni el estimado de la hoja.
-    const Lshow = Array.isArray(it.lineas) ? it.lineas as Row[] : [];
+    let Lshow = Array.isArray(it.lineas) ? it.lineas as Row[] : [];
+    // DEV-85: consumo interno / cortesía en $0: también las líneas guardadas en la beta van a $0 en la lista.
+    const scB = Lshow.length ? tipoSinCobro(r) : null;
+    if (scB === "interno" || scB === "cortesia") {
+      Lshow = Lshow.filter((l) => s(l.tipo) !== "diferencia").map((l) => ({ ...l, precio_unit: 0, total_linea: 0, descuento_valor: 0, ...(scB === "interno" ? { consumoInterno: true } : { cortesia: true }) }));
+      it.lineas = Lshow;
+    }
     if (Lshow.length) {
       const tot = totalDeLineas(Lshow);
       it.total = tot;

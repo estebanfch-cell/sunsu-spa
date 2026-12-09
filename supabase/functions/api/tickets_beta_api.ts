@@ -24,7 +24,7 @@ import { facturaTxt } from "./ticket_total.ts";
 import { estadoCobro, esMetodoPago, filasPagoLegado, metodosPago, pagosLegadoSinDuplicar } from "./pagos_caja.ts";
 export { metodosPago } from "./pagos_caja.ts";
 import { lineasTicket, precioLineaTicket } from "./productos.ts";
-import { ETQ_SIN_COBRO, giftCortesia, nombreLineaGift, paqueteDeCanje, sesionPaquete, textoCanje, tipoSinCobro, valorNominalGift } from "./sin_cobro.ts";
+import { ETQ_SIN_COBRO, giftCortesia, nombreLineaGift, paqueteDeCanje, sesionPaquete, textoCanje, tipoSinCobro, valorNominalGift, exentoFaltaFactura, esCortesiaTicket } from "./sin_cobro.ts";
 import { listaProductos } from "./productos_api.ts";
 import { SOLICITUD_HOOKS, veTicket } from "./inline_api.ts";
 import { asegurarPaquetesVenta } from "./paquete_venta.ts";
@@ -194,8 +194,11 @@ async function lineasDe(ctx: Ctx, r: Row, cab: Row | undefined, cat: Row[]): Pro
     else outC.unshift({ tipo: "paquete", sku: s(pq?.sku) || "PAQ", nombre: txt + (pq ? " · " + s(pq.nombre) : ""), cantidad: 1, precio_unit: 0, descuento_tipo: null, descuento_valor: 0, excluir_comision: true, estimado: false, canje: true, paqueteSesion: txt } as LineaTk);
     return outC;
   }
+  const cortesiaCero = esCortesiaTicket(r);
   const out = L.filter((l) => l.tipo !== "diferencia").map((l) => {
     if (sc === "interno") return { ...l, precio_unit: 0, descuento_tipo: null, descuento_valor: 0, estimado: false, consumoInterno: true } as LineaTk;
+    // DEV-85: cortesía en $0 (col. «Paquete?» = CORTESIA): todas las líneas a $0 con la píldora Cortesía, como en la lista.
+    if (sc === "cortesia" && cortesiaCero) return { ...l, precio_unit: 0, descuento_tipo: null, descuento_valor: 0, estimado: false, cortesia: true } as LineaTk;
     return !(n(l.precio_unit) > 0) ? { ...l, cortesia: true, estimado: false } as LineaTk : l;
   });
   const g = sc === "cortesia" ? giftCortesia(r.venta_gift) : null;
@@ -362,7 +365,7 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
   const paqsMejora = cab?.lineas_beta === true && !vacias && ymdUtc(r.timestamp) >= FALTA_DESDE
     ? await paquetesDe(ctx.db, normCedula(s(r.id_3)), normNombre(s(r.nombre) + " " + s(r.apellido))).catch(() => [] as Row[])
     : [] as Row[];
-  const faltaFacLed = faltaFacturaTicket({ anulado, facReal: facRealLed, total: calc.total, fecha: ymdUtc(r.timestamp), pagoDirecto: pagoDirLed });
+  const faltaFacLed = faltaFacturaTicket({ anulado, facReal: facRealLed, total: calc.total, fecha: ymdUtc(r.timestamp), pagoDirecto: pagoDirLed , exento: exentoFaltaFactura(r) });
   // DEV-80 rendimiento: estas cuatro lecturas no dependen entre sí; antes iban una tras otra (~2 s de espera sumada).
   const colaExtras = await Promise.all([
     extrasTicket(ctx, ses, r, cab, calc.total),
@@ -388,7 +391,7 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
         ...(cab ? [{ k: "beta", t: "Editado", c: "a" }] : []),
       ],
     },
-    lineas: calc.lineas, totales: { sumaLineas: calc.sumaLineas, promo: calc.promoMonto, descuento: calc.descuentoMonto, descuentoTotal: calc.descuentoTotal, subtotal: calc.subtotal, iva: calc.iva, total: calc.total },
+    lineas: calc.lineas, totales: { sumaLineas: calc.sumaLineas, promo: calc.promoMonto, descuento: calc.descuentoMonto, descuentoTotal: calc.descuentoTotal, subtotal: pagoDirLed ? 0 : calc.subtotal, iva: pagoDirLed ? 0 : calc.iva, total: pagoDirLed ? 0 : calc.total },
     descuento: { tipo: s(cab?.descuento_tipo) || null, valor: n(cab?.descuento_valor) }, promo: promo ? promo.nombre : "",
     excluirCosmetologa: cab?.excluir_cosmetologa === true, excluirNota: s(cab?.excluir_nota), exclSistema,
     editado: !!cab, lineasBeta: cab?.lineas_beta === true && !vacias, historial: Array.isArray(cab?.historial) ? cab!.historial : [],
@@ -875,8 +878,10 @@ export function esPagoDirecto(r?: Row, extra?: { notas?: unknown; justificacion?
   if (typeof desc === "string" && /^directo$/i.test(desc.trim())) return true;
   return false;
 }
-export function faltaFacturaTicket(opts: { anulado?: boolean; facReal?: boolean; total?: number; fecha?: string; pagoDirecto?: boolean }): boolean {
+export function faltaFacturaTicket(opts: { anulado?: boolean; facReal?: boolean; total?: number; fecha?: string; pagoDirecto?: boolean; exento?: boolean }): boolean {
   if (opts.pagoDirecto) return false;
+  // DEV-85: consumo interno de Sunsu y cortesía en $0 nunca piden factura, aunque las líneas muestren precio de catálogo.
+  if (opts.exento) return false;
   if (opts.anulado) return false;
   if (opts.facReal) return false;
   if (!(n(opts.total) > 0.05)) return false;
@@ -1105,7 +1110,7 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
   const anulado = orig.anulado === true, facReal = hayFactura(r.fac_7, d.factura, linkFac), cobrado = estaPagado(r, { factura: d.factura, linkFac, pagadoBeta, total });
   const sinCobro = tipoSinCobro(r);
   const pagoDir = esPagoDirecto(r);
-  const faltaFac = faltaFacturaTicket({ anulado, facReal, total, fecha: ymdUtc(r.timestamp), pagoDirecto: pagoDir });
+  const faltaFac = faltaFacturaTicket({ anulado, facReal, total, fecha: ymdUtc(r.timestamp), pagoDirecto: pagoDir , exento: exentoFaltaFactura(r) });
   const fac = facReal || b(r.fac) || (!!sinCobro && !faltaFac) || (pagoDir && !facReal);
   const chips: Row[] = [
     { k: "estado", t: anulado ? "Cancelado" : (cobrado && fac) || pagoDir ? "Cerrado" : "Abierto", c: anulado ? "anulado" : (cobrado && fac) || pagoDir ? "cerrado" : "abierto" },
