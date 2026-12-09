@@ -22,10 +22,42 @@ export function giftCortesia(v: unknown): GiftCortesia | null {
   return { codigo: cod, tipo, de, para };
 }
 
+/** DEV-85: el RUC de Sunsu (1793219469001) comparado en dígitos crudos. normCedula le quita el «001»
+ *  final a los RUC, así que antes solo se reconocía por el nombre «Sunsu Spa». */
+export function esRucInterno(v: unknown): boolean {
+  const d = s(v).replace(/\D/g, "");
+  if (!d) return false;
+  const base = CEDULA_INTERNA.replace(/\D/g, "");
+  return d === base || (base.endsWith("001") && d === base.slice(0, -3));
+}
+
 export function esConsumoInterno(t: Row): boolean {
   if (sinTildes(s(t.nombre) + " " + s(t.apellido)) === "sunsu spa") return true;
-  const ced = normCedula(t.id_3 || t.cedula);
-  return !!ced && ced === CEDULA_INTERNA;
+  const orig = t.orig && typeof t.orig === "object" ? t.orig as Row : {};
+  if ([t.id_3, t.cedula, t.ruc, orig.cliente_key, orig.cedula, orig.ruc].some(esRucInterno)) return true;
+  // Registro de clienta «SUNSU SPA» (beta_clientes) enlazado al ticket.
+  const cli = t.cliente && typeof t.cliente === "object" ? t.cliente as Row : null;
+  if (cli && (sinTildes(cli.nombre) === "sunsu spa" || esRucInterno(cli.cedula))) return true;
+  return false;
+}
+
+/** DEV-85: facial/servicio de cortesía marcado al crear el ticket: col. «Paquete?» = «CORTESIA»
+ *  (cobro = cortesía) o motivo de descuento «Cortesía». */
+export function esCortesiaTicket(t: Row): boolean {
+  if (giftCortesia(t.venta_gift)) return true;
+  const orig = t.orig && typeof t.orig === "object" ? t.orig as Row : {};
+  if (/^\s*cortes[ií]a\b/i.test(s(t.paquete || orig["Paquete?"]))) return true;
+  const just = s(orig.justificacion_descuento) || s(t.justificacion_descuento);
+  return /^\s*cortes[ií]a\b/i.test(just);
+}
+
+/** DEV-85: ticket que no se factura nunca: consumo interno de Sunsu, o cortesía en $0 (lo cobrado = 0).
+ *  Una cortesía con extras cobrados (estimado > 0) sigue pidiendo factura por lo cobrado. */
+export function exentoFaltaFactura(t: Row): boolean {
+  const orig = t.orig && typeof t.orig === "object" ? t.orig as Row : {};
+  if (orig.anulado === true) return false;
+  if (esConsumoInterno(t)) return true;
+  return esCortesiaTicket(t) && !(n(t.estimado) > 0.004);
 }
 
 /** Solo si el ticket no cobró nada (estimado ≤ 0). */
@@ -34,7 +66,7 @@ export function tipoSinCobro(t: Row): SinCobro | null {
   if (orig.anulado === true) return null;
   if (n(t.estimado) > 0.004) return null;
   if (esConsumoInterno(t)) return "interno";
-  if (giftCortesia(t.venta_gift)) return "cortesia";
+  if (esCortesiaTicket(t)) return "cortesia";
   if (sesionPaquete(t)) return "canje";
   return null;
 }
