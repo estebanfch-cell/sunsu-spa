@@ -113,11 +113,11 @@ extend("tk_historial", "any", async (p, ctx, ses) => {
     const orig = r.orig && typeof r.orig === "object" ? r.orig as Row : {};
     return orig.anulado === true || esCancelado(r);
   };
-  const faltaFacDe = (r: Row) => faltaFacturaTicket({ anulado: origAnulado(r), facReal: facDe(r), total: totalDe(r), fecha: ymdUtc(r.timestamp), pagoDirecto: esPagoDirecto(r, { datos: datosDe(r) }), exento: exentoFaltaFactura(r) });
-  const cobDe = (r: Row) => estaPagado(r, { factura: datosDe(r).factura, linkFac: linkByTk.get(n(r.id))?.factura, pagadoBeta: pagadoBetaDe(r), total: totalDe(r) });
+  const faltaFacDe = (r: Row) => faltaFacturaTicket({ anulado: origAnulado(r), facReal: facDe(r), total: totalDe(r), fecha: ymdUtc(r.timestamp), pagoDirecto: esPagoDirecto(r, { datos: datosDe(r) }), exento: exentoFaltaFactura(r, cabMap.get(claveDeR(r))) });
+  const cobDe = (r: Row) => estaPagado(r, { factura: datosDe(r).factura, linkFac: linkByTk.get(n(r.id))?.factura, pagadoBeta: pagadoBetaDe(r), total: totalDe(r), cab: cabMap.get(claveDeR(r)) });
   const cerradoDe = (r: Row) => {
     const orig = r.orig && typeof r.orig === "object" ? r.orig as Row : {};
-    return orig.anulado === true || esPagoDirecto(r, { datos: datosDe(r) }) || (cobDe(r) && (facDe(r) || (!faltaFacDe(r) && !!tipoSinCobro(r)) || r.fac === true || s(r.fac).toLowerCase() === "true"));
+    return orig.anulado === true || esPagoDirecto(r, { datos: datosDe(r) }) || (cobDe(r) && (facDe(r) || (!faltaFacDe(r) && !!tipoSinCobro(r, cabMap.get(claveDeR(r)))) || r.fac === true || s(r.fac).toLowerCase() === "true"));
   };
   if (est === "sinfactura") L = L.filter((r) => faltaFacDe(r));
   if (est === "pagado") L = L.filter((r) => cobDe(r));
@@ -224,12 +224,13 @@ extend("tk_historial", "any", async (p, ctx, ses) => {
     const inv = Lnk ? factByFac.get(s(Lnk.factura)) : undefined;
     const facTxt = s(d.factura) || (Number(s(r.fac_7)) > 0 ? s(r.fac_7) : "") || s(Lnk?.factura);
     const formaMigo = s(inv?.forma) || (d.pago_migo && typeof d.pago_migo === "object" ? s((d.pago_migo as Row).forma) : "");
-    const cobrado = estaPagado(r, { factura: d.factura, linkFac: Lnk?.factura, pagadoBeta: sumaPagosBeta(pagosPorClave.get(clave) || pagosPorClaveAll.get(clave)), total: totalDe(r) });
+    const cobrado = estaPagado(r, { factura: d.factura, linkFac: Lnk?.factura, pagadoBeta: sumaPagosBeta(pagosPorClave.get(clave) || pagosPorClaveAll.get(clave)), total: totalDe(r), cab: cabMap.get(clave) });
     const facReal = hayFactura(r.fac_7, d.factura, Lnk?.factura);
     it.cob = cobrado;
     it.factura = facReal ? (facturaCompleta(facTxt) || facTxt) : "";
-    const sinCobro = tipoSinCobro(r);
+    const sinCobro = tipoSinCobro(r, cabMap.get(clave));
     if (sinCobro) it.sin_cobro = sinCobro;
+    if (!facReal && d.pre_asociada && typeof d.pre_asociada === "object" && Array.isArray((d.pre_asociada as Row).facturas) && ((d.pre_asociada as Row).facturas as unknown[]).length) it.pre_asociada = true; // DEV-83 (d)
     const pagoDir = esPagoDirecto(r, { datos: d });
     if (pagoDir) it.pago_directo = true;
     // TK156 (Emilia t691u): resumen de pagos en el item → el detalle pinta «Pagos · saldo $0.00» al instante (sin flash falso).

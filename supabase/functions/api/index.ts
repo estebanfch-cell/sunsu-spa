@@ -53,6 +53,8 @@ import "./promos_beta_api.ts";
 import "./proveedores_beta_api.ts";
 import "./migo_cuadre_api.ts";
 import "./tk_ligar_factura_api.ts";
+import "./tk_quitar_factura_api.ts";
+import "./tk_preasociada_api.ts";
 import "./tk_dup_api.ts";
 import "./cliente_factura.ts";
 import "./legacy_solicitudes_api.ts";

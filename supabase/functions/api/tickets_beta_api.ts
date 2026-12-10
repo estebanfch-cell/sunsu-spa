@@ -179,8 +179,18 @@ export function alertaDescuadreCobrado(cobrado: number, sumaLineas: number): str
 /** TK98: cortesía de gift card y consumo interno: líneas a $0 con su píldora (nunca «Sin líneas»). */
 async function lineasDe(ctx: Ctx, r: Row, cab: Row | undefined, cat: Row[]): Promise<LineaTk[]> {
   const L = await lineasDe0(ctx, r, cab, cat);
-  const sc = tipoSinCobro(r);
+  const sc = tipoSinCobro(r, cab);
   if (!sc) return L;
+  if (sc === "canje_gift") {
+    // DEV-83: canje de gift card en $0: todo a $0 como canje; la línea del facial dice «Canje gift card <código>».
+    const cod = s(parseGcCanje(r.gift_card)?.codigo);
+    const outG = L.filter((l) => l.tipo !== "diferencia").map((l) => ({ ...l, precio_unit: 0, descuento_tipo: null, descuento_valor: 0, estimado: false, canje: true, cortesia: false, giftCanje: true }) as LineaTk);
+    if (cod && !outG.some((l) => /canje gift/i.test(s(l.nombre)))) {
+      const i = outG.findIndex((l) => l.tipo === "facial");
+      if (i >= 0) outG[i] = { ...outG[i], nombre: s(outG[i].nombre) + " · Canje gift card " + cod } as LineaTk;
+    }
+    return outG;
+  }
   if (sc === "canje") {
     // TK99: canje de sesión de paquete en $0: todo a $0 como canje; la línea dice el paquete y la sesión n/N.
     const ses = sesionPaquete(r)!;
@@ -365,7 +375,7 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
   const paqsMejora = cab?.lineas_beta === true && !vacias && ymdUtc(r.timestamp) >= FALTA_DESDE
     ? await paquetesDe(ctx.db, normCedula(s(r.id_3)), normNombre(s(r.nombre) + " " + s(r.apellido))).catch(() => [] as Row[])
     : [] as Row[];
-  const faltaFacLed = faltaFacturaTicket({ anulado, facReal: facRealLed, total: calc.total, fecha: ymdUtc(r.timestamp), pagoDirecto: pagoDirLed , exento: exentoFaltaFactura(r) });
+  const faltaFacLed = faltaFacturaTicket({ anulado, facReal: facRealLed, total: calc.total, fecha: ymdUtc(r.timestamp), pagoDirecto: pagoDirLed , exento: exentoFaltaFactura(r, cab) });
   // DEV-80 rendimiento: estas cuatro lecturas no dependen entre sí; antes iban una tras otra (~2 s de espera sumada).
   const colaExtras = await Promise.all([
     extrasTicket(ctx, ses, r, cab, calc.total),
@@ -380,12 +390,12 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
       nombre: s(r.nombre), apellido: s(r.apellido), cedula: s(r.id_3), cosmetologa: s(r.atendido_por),
       cobradoSistema: round2(n(r.estimado)), factura: facturaTxt(r.fac_7) || facturaTxt(dFac) || facturaTxt(linkFac), comprobante: s(r.comp),
       notas: s(r.notas_generales), recomendaciones: s(r.recomendaciones), retorno: s(r.fecha_retorno).slice(0, 10), paquete: s(r.paquete),
-      estado: anulado ? "anulado" : (estaCobrado(r, dFac, linkFac) && (facRealLed || fac)) || pagoDirLed ? "cerrado" : "abierto",
+      estado: anulado ? "anulado" : (estaCobrado(r, dFac, linkFac, cab) && (facRealLed || fac || (!faltaFacLed && !!tipoSinCobro(r, cab)))) || pagoDirLed ? "cerrado" : "abierto",
       cancelado: anulado ? { motivo: s(orig.cancelado_motivo), por: s(orig.cancelado_por), ts: s(orig.cancelado_ts) } : null,
       leds: [
-        { k: "estado", t: anulado ? "Cancelado" : (estaCobrado(r, dFac, linkFac) && (facRealLed || fac)) || pagoDirLed ? "Cerrado" : "Abierto", c: anulado ? "x" : (estaCobrado(r, dFac, linkFac) && (facRealLed || fac)) || pagoDirLed ? "ok" : "c" },
+        { k: "estado", t: anulado ? "Cancelado" : (estaCobrado(r, dFac, linkFac, cab) && (facRealLed || fac || (!faltaFacLed && !!tipoSinCobro(r, cab)))) || pagoDirLed ? "Cerrado" : "Abierto", c: anulado ? "x" : (estaCobrado(r, dFac, linkFac, cab) && (facRealLed || fac || (!faltaFacLed && !!tipoSinCobro(r, cab)))) || pagoDirLed ? "ok" : "c" },
         { k: "fac", t: facRealLed ? "Facturado" + ((facturaTxt(r.fac_7) || facturaTxt(dFac) || facturaTxt(linkFac)) && !/sin/i.test(facturaTxt(r.fac_7) || facturaTxt(dFac) || facturaTxt(linkFac)) ? " " + (facturaTxt(r.fac_7) || facturaTxt(dFac) || facturaTxt(linkFac)) : "") : (pagoDirLed ? "Pago directo" : (faltaFacLed ? "Falta factura" : "Sin factura")), c: facRealLed ? "ok" : (pagoDirLed ? "neutro" : (faltaFacLed ? "faltafactura" : "off")) },
-        { k: "cob", t: pagoDirLed ? "Pago directo" : (estaCobrado(r) ? "Cobrado" : "Por cobrar"), c: pagoDirLed ? "neutro" : (estaCobrado(r) ? "ok" : "r") },
+        { k: "cob", t: pagoDirLed ? "Pago directo" : (estaCobrado(r, undefined, undefined, cab) ? "Cobrado" : "Por cobrar"), c: pagoDirLed ? "neutro" : (estaCobrado(r, undefined, undefined, cab) ? "ok" : "r") },
         ...(usoPaquete ? [{ k: "paq", t: "Paquete " + s(r.paquete).replace(/^\s*SI,?\s*/i, ""), c: "a" }] : []),
         ...(exclBeta || Object.values(exclSistema).some(Boolean) ? [{ k: "com", t: "Comisión excluida", c: "r" }] : []),
         ...(cab ? [{ k: "beta", t: "Editado", c: "a" }] : []),
@@ -832,8 +842,8 @@ export function sumaPagosBeta(pagos: Row[] | undefined): number {
 }
 
 /** Pagado de verdad: cobrado en el sistema, o los pagos de beta_pagos cubren el total (saldo ≤ $0.05). */
-export function estaPagado(r: Row, opts?: { factura?: unknown; linkFac?: unknown; pagadoBeta?: number; total?: number }): boolean {
-  if (estaCobrado(r, opts?.factura, opts?.linkFac)) return true;
+export function estaPagado(r: Row, opts?: { factura?: unknown; linkFac?: unknown; pagadoBeta?: number; total?: number; cab?: Row | null }): boolean {
+  if (estaCobrado(r, opts?.factura, opts?.linkFac, opts?.cab)) return true;
   const pagadoBeta = n(opts?.pagadoBeta);
   if (!(pagadoBeta > 0)) return false;
   const orig = r.orig && typeof r.orig === "object" ? r.orig as Row : {};
@@ -843,13 +853,13 @@ export function estaPagado(r: Row, opts?: { factura?: unknown; linkFac?: unknown
 }
 
 /** Cobrado en el sistema anterior: flag cob, o (si no está anulado ni es de prueba) tiene método de pago o factura real. */
-export function estaCobrado(r: Row, datosFac?: unknown, linkFac?: unknown): boolean {
+export function estaCobrado(r: Row, datosFac?: unknown, linkFac?: unknown, cab?: Row | null): boolean {
   const orig = r.orig && typeof r.orig === "object" ? r.orig as Row : {};
   if (orig.anulado === true) return false;
   if (s(r.origin) === "test" || /^TEST-/i.test(s(r.so_num) || s(r.beta_num))) return b(r.cob);
   if (b(r.cob)) return true;
   if (metodosPago(r.comp).some((m) => esMetodoPago(m.metodo))) return true;
-  if (tipoSinCobro(r)) return true; // TK98: $0 de cortesía / consumo interno: no hay nada por cobrar
+  if (tipoSinCobro(r, cab)) return true; // TK98: $0 de cortesía / consumo interno: no hay nada por cobrar
   return hayFactura(r.fac_7, datosFac, linkFac);
 }
 /** El facial del ticket se canjeó (sesión de paquete o gift card de facial, sin monto aplicado). */
@@ -1065,7 +1075,7 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
   try { betaPagos = (await consultar(ctx.db, "beta_pagos", { filtros: [{ col: "ticket_clave", op: "eq", val: clave }] })).rows.filter((x) => x.anulado !== true); }
   catch { betaPagos = []; }
   const pagadoBeta = sumaPagosBeta(betaPagos);
-  const stCob = estadoCobro({ cobrado: estaCobrado(r, d.factura), cobradoMonto: n(r.estimado), totalLineas: total, pagadoBeta, anulado: (r.orig && typeof r.orig === "object" ? (r.orig as Row).anulado === true : false) });
+  const stCob = estadoCobro({ cobrado: estaCobrado(r, d.factura, undefined, cab), cobradoMonto: n(r.estimado), totalLineas: total, pagadoBeta, anulado: (r.orig && typeof r.orig === "object" ? (r.orig as Row).anulado === true : false) });
   const metodos = metodosPago(r.comp);
   const pagos = { metodos, pagado: stCob.pagado, saldo: stCob.saldo, cobrado: stCob.saldo <= 0 && !((r.orig && typeof r.orig === "object" ? (r.orig as Row).anulado === true : false)), total: stCob.total, redondeo: stCob.redondeo, dif: stCob.dif, pagadoBeta: stCob.pagadoBeta, pagosLegado: pagosLegadoSinDuplicar(stCob.pagadoSisEfectivo > 0 ? filasPagoLegado(r.comp, stCob.pagadoSisEfectivo, s(r.timestamp)) : [], betaPagos) };
   const sugeridas: Row[] = await pSug;
@@ -1107,10 +1117,10 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
     const ln = (await consultar(ctx.db, "beta_cuadre_link", { filtros: [{ col: "ticket_id", op: "eq", val: n(r.id) }], limite: 1 })).rows[0];
     linkFac = ln?.factura;
   } catch { linkFac = ""; }
-  const anulado = orig.anulado === true, facReal = hayFactura(r.fac_7, d.factura, linkFac), cobrado = estaPagado(r, { factura: d.factura, linkFac, pagadoBeta, total });
-  const sinCobro = tipoSinCobro(r);
+  const anulado = orig.anulado === true, facReal = hayFactura(r.fac_7, d.factura, linkFac), cobrado = estaPagado(r, { factura: d.factura, linkFac, pagadoBeta, total, cab });
+  const sinCobro = tipoSinCobro(r, cab);
   const pagoDir = esPagoDirecto(r);
-  const faltaFac = faltaFacturaTicket({ anulado, facReal, total, fecha: ymdUtc(r.timestamp), pagoDirecto: pagoDir , exento: exentoFaltaFactura(r) });
+  const faltaFac = faltaFacturaTicket({ anulado, facReal, total, fecha: ymdUtc(r.timestamp), pagoDirecto: pagoDir , exento: exentoFaltaFactura(r, cab) });
   const fac = facReal || b(r.fac) || (!!sinCobro && !faltaFac) || (pagoDir && !facReal);
   const chips: Row[] = [
     { k: "estado", t: anulado ? "Cancelado" : (cobrado && fac) || pagoDir ? "Cerrado" : "Abierto", c: anulado ? "anulado" : (cobrado && fac) || pagoDir ? "cerrado" : "abierto" },
@@ -1150,7 +1160,7 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
     } catch { /* el aviso no tumba el detalle */ }
   }
   return { info, tiene_tel, falta_factura: faltaFac || undefined, pago_directo: pagoDir || undefined, campos: DATOS_TK.filter(([k]) => (k !== "telefono" || conTelefono(ses)) && (k !== "email" || conEmail(ses) || conTelefono(ses))), corregidos: Object.keys(d), pagos, pagosFaltan, giftcards, paquete, envios, flags, reagendada: reag, faseA: faseA(r), chips, clienteKey: claveCliente(r),
-    costosVisibles: admin, ...(posible_duplicado ? { posible_duplicado } : {}), ...(sugeridas.length ? { facturas_sugeridas: sugeridas } : {}) };
+    costosVisibles: admin, ...(posible_duplicado ? { posible_duplicado } : {}), ...(sugeridas.length ? { facturas_sugeridas: sugeridas, puede_elegir_factura: esAdmin(ses.rol) || ["recepcion", "reception", "gerente"].includes(s(ses.rol)) } : {}) };
 }
 
 async function guardarDatos(ctx: Ctx, ses: Ses, r: Row, datos: Row, via: string): Promise<Row> {

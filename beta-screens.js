@@ -7135,7 +7135,7 @@ function _histSortBy(k){
 function _histFacCell(t){
   var ff=_tkFacFull(t), pdf=_tkFacPdf(t);
   if(ff) return '<td><span class="tk-fac tk-muted" title="'+_histEsc(ff)+'">'+_histEsc(ff)+'</span>'+(pdf?' <span class="tk-facpdf" title="Factura PDF adjunta">📄</span>':'')+'</td>';
-  if(t.sin_cobro&&!_tkFaltaFactura(t)) return '<td>'+_tkPill('gris','No aplica','Cortesía / consumo interno / canje de paquete en $0: no se factura')+'</td>';
+  if(t.sin_cobro&&!_tkFaltaFactura(t)) return '<td>'+_tkPill('gris','No aplica','Cortesía / consumo interno / canje de paquete o de gift card en $0: no se factura')+'</td>';
   if(_tkPagoDirecto(t)) return '<td>'+_tkPill('gris','Pago directo','Pago directo EGB: $0 para Sunsu, sin factura. El stock sí se descuenta.')+'</td>';
   if(_tkFaltaFactura(t)) return '<td></td>';
   if(_tkPendienteLunes(t)) return '<td>'+_tkPill('pendlun','Pendiente por lunes')+'</td>';
@@ -7564,8 +7564,8 @@ function _tkPagoDirecto(t){
 function _tkFaltaFactura(t){
   if(!t) return false;
   if(_tkPagoDirecto(t)) return false;
-  /* DEV-85: consumo interno de Sunsu y cortesía en $0 nunca muestran «Falta factura». */
-  if(t.sin_cobro==='interno'||t.sin_cobro==='cortesia') return false;
+  /* DEV-85: consumo interno de Sunsu y cortesía en $0 nunca muestran «Falta factura».  DEV-83: canje de gift card en $0 (sin extras cobrados: el servidor solo manda sin_cobro si total = 0). */
+  if(t.sin_cobro==='interno'||t.sin_cobro==='cortesia'||t.sin_cobro==='canje_gift') return false;
   var orig=t.orig||{};
   if(t.anulado===true||orig.anulado===true||t.cancelado===true) return false;
   if(t.borrador||t.por_completar) return false;
@@ -7737,7 +7737,7 @@ function _histCerrarTicket(){
   pane.innerHTML='<p class="note">Elige un ticket para ver el detalle.</p>';
   document.querySelectorAll('#tk-body .tk-row.on').forEach(function(tr){ tr.classList.remove('on'); });
 }
-function _histTrasPintar(){ if(window.SunsuInline) SunsuInline.aplicar(); _tkCargarLeds(); if(typeof _migoPintarBandeja==='function') _migoPintarBandeja(); if(typeof _histCargarThumbs==='function') _histCargarThumbs(document.getElementById('tk-cards')||document); if(window.SunsuListaPos) window.SunsuListaPos.watch('tickets'); }
+function _histTrasPintar(){ if(window.SunsuPreAsociadasPill){ try{ window.SunsuPreAsociadasPill(document.getElementById('hist-res')); }catch(_e){} } if(window.SunsuInline) SunsuInline.aplicar(); _tkCargarLeds(); if(typeof _migoPintarBandeja==='function') _migoPintarBandeja(); if(typeof _histCargarThumbs==='function') _histCargarThumbs(document.getElementById('tk-cards')||document); if(window.SunsuListaPos) window.SunsuListaPos.watch('tickets'); }
 // ── Lista de tickets v2 (Emilia 17/11): LED por fila, estados de colores, filas por corregir en rojo, Filtros ▾ ──
 var _TK_PILL={gris:'#8A93A6',dup:'#8A5A16',abierto:'#3E7CB1',cerrado:'#56627A',porcobrar:'#C98A00',pagado:'#2E8B57',pagomigo:'#1A6B8A',pendlun:'#6B7B99',sinfactura:'#D2603A',faltafactura:'#B91C1C',descuadrevoucher:'#B91C1C',anulado:'#C0392B',porcompletar:'#C98A00',pendaprobar:'#8A6D00',edicionpend:'#3E7CB1'};
 var _TK_FORMA={transferencia:'#3E7CB1',tarjeta:'#7B5EA7',efectivo:'#2E8B57',mixto:'#1F7A7A',canje:'#8A93A6',cortesia:'#C46B8A',no_registrado:'#8A93A6'};
@@ -7787,7 +7787,7 @@ function _tkFacPdf(t){
   return !!(L&&L.facturaPdf);
 }
 // TK99: etiqueta gris de tickets en $0 (cortesía, consumo interno, canje de paquete).
-function _tkEtqSinCobro(x){ return x==='interno'?'Consumo interno':x==='canje'?'Canje de paquete':'Cortesía'; }
+function _tkEtqSinCobro(x){ return x==='interno'?'Consumo interno':x==='canje'?'Canje de paquete':x==='canje_gift'?'Canje de gift card':'Cortesía'; }
 function _tkPagoPill(t){
   if(t&&t.anulado===true) return _tkPill('anulado','Cancelado');
   if(t&&_tkPagoDirecto(t)) return _tkPill('gris','Pago directo');
@@ -7817,6 +7817,7 @@ function _tkEstados(t){
   out.push(t.cob||_tkPagoMigo(t)?{c:'pagado',t:'Pagado'}:{c:'porcobrar',t:'Por cobrar'});
   var Lx=_tkLedOf(t);
   if(!_tkFacFull(t)) out.push(_tkFaltaFactura(t)?{c:'faltafactura',t:'Falta factura'}:_tkPendienteLunes(t)?{c:'pendlun',t:'Pendiente por lunes'}:{c:'sinfactura',t:'Sin factura'});
+  if(t.pre_asociada) out.push({c:'preasociada',t:'Pre-asociada'}); // DEV-83 (d)
   if(_tkDescuadreVoucher(t)) out.push({c:'descuadrevoucher',t:'Descuadre voucher'});
   return out;
 }
