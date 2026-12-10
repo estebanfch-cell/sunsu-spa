@@ -14646,8 +14646,32 @@ function _pdfTarjetaTicket(t, fondo, fotosA, fotosD, cbTT){
     var reservaPieTotal=function(){ return pieAlto()+6; };
     // ── FOTOS ANTES / DESPUÉS: incrustadas, hasta 3 por lado, una debajo de otra ──
     if((fotosA&&fotosA.length)||(fotosD&&fotosD.length)){
-      seccion('TU ANTES Y DESPUES');
       var fw=(ANCHO-20)/2;
+      /* DEV-86: cuando la recomendación/notas son largas, el título «TU ANTES Y DESPUES»
+         alcanzaba a dibujarse al pie de la hoja 1, pero el alto de las fotos se calculaba
+         con ese espacio casi nulo (quedaba en 30 pt) y recién después un salto de página
+         mandaba las fotos —diminutas y con los iconos achicados— a la hoja 2.
+         Ahora se simula ese cálculo ANTES de dibujar el título: si las fotos iban a saltar
+         de hoja, el bloque COMPLETO (título + ANTES/DESPUES + fotos + pie) pasa junto a la
+         hoja siguiente, y ahí las fotos usan todo el espacio disponible. Si todo cabe en
+         una hoja, no cambia nada. */
+      var maxFotos=Math.max((fotosA||[]).length,(fotosD||[]).length);
+      (function(){
+        var ySim=y+6;
+        if(ySim+38>H-64) return;            // el título ya saltaría solo con seccion(): quedan juntos
+        ySim+=27;                          // y justo después del título
+        var dwSim=dwS, dhSim=dhS;
+        while(dwSim>240 && ((H-(dhSim+12+pieTextos+6))-ySim-16) < maxFotos*61+8){ dwSim-=60; dhSim=dwSim*strip.h/strip.w; }
+        var dispSim=(H-(dhSim+12+pieTextos+6))-ySim-16;
+        var baseSim=maxFotos>=3?90:(maxFotos===2?122:9999);
+        var altoSim=Math.min(baseSim, Math.floor(dispSim/maxFotos)-9);
+        if(altoSim<52) altoSim=Math.max(30, Math.floor(dispSim/maxFotos)-9); else altoSim=Math.max(52, altoSim);
+        if(ySim+(20+maxFotos*(altoSim+8))>H-64){   // las fotos iban a saltar solas
+          doc.addPage(); if(fondo) doc.addImage(_fondoA4Sunsu(fondo),'JPEG',0,0,W,H); y=140;
+          dwS=360; dhS=dwS*strip.h/strip.w;        // hoja nueva: iconos del pie a tamaño normal
+        }
+      })();
+      seccion('TU ANTES Y DESPUES');
       // ALTO AUTO-AJUSTABLE: se calcula con el espacio que QUEDA en la hoja
       // (menos lo reservado para retorno + tira de agenda) — matemáticamente
       // imposible que se pase a una segunda página.
@@ -14675,7 +14699,7 @@ function _pdfTarjetaTicket(t, fondo, fotosA, fotosD, cbTT){
         });
         return yy;
       };
-      salto(20+maxFotos*(altoFoto+8));
+      /* DEV-86: nunca separar el título «TU ANTES Y DESPUES» de sus fotos. */
       var yA=(fotosA&&fotosA.length)?colFotos(fotosA,xI,'ANTES'):y;
       var yD=(fotosD&&fotosD.length)?colFotos(fotosD,xI+fw+20,'DESPUES'):y;
       y=Math.max(yA,yD)+10;
