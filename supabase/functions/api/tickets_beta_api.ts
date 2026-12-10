@@ -25,7 +25,7 @@ import { estadoCobro, esMetodoPago, filasPagoLegado, metodosPago, pagosLegadoSin
 export { metodosPago } from "./pagos_caja.ts";
 import { lineasTicket, precioLineaTicket } from "./productos.ts";
 import { ETQ_SIN_COBRO, giftCortesia, nombreLineaGift, paqueteDeCanje, sesionPaquete, textoCanje, tipoSinCobro, valorNominalGift, exentoFaltaFactura, esCortesiaTicket } from "./sin_cobro.ts";
-import { asignarCobradoGift, cortesiasDe } from "./ticket_lineas_reglas.ts";
+import { armarLineasMigo, asignarCobradoGift, cortesiasDe } from "./ticket_lineas_reglas.ts";
 export { asignarCobradoGift, cortesiasDe };
 import { listaProductos } from "./productos_api.ts";
 import { SOLICITUD_HOOKS, veTicket } from "./inline_api.ts";
@@ -105,13 +105,7 @@ export async function facturaMigoDe(ctx: Ctx, fac: string): Promise<{ total: num
   const es = (f: unknown) => s(f).replace(/\D/g, "").replace(/^0+/, "").endsWith(dig) && s(f).replace(/\D/g, "").slice(-9) === pad;
   const F: Filtro = { op: "palabras", cols: ["factura"], val: [pad] };
   const r2 = (v: number) => Math.round(v * 100) / 100;
-  const armar = (L: Row[]) => L.map((l) => {
-    const cant = n(l.cantidad) || 1, sub = n(l.subtotal), iva = n(l.iva);
-    const tot = n(l.total) || r2(sub + (iva || sub * 0.15));
-    const unitSin = n(l.precio_unit) || (cant ? sub / cant : 0);
-    const unitCon = r2(unitSin * 1.15), bruto = r2(unitCon * cant);
-    return { sku: skuMigoABeta(s(l.codigo || l.sku) || s(l.producto)), nombre: s(l.producto || l.nombre), cantidad: cant, unitCon, descCon: Math.max(0, r2(bruto - tot)), totalCon: r2(tot) };
-  }).filter((l) => l.sku || l.nombre);
+  const armar = armarLineasMigo;
   try {
     const v = (await consultar(ctx.db, "beta_migo_facturas_vivo", { cols: ["factura", "total", "lineas"], filtros: [F], limite: 3 })).rows.find((x) => es(x.factura));
     if (v && Array.isArray(v.lineas) && (v.lineas as Row[]).length) return { total: n(v.total), lineas: armar(v.lineas as Row[]) };
@@ -154,7 +148,7 @@ export function alertaDescuadreCobrado(cobrado: number, sumaLineas: number): str
   return "Lo cobrado ($" + c + ") no cuadra con las líneas ($" + s0 + "). Revisa y vincula la factura de Migo; no se añade una línea «Diferencia sin explicar».";
 }
 /** TK98: cortesía de gift card y consumo interno: líneas a $0 con su píldora (nunca «Sin líneas»). */
-async function lineasDe(ctx: Ctx, r: Row, cab: Row | undefined, cat: Row[]): Promise<LineaTk[]> {
+export async function lineasDe(ctx: Ctx, r: Row, cab: Row | undefined, cat: Row[]): Promise<LineaTk[]> {
   const L = await lineasDe0(ctx, r, cab, cat);
   const sc = tipoSinCobro(r, cab);
   if (!sc) return L;

@@ -100,10 +100,11 @@ extend("tk_historial", "any", async (p, ctx, ses) => {
   }
   const pagadoBetaDe = (r: Row) => sumaPagosBeta(pagosPorClaveAll.get(claveDeR(r)));
   const map = await catMap(ctx);
+  const facturasVivo = [...factByFac.values()];
   // TK207: el valor de la lista es el total de las líneas, nunca lo cobrado ni el estimado de la hoja.
   const valorDe = (r: Row) => {
     if (esPagoDirecto(r, { datos: datosDe(r) })) return 0;
-    const v = totalValorTicket(r, { cab: cabMap.get(claveDeR(r)), map, canje: canjeFacial(r) });
+    const v = totalValorTicket(r, { cab: cabMap.get(claveDeR(r)), map, canje: canjeFacial(r), facturas: facturasVivo });
     return v > 0 ? v : n(r.estimado);
   };
   const totalDe = valorDe;
@@ -300,7 +301,7 @@ extend("tk_historial", "any", async (p, ctx, ses) => {
   }
   if (est && est !== "abierto" && est !== "pagado") borr = [];
   // TK94 (Emilia 18/11): los borradores Migo NO van en Tickets; viven en Ventas › Facturas borrador.
-  await enriquecerItemsLista(ctx.db, filas, items, cabMap, { map, canje: canjeFacial });
+  await enriquecerItemsLista(ctx.db, filas, items, cabMap, { map, canje: canjeFacial, facturas: facturasVivo });
   const avisos = avisosDuplicado(L, {
     claveDe: (r) => claveDe(r, leerSerie(r, "so_num")),
     datosPorClave: cabMap,
