@@ -72,7 +72,7 @@ describe("DEV-64b la app nueva llega al teléfono (SW + URL del script)", () => 
     const a = /const CACHE = "([^"]+)"/.exec(sw)![1];
     const b = /window\.SUNSU_CACHE = "([^"]+)"/.exec(html)![1];
     assert.equal(a, b);
-    assert.equal(a, "sunsu-2026-12-09-CANJE-GIFT");
+    assert.equal(a, "sunsu-2026-12-10-TARJETA-FOTOS");
   });
 });
 
