@@ -266,6 +266,11 @@
     return '<div class="mctk-pills mctk-pills-desk">' + pills + "</div>" +
       '<details class="mctk-estados' + (r.tone ? " mctk-est-" + r.tone : "") + '"><summary>' + e(sum) + "</summary><div class=\"mctk-pills\">" + pills + "</div></details>";
   }
+  // DEV-83: «Quitar factura» solo para admins y solo si el ticket ya tiene factura asociada (el servidor vuelve a revisarlo).
+  function puedeQuitarFactura() {
+    var d = K.d, t = d && d.ticket;
+    return !!(d && d.admin && !d.soloLectura && !(t && t.cancelado) && typeof val === "function" && val("factura"));
+  }
   function accionesItemsHtml() {
     var d = K.d, t = d.ticket;
     return (voucherBtnsHtml() ? '<div class="mctk-acc-sec">Comprobante</div>' + voucherBtnsHtml() : '') +
@@ -273,6 +278,7 @@
       '<div class="mctk-acc-sec">WhatsApp</div>' + waHtml() +
       '<div class="mctk-acc-sec">Ticket</div>' +
       (!d.soloLectura ? '<button type="button" id="mctk-ligar-fac-menu">' + ((typeof val === "function" && val("factura")) ? "Cambiar factura" : "Asociar factura") + "</button>" : "") +
+      (puedeQuitarFactura() ? '<button type="button" id="mctk-quitar-fac-menu">Quitar factura</button>' : "") +
       '<button type="button" id="mctk-print">Imprimir</button>' +
       '<button type="button" id="mctk-excl">Excluir comisión</button>' +
       (d.admin && window.MCMultas ? '<button type="button" id="mctk-multa">⚠️ Aplicar multa</button>' : "") +
@@ -290,6 +296,7 @@
       voucherBtnsHtml() +
       '<div class="mctk-menu"><button class="btn ghost small" type="button" data-menu="mctk-dd">Documentos ▾</button><div class="mctk-dd" id="mctk-dd" hidden>' + docsHtml2() + "</div></div>" +
       '<div class="mctk-menu"><button class="btn ghost small" type="button" data-menu="mctk-wa">WhatsApp ▾</button><div class="mctk-dd" id="mctk-wa" hidden>' + waHtml() + "</div></div>" +
+      (puedeQuitarFactura() ? '<button class="btn ghost small" type="button" id="mctk-quitar-fac">Quitar factura</button>' : "") +
       '<button class="btn ghost small" type="button" id="mctk-print">Imprimir</button><button class="btn ghost small" type="button" id="mctk-excl">Excluir comisión</button>' + (d.admin && window.MCMultas ? '<button class="btn ghost small" type="button" id="mctk-multa">⚠️ Aplicar multa</button>' : "") + (d.puedeCancelar ? '<button class="btn ghost small mctk-cancel" type="button" id="mctk-cancelar">🗑️ Eliminar ticket</button>' : "") + (!d.puedeCancelar && d.puedePedir && !(t && t.cancelado) && !(d.edicion && d.edicion.id) ? '<button class="btn ghost small mctk-cancel" type="button" id="mctk-solcancel">🗑️ Eliminar ticket</button>' : "") + "</div>";
   }
   function filaDeLista(clave) {
@@ -784,13 +791,37 @@
       (compBtns ? '<div>' + compBtns + ' <span class="mccf-sub">En el iPhone se abre el menú: Tomar foto, Fototeca o Archivos (también PDF). Cualquiera que vea el ticket puede subirla.</span></div>' : "") + "</div>";
   }
   // TK2033: facturas Migo de la misma clienta (±3 días) que todavía no están asociadas a ningún ticket.
+  // DEV-83 (d): tarjeta de factura candidata, lado a lado, con botón grande «Es esta».
+  function tarjetaFacturaHtml(x, puede) {
+    var it = (x.lineas || []).map(function (l) { return "<li>" + e(l.sku || "") + (l.nombre ? " · " + e(l.nombre) : "") + " × " + e(l.cantidad) + "</li>"; }).join("");
+    return '<div class="mctk-cand" style="background:#fff;border:1.5px solid #D9CFBD;border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:4px">'
+      + '<div style="font-size:1rem"><b>Factura ' + e(x.corto || x.factura) + "</b></div>"
+      + '<div><b>' + e(x.cliente || "") + "</b></div>"
+      + '<div style="font-size:1.05rem"><b>$' + Number(x.total || 0).toFixed(2) + "</b>" + (x.forma ? " · " + e(x.forma) : "") + "</div>"
+      + '<div class="mccf-sub">' + e(x.fecha || "") + (x.hora ? " · " + e(x.hora) : "") + "</div>"
+      + (it ? '<ul style="margin:2px 0 4px 16px;padding:0;font-size:.78rem">' + it + "</ul>" : "")
+      + (puede ? '<button type="button" class="btn" style="margin-top:auto;font-size:1rem;padding:10px 12px" data-elegir-fac="' + e(x.factura) + '">Es esta</button>' : "")
+      + "</div>";
+  }
+  window.SunsuTarjetaFactura = tarjetaFacturaHtml;
   function sugeridasHtml() {
     var S = (K.d && K.d.facturas_sugeridas) || [], h;
     if (!S.length || K.d.soloLectura || (typeof val === "function" && val("factura"))) return "";
+    var P = S.filter(function (x) { return x.posible; }), puede = !!K.d.puede_elegir_factura;
+    var pre = "";
+    if (P.length) {
+      pre = '<div class="mctk-pre" style="background:#FFF8E8;border:1.5px solid #E8C979;border-radius:12px;padding:10px;margin:8px 0;font-size:.82rem">'
+        + '<div style="margin-bottom:8px"><b>Pre-asociada</b> · ' + (P.length > 1 ? "¿Cuál de estas facturas es de este ticket?" : "¿Esta factura es de este ticket?") + (puede ? "" : " (recepción elige)") + "</div>"
+        + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px">' + P.map(function (x) { return tarjetaFacturaHtml(x, puede); }).join("") + "</div>"
+        + (puede ? '<div style="margin-top:8px;text-align:right"><button type="button" class="btn ghost" data-elegir-ninguna="' + e(P.map(function (x) { return x.factura; }).join(",")) + '">Ninguna</button></div>' : "")
+        + "</div>";
+    }
+    S = S.filter(function (x) { return !x.posible; });
+    if (!S.length) return pre;
     h = S.map(function (x) {
       return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px"><span>Factura <b>' + e(x.factura) + "</b> · " + e(x.fecha || "") + " · " + e(x.cliente || "") + " · $" + Number(x.total || 0).toFixed(2) + (x.forma ? " · " + e(x.forma) : "") + '</span><button type="button" class="btn ghost small" data-sug-fac="' + e(x.factura) + '">Asociar</button></div>';
     }).join("");
-    return '<div class="mctk-sug" style="background:#EEF6FF;border:1.5px solid #9DC3EC;border-radius:10px;padding:8px 10px;margin:8px 0;font-size:.8rem;color:#24507F"><b>' + (S.length > 1 ? "Posibles facturas de esta clienta" : "Posible factura de esta clienta") + "</b> (±3 días, sin ticket)" + h + "</div>";
+    return pre + '<div class="mctk-sug" style="background:#EEF6FF;border:1.5px solid #9DC3EC;border-radius:10px;padding:8px 10px;margin:8px 0;font-size:.8rem;color:#24507F"><b>' + (S.length > 1 ? "Posibles facturas de esta clienta" : "Posible factura de esta clienta") + "</b> (±3 días, sin ticket)" + h + "</div>";
   }
   function voucherThumbsHtml() {
     var docs = (K.d.documentos || []).filter(function (x) { return x.tipo === "comprobante" && x.url; });
@@ -1498,6 +1529,23 @@
     main.querySelectorAll("#mctk-ligar-fac, #mctk-ligar-fac-menu").forEach(function (ligarBtn) {
       ligarBtn.onclick = function (ev) { ev.preventDefault(); ev.stopPropagation(); cerrarMenuDe(ligarBtn); editarCampo(main, "factura"); };
     });
+    main.querySelectorAll("#mctk-quitar-fac, #mctk-quitar-fac-menu").forEach(function (qBtn) {
+      qBtn.onclick = function (ev) {
+        ev.preventDefault(); ev.stopPropagation(); cerrarMenuDe(qBtn);
+        if (typeof window.SunsuQuitarFactura !== "function" || !K.d || !K.d.clave) return;
+        window.SunsuQuitarFactura(K.d.clave, val("factura"), function () {
+          return api("tk_get", { clave: K.d.clave }).then(function (nd) { if (nd && nd.ok) { cargarEstado(nd); repintar(main); } });
+        });
+      };
+    });
+    // DEV-83 (d): «Es esta» / «Ninguna» de una ticket Pre-asociada.
+    var recargar = function () { return api("tk_get", { clave: K.d.clave }).then(function (nd) { if (nd && nd.ok) { cargarEstado(nd); repintar(main); } }); };
+    main.querySelectorAll("[data-elegir-fac]").forEach(function (b) {
+      b.onclick = function (ev) { ev.preventDefault(); if (K.d && K.d.clave && window.SunsuElegirFactura) window.SunsuElegirFactura(K.d.clave, b.getAttribute("data-elegir-fac"), null, recargar, b); };
+    });
+    main.querySelectorAll("[data-elegir-ninguna]").forEach(function (b) {
+      b.onclick = function (ev) { ev.preventDefault(); if (K.d && K.d.clave && window.SunsuElegirFactura) window.SunsuElegirFactura(K.d.clave, null, (b.getAttribute("data-elegir-ninguna") || "").split(","), recargar, b); };
+    });
     main.querySelectorAll("[data-sug-fac]").forEach(function (b) {
       b.onclick = function (ev) {
         ev.preventDefault();
@@ -1851,6 +1899,13 @@
     if (ligados.length) {
       h += '<div style="margin:6px 0;font-size:.8rem">Ya asociada a: ' + ligados.map(function (x) { return esc(x.clave) + " (" + esc(x.nombre) + ", " + $m(x.total) + ")"; }).join(" · ") + ". Suma: " + $m(prev.suma) + " " + (c.monto_suma ? "✓" : "≠ " + $m(prev.factura_total)) + "</div>";
     }
+    // DEV-83 (b): la factura ya está en otro ticket: avisar claro y elegir qué hacer.
+    if (prev.requiere_modo) {
+      var yaEn = (prev.ya_en || []).map(function (x) { return x.clave; }).join(" + ");
+      h += '<div data-modo-box style="margin:8px 0;border:1.5px solid #E5B4B4;background:#FDF1F1;border-radius:10px;padding:8px 10px;font-size:.82rem"><b style="color:#B03A3A">Esta factura ya está en ' + esc(yaEn) + "</b>"
+        + '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:6px' + (prev.puede_mover ? "" : ";opacity:.55") + '"><input type="radio" name="mctk-modo" value="mover" data-modo' + (prev.puede_mover ? "" : " disabled") + ' style="margin-top:3px"><span><b>Moverla a este ticket</b> (se quita de ' + esc(yaEn) + ")" + (prev.puede_mover ? "" : " · solo administración") + "</span></label>"
+        + '<label style="display:flex;gap:8px;align-items:flex-start;margin-top:4px"><input type="radio" name="mctk-modo" value="compartir" data-modo style="margin-top:3px"><span><b>Compartida entre los dos</b> (solo si la factura cubre de verdad los dos tickets)</span></label></div>';
+    }
     if (avisos.length) {
       h += '<ul style="margin:6px 0 8px 18px;padding:0;color:#8A6D1A;font-size:.8rem">' + avisos.map(function (a) { return "<li>" + esc(a) + "</li>"; }).join("") + "</ul>";
     }
@@ -1869,6 +1924,110 @@
       }
     }
   }
+  // DEV-83 (d): elegir la factura de una ticket Pre-asociada. «Es esta» asocia; «Ninguna» descarta esas facturas para el ticket.
+  window.SunsuElegirFactura = function (clave, factura, ninguna, onDone, btn) {
+    if (btn) btn.disabled = true;
+    var p = factura ? { clave: clave, factura: factura } : { clave: clave, ninguna: true, facturas: ninguna || [] };
+    Promise.resolve(window.api("tk_factura_elegir", p)).then(function (r) {
+      if (btn) btn.disabled = false;
+      if (r && r.requiere_modo && factura && typeof window.SunsuLigarFactura === "function") { window.SunsuLigarFactura(clave, onDone, factura); return; }
+      if (!r || r.error) { toast2((r && r.error) || "No se pudo guardar", true); return; }
+      toast2(factura ? "Factura " + (r.factura || factura) + " asociada" : "Listo: ninguna de esas facturas es de este ticket");
+      if (typeof onDone === "function") Promise.resolve(onDone(r));
+    }).catch(function (err) { if (btn) btn.disabled = false; toast2((err && err.message) || String(err), true); });
+  };
+  // DEV-83 (d): lista simple de tickets Pre-asociada (recepción y admin), con las candidatas lado a lado.
+  window.SunsuPreAsociadas = function () {
+    if (document.getElementById("mctk-pre-box")) return;
+    var box = document.createElement("div");
+    box.id = "mctk-pre-box";
+    box.style.cssText = "position:fixed;inset:0;background:rgba(30,36,50,.45);z-index:9999;display:flex;align-items:flex-start;justify-content:center;padding:6vh 12px 24px;overflow:auto";
+    box.innerHTML = '<div role="dialog" aria-label="Pre-asociadas" style="background:#FBF8F2;border-radius:14px;max-width:920px;width:100%;padding:16px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b>Pre-asociadas · elige la factura de cada ticket</b><button type="button" class="btn ghost small" data-x>×</button></div><div data-lista><p class="mccf-sub">Cargando…</p></div></div>';
+    document.body.appendChild(box);
+    var cerrarP = function () { if (box.parentNode) box.parentNode.removeChild(box); window._preAsocAt = 0; };
+    box.addEventListener("click", function (ev) { if (ev.target === box || (ev.target.getAttribute && ev.target.getAttribute("data-x") != null)) { ev.preventDefault(); cerrarP(); } });
+    var pintar = function () {
+      var L = box.querySelector("[data-lista]");
+      Promise.resolve(window.api("tk_preasociadas", {})).then(function (r) {
+        if (!r || r.error) { L.innerHTML = '<p class="err">' + esc((r && r.error) || "No se pudo cargar") + "</p>"; return; }
+        if (!(r.items || []).length) { L.innerHTML = '<p>No hay tickets pre-asociados. ✓</p>'; return; }
+        L.innerHTML = r.items.map(function (it) {
+          return '<div style="border-top:1px solid #E6DCCB;padding:10px 0" data-tk="' + esc(it.clave) + '"><div style="margin-bottom:6px"><b>' + esc(it.clave) + "</b> · " + esc(it.nombre) + " · " + esc(it.fecha) + " · " + $m(it.total) + (it.cosmetologa ? " · " + esc(it.cosmetologa) : "") + "</div>"
+            + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px">' + it.candidatas.map(function (x) { return window.SunsuTarjetaFactura(x, true); }).join("") + "</div>"
+            + '<div style="margin-top:6px;text-align:right"><button type="button" class="btn ghost" data-elegir-ninguna="' + esc(it.candidatas.map(function (x) { return x.factura; }).join(",")) + '">Ninguna</button></div></div>';
+        }).join("");
+        L.querySelectorAll("[data-tk]").forEach(function (row) {
+          var clave = row.getAttribute("data-tk");
+          row.querySelectorAll("[data-elegir-fac]").forEach(function (b) { b.onclick = function (ev) { ev.preventDefault(); window.SunsuElegirFactura(clave, b.getAttribute("data-elegir-fac"), null, pintar, b); }; });
+          row.querySelectorAll("[data-elegir-ninguna]").forEach(function (b) { b.onclick = function (ev) { ev.preventDefault(); window.SunsuElegirFactura(clave, null, (b.getAttribute("data-elegir-ninguna") || "").split(","), pintar, b); }; });
+        });
+      }).catch(function (err) { L.innerHTML = '<p class="err">' + esc((err && err.message) || String(err)) + "</p>"; });
+    };
+    pintar();
+  };
+  // Botón «Pre-asociadas (N)» arriba de la lista de Tickets (solo si hay y si la cuenta puede elegir; el servidor decide).
+  window.SunsuPreAsociadasPill = function (res) {
+    if (!res) return;
+    var poner = function (n) {
+      var old = document.getElementById("mctk-pre-pill"); if (old && old.parentNode) old.parentNode.removeChild(old);
+      if (!n) return;
+      var b = document.createElement("button");
+      b.type = "button"; b.id = "mctk-pre-pill"; b.className = "btn";
+      b.style.cssText = "margin:6px 0 10px;background:#E8A93B;border-color:#E8A93B";
+      b.textContent = "Pre-asociadas (" + n + ") · elegir factura";
+      b.onclick = function (ev) { ev.preventDefault(); window.SunsuPreAsociadas(); };
+      res.insertBefore(b, res.firstChild);
+    };
+    var now = Date.now();
+    if (window._preAsocAt && now - window._preAsocAt < 60000) { poner(window._preAsocN || 0); return; }
+    window._preAsocAt = now;
+    Promise.resolve(window.api("tk_preasociadas", {})).then(function (r) { window._preAsocN = r && r.ok ? (r.n || 0) : 0; poner(window._preAsocN); }).catch(function () {});
+  };
+  // DEV-83: «Quitar factura» (admin). Confirma, pide motivo opcional y llama a tk_factura_quitar (el servidor revisa que sea admin).
+  window.SunsuQuitarFactura = function (clave, factura, onDone) {
+    if (!clave) { toast2("No pude identificar el ticket", true); return; }
+    if (document.getElementById("mctk-quitar-box")) return;
+    var box = document.createElement("div");
+    box.id = "mctk-quitar-box";
+    box.style.cssText = "position:fixed;inset:0;background:rgba(30,36,50,.45);z-index:9999;display:flex;align-items:flex-start;justify-content:center;padding:12vh 12px 24px;overflow:auto";
+    box.innerHTML = '<div role="dialog" aria-label="Quitar factura" style="background:#fff;border-radius:14px;max-width:420px;width:100%;padding:16px 16px 14px;box-shadow:0 12px 40px rgba(0,0,0,.18)">'
+      + '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:8px"><b>Quitar factura</b><button type="button" class="btn ghost small" data-x>×</button></div>'
+      + '<p style="margin:0 0 8px;font-size:.86rem">¿Quitar la factura <b>' + esc(factura || "") + '</b> del ticket <b>' + esc(clave) + '</b>?</p>'
+      + '<div data-info style="font-size:.8rem;color:var(--gray,#6b7280);margin-bottom:8px"><p class="mccf-sub">Revisando…</p></div>'
+      + '<label style="display:block;font-size:.8rem;margin-bottom:4px">Motivo (opcional)</label>'
+      + '<input id="mctk-quitar-mot" class="mctk-in" maxlength="300" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #EDE6D8;border-radius:8px" placeholder="Ej. la factura es de otra clienta">'
+      + '<p class="err" data-err style="margin:6px 0 0"></p>'
+      + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button type="button" class="btn ghost small" data-x>Cancelar</button><button type="button" class="btn small mctk-cancel" data-conf>Quitar factura</button></div>'
+      + "</div>";
+    document.body.appendChild(box);
+    var info = box.querySelector("[data-info]"), errBox = box.querySelector("[data-err]"), mot = box.querySelector("#mctk-quitar-mot");
+    var base = "El total del ticket no cambia. La app no volverá a asociar esta factura a este ticket por su cuenta; si hace falta, se puede asociar a mano otra vez.";
+    info.innerHTML = "<p style=\"margin:0\">" + esc(base) + "</p>";
+    Promise.resolve(window.api("tk_factura_quitar", { clave: clave })).then(function (r) {
+      if (!r || r.error) { if (r && r.error) errBox.textContent = r.error; return; }
+      var h = "<p style=\"margin:0 0 4px\">" + esc(base) + "</p>";
+      if ((r.otros_tickets || []).length) h += "<p style=\"margin:0 0 4px\">La factura sigue asociada a: <b>" + esc(r.otros_tickets.join(" + ")) + "</b> (no cambian).</p>";
+      if ((r.pagos_migo || []).length) h += "<p style=\"margin:0 0 4px\">Se anula (no se borra) el pago de Migo de este ticket: " + r.pagos_migo.map(function (x) { return esc(x.metodo) + " " + $m(x.monto); }).join(", ") + ".</p>";
+      info.innerHTML = h;
+    }).catch(function () { /* la vista previa es opcional */ });
+    box.addEventListener("click", function (ev) {
+      if (ev.target === box || (ev.target.getAttribute && ev.target.getAttribute("data-x") != null)) { ev.preventDefault(); cerrar(box); }
+    });
+    mot.onkeydown = function (ev) { if (ev.key === "Escape") cerrar(box); };
+    box.querySelector("[data-conf]").onclick = function (ev) {
+      ev.preventDefault();
+      var btn = ev.currentTarget;
+      btn.disabled = true; errBox.textContent = "";
+      Promise.resolve(window.api("tk_factura_quitar", { clave: clave, motivo: (mot.value || "").trim(), confirmar: true })).then(function (r) {
+        if (!r || r.error) { errBox.textContent = (r && r.error) || "No se pudo quitar la factura"; btn.disabled = false; return; }
+        toast2("Factura quitada del ticket");
+        cerrar(box);
+        if (typeof onDone === "function") Promise.resolve(onDone(r));
+        else if (window.MCTickets && typeof window.MCTickets.reload === "function") window.MCTickets.reload();
+      }).catch(function (err) { errBox.textContent = (err && err.message) || String(err); btn.disabled = false; });
+    };
+    setTimeout(function () { try { mot.focus(); } catch (x) {} }, 30);
+  };
   window.SunsuLigarFactura = function (clave, onDone, prefac) {
     if (!clave) { toast2("No pude identificar el ticket", true); return; }
     if (document.getElementById("mctk-ligar-box")) return;
@@ -1909,7 +2068,9 @@
       var btn = ev.currentTarget;
       btn.disabled = true;
       var difCb = box.querySelector("[data-dif]");
-      Promise.resolve(window.api("tk_factura_ligar", { clave: clave, factura: ultimo.factura, confirmar: true, aplicar_diferencia: !!(difCb && difCb.checked && ultimo.diferencia) })).then(function (r) {
+      var modoEl = box.querySelector("input[data-modo]:checked");
+      if (ultimo.requiere_modo && !modoEl) { toast2("Elige «Moverla a este ticket» o «Compartida entre los dos»", true); btn.disabled = false; return; }
+      Promise.resolve(window.api("tk_factura_ligar", { clave: clave, factura: ultimo.factura, confirmar: true, aplicar_diferencia: !!(difCb && difCb.checked && ultimo.diferencia), modo: modoEl ? modoEl.value : "" })).then(function (r) {
         if (!r || r.error) { toast2((r && r.error) || "No se pudo asociar", true); btn.disabled = false; return; }
         toast2(r.anterior ? "Factura cambiada a " + r.factura : "Factura " + r.factura + " asociada");
         cerrar(box);

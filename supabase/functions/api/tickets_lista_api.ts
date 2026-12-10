@@ -230,6 +230,7 @@ extend("tk_historial", "any", async (p, ctx, ses) => {
     it.factura = facReal ? (facturaCompleta(facTxt) || facTxt) : "";
     const sinCobro = tipoSinCobro(r);
     if (sinCobro) it.sin_cobro = sinCobro;
+    if (!facReal && d.pre_asociada && typeof d.pre_asociada === "object" && Array.isArray((d.pre_asociada as Row).facturas) && ((d.pre_asociada as Row).facturas as unknown[]).length) it.pre_asociada = true; // DEV-83 (d)
     const pagoDir = esPagoDirecto(r, { datos: d });
     if (pagoDir) it.pago_directo = true;
     // TK156 (Emilia t691u): resumen de pagos en el item → el detalle pinta «Pagos · saldo $0.00» al instante (sin flash falso).

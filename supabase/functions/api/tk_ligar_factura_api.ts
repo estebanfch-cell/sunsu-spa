@@ -6,7 +6,7 @@ import { extend } from "./handlers.ts";
 import { n, s, skuCode, type Row } from "./domain.ts";
 import { actorOf, logAccion, type Ctx, type Ses } from "./lib.ts";
 import { acceso, esAdmin, esVisor, esPropio, matrizDe } from "./permisos.ts";
-import { facturaNorm, fechaGye, namesMatch, type LinkCuadre } from "./migo_cuadre.ts";
+import { clienteCoincide, facturaExcluida, facSeq, facturaNorm, fechaGye, namesMatch, skuCoincide, ticketCubiertoPorCanje, type LinkCuadre } from "./migo_cuadre.ts";
 import { diasEntre, VENTANA_DIAS } from "./cuadre_ventana.ts";
 import { cuadreTrasTicket } from "./migo_cuadre_api.ts";
 import { totalValorTicket } from "./ticket_lista_card.ts";
@@ -22,6 +22,10 @@ function cents(v: number): number { return Math.round((Number(v) || 0) * 100); }
 function cerca(a: number, b: number, tol = TOL): boolean {
   return Math.abs(cents(a) - cents(b)) <= Math.round(tol * 100);
 }
+/** «CHIRIBOGA CALISTO VANESSA DIANA» → «Chiriboga Calisto Vanessa Diana» (solo para el texto de la sugerencia). */
+function nombreBonito(v: string): string {
+  return v.toLowerCase().replace(/\s+/g, " ").trim().replace(/(^|\s)(\S)/g, (_m, a, c) => a + c.toUpperCase());
+}
 function money(v: number): number { return Math.round((Number(v) || 0) * 100) / 100; }
 
 function sinContacto<T>(x: T): T {
@@ -35,7 +39,7 @@ function sinContacto<T>(x: T): T {
   return out as T;
 }
 
-async function catalogoMap(ctx: Ctx): Promise<Map<string, Row>> {
+export async function catalogoMap(ctx: Ctx): Promise<Map<string, Row>> {
   const m = new Map<string, Row>();
   try {
     for (const r of await ctx.db.all("catalogo")) {
@@ -46,7 +50,7 @@ async function catalogoMap(ctx: Ctx): Promise<Map<string, Row>> {
   return m;
 }
 
-function claveTicket(t: Row): string {
+export function claveTicket(t: Row): string {
   return s(t.so_num) || s(t.clave) || s(t.beta_num) || (t.sheet_row != null && t.sheet_row !== "" ? "r" + s(t.sheet_row) : s(t.id));
 }
 
@@ -58,18 +62,18 @@ function nombreTicket(t: Row): string {
   return (s(t.nombre) + " " + s(t.apellido)).trim();
 }
 
-function totalTicket(t: Row, cab: Row | undefined, cat: Map<string, Row>): number {
+export function totalTicket(t: Row, cab: Row | undefined, cat: Map<string, Row>): number {
   const tot = totalValorTicket(t, { cab, map: cat, canje: canjeFacial(t) });
   if (tot > 0.004) return money(tot);
   return money(n(t.estimado));
 }
 
-function facturaDe(t: Row, cab: Row | undefined, link: Row | undefined): string {
+export function facturaDe(t: Row, cab: Row | undefined, link: Row | undefined): string {
   return facturaNorm(cab?.datos && typeof cab.datos === "object" ? (cab.datos as Row).factura : "")
     || facturaNorm(t.fac_7) || facturaNorm(link?.factura);
 }
 
-async function todas(ctx: Ctx, table: string): Promise<Row[]> {
+export async function todas(ctx: Ctx, table: string): Promise<Row[]> {
   try { return await ctx.db.all(table); } catch { return []; }
 }
 
@@ -137,7 +141,7 @@ async function noEncontrada(ctx: Ctx, vivo: Row[], fac: string): Promise<Row> {
   return { error: msg, factura: fac, pendiente_sync: true, ultima_sincronizada: ultima, ultima_sync_at: ult || null };
 }
 
-async function cargarTicket(ctx: Ctx, want: string): Promise<{ t: Row; cab?: Row; link?: Row } | { error: string }> {
+export async function cargarTicket(ctx: Ctx, want: string): Promise<{ t: Row; cab?: Row; link?: Row } | { error: string }> {
   const q = s(want).trim();
   if (!q) return { error: "Indica el ticket" };
   const tickets = await todas(ctx, "tickets");
@@ -164,16 +168,40 @@ export async function facturasSugeridas(ctx: Ctx, t: Row, cab: Row | undefined):
   try {
     if (facturaDe(t, cab, undefined)) return [];
     if (t.anulado === true || (t.orig && typeof t.orig === "object" && (t.orig as Row).anulado === true)) return [];
+    // DEV-83 (d): «Pre-asociada» (lo marcó el cruce): sus candidatas van primero, como tarjetas para elegir.
+    const { preDe, detalleFacturas } = await import("./tk_preasociada_api.ts");
+    const preF = preDe(cab?.datos)?.facturas || [];
+    const preRows: Row[] = preF.length ? (await detalleFacturas(ctx, preF)).map((x) => ({ ...x, pre: true, posible: true, texto: "Posible factura: " + s(x.corto) + " de " + nombreBonito(s(x.cliente)) + " — ¿es de este ticket?" })) : [];
     const f0 = fechaTicket(t), nom = nombreTicket(t);
-    if (!f0 || !nom) return [];
+    if (!f0 || !nom) return preRows;
     const r = await consultar(ctx.db, "beta_migo_facturas_vivo", {
       filtros: [{ col: "fecha", op: "gte", val: ymdMas(f0, -VENTANA_DIAS) }, { col: "fecha", op: "lte", val: ymdMas(f0, VENTANA_DIAS) }],
       limite: 400,
     });
     const cand = (r.rows || []) as Row[];
-    const mias = cand.filter((x) => namesMatch(nom, x.cliente) >= 2 && Math.abs(diasEntre(f0, s(x.fecha).slice(0, 10))) <= VENTANA_DIAS);
-    if (!mias.length) return [];
-    const facs = mias.map((x) => facturaNorm(x.factura)).filter(Boolean) as string[];
+    // DEV-83: una factura que un admin quitó de este ticket no se vuelve a sugerir.
+    const excl = { facturasExcluidas: cab?.datos && typeof cab.datos === "object" ? (cab.datos as Row).facturas_excluidas : [] } as Row;
+    const mias = cand.filter((x) => namesMatch(nom, x.cliente) >= 2 && Math.abs(diasEntre(f0, s(x.fecha).slice(0, 10))) <= VENTANA_DIAS && !facturaExcluida(excl, facSeq(x.factura)));
+    // DEV-83 (a): facturas del MISMO DÍA con los mismos ítems (SKU) pero de otra clienta: el cruce automático ya no las asocia solo;
+    // se ofrecen como «Posible factura» para que el personal confirme. No aplica a tickets cubiertos por un canje en $0.
+    let posibles: Row[] = [];
+    if (!ticketCubiertoPorCanje(t)) {
+      let lineasDetalle: Row[] = [];
+      try {
+        const ls = await consultar(ctx.db, "beta_ticket_lineas", { filtros: [{ col: "ticket_clave", op: "eq", val: claveTicket(t) }], limite: 60 });
+        lineasDetalle = ((ls.rows || []) as Row[]).slice().sort((a, b0) => n(a.orden) - n(b0.orden)).map((l) => ({
+          sku: s(l.sku), codigo: s(l.sku), producto: s(l.nombre), tipo: s(l.tipo), cantidad: n(l.cantidad) || 1, precio_unit: n(l.precio_unit),
+          descuento: n(l.descuento_monto), subtotal: n(l.total_linea) ? Math.round((n(l.total_linea) / 1.15) * 100) / 100 : 0, total: n(l.total_linea),
+        }));
+      } catch { lineasDetalle = []; }
+      const tk = { ...t, lineasDetalle } as Row;
+      const ya = new Set(mias.map((x) => facturaNorm(x.factura)));
+      posibles = cand.filter((x) => s(x.fecha).slice(0, 10) === f0 && !ya.has(facturaNorm(x.factura)) && !facturaExcluida(excl, facSeq(x.factura))
+        && !clienteCoincide(tk, { cliente: s(x.cliente), ruc: s(x.cliente_ruc), email: s(x.cliente_email) })
+        && skuCoincide(tk, { lineas: Array.isArray(x.lineas) ? x.lineas as Row[] : [] }));
+    }
+    if (!mias.length && !posibles.length) return preRows;
+    const facs = [...mias, ...posibles].map((x) => facturaNorm(x.factura)).filter(Boolean) as string[];
     const tomadas = new Set<string>();
     try {
       const bs = await consultar(ctx.db, "beta_migo_borradores", { filtros: [{ col: "factura", op: "in", val: facs }], limite: 400 });
@@ -183,14 +211,22 @@ export async function facturasSugeridas(ctx: Ctx, t: Row, cab: Row | undefined):
       const ls = await consultar(ctx.db, "beta_cuadre_link", { filtros: [{ col: "factura", op: "in", val: facs }], limite: 400 });
       for (const L of (ls.rows || []) as Row[]) if (n(L.ticket_id) !== n(t.id)) tomadas.add(facturaNorm(L.factura) || "");
     } catch { /* sin vínculos */ }
-    return mias.filter((x) => !tomadas.has(facturaNorm(x.factura) || ""))
-      .sort((a, b) => Math.abs(diasEntre(f0, s(a.fecha).slice(0, 10))) - Math.abs(diasEntre(f0, s(b.fecha).slice(0, 10))))
-      .slice(0, 5)
-      .map((x) => sinContacto({
-        factura: facturaNorm(x.factura), fecha: s(x.fecha).slice(0, 10), cliente: s(x.cliente), total: money(n(x.total)),
-        forma: s(x.forma || (Array.isArray(x.formas_pago) && x.formas_pago[0] ? (x.formas_pago[0] as Row).forma : "")),
-        dias: diasEntre(f0, s(x.fecha).slice(0, 10)),
-      }));
+    const pub = (x: Row, posible: boolean) => sinContacto({
+      factura: facturaNorm(x.factura), fecha: s(x.fecha).slice(0, 10), cliente: s(x.cliente), total: money(n(x.total)),
+      forma: s(x.forma || (Array.isArray(x.formas_pago) && x.formas_pago[0] ? (x.formas_pago[0] as Row).forma : "")),
+      dias: diasEntre(f0, s(x.fecha).slice(0, 10)),
+      hora: s(x.hora).slice(0, 5),
+      corto: String(Number((/(\d+)$/.exec(facturaNorm(x.factura) || "") || ["", "0"])[1])),
+      lineas: (Array.isArray(x.lineas) ? x.lineas as Row[] : []).map((l) => ({ sku: s(l.sku || l.codigo), nombre: s(l.producto || l.nombre), cantidad: n(l.cantidad) || 1, total: money(n(l.total)) })),
+      ...(posible ? { posible: true, texto: "Posible factura: " + (/(\d+)$/.exec(facturaNorm(x.factura) || "") ? String(Number(/(\d+)$/.exec(facturaNorm(x.factura) || "")![1])) : s(x.factura)) + " de " + nombreBonito(s(x.cliente)) + " — ¿es de este ticket?" } : {}),
+    });
+    const lib = (L: Row[]) => L.filter((x) => !tomadas.has(facturaNorm(x.factura) || ""));
+    const enPre = new Set(preRows.map((x) => s(x.factura)));
+    return [
+      ...preRows,
+      ...lib(mias).filter((x) => !enPre.has(facturaNorm(x.factura) || "")).sort((a, b) => Math.abs(diasEntre(f0, s(a.fecha).slice(0, 10))) - Math.abs(diasEntre(f0, s(b.fecha).slice(0, 10)))).slice(0, 5).map((x) => pub(x, false)),
+      ...lib(posibles).filter((x) => !enPre.has(facturaNorm(x.factura) || "")).slice(0, 3).map((x) => pub(x, true)),
+    ];
   } catch { return []; }
 }
 
@@ -243,7 +279,8 @@ async function preview(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
   if (nom < 2) avisos.push("El nombre de la factura (" + s(src.cliente) + ") no coincide del todo con la clienta del ticket (" + (nombreTicket(t) || "s/n") + ")");
   if (!cerca(totTk, totFac)) avisos.push("El monto del ticket ($" + totTk.toFixed(2) + ") no es igual al de la factura ($" + totFac.toFixed(2) + ")");
   if (otros.length && !cerca(suma, totFac)) avisos.push("La suma de este ticket y los ya asociados ($" + suma.toFixed(2) + ") no cuadra con la factura ($" + totFac.toFixed(2) + ")");
-  if (otros.length && cerca(suma, totFac)) avisos.push("Esta factura ya cubre " + otros.map((x) => s(x.clave)).join(" + ") + ". Si confirmas, se suma este ticket (total $" + suma.toFixed(2) + ")");
+  if (otros.length && actual !== fac) avisos.unshift("Esta factura ya está en " + otros.map((x) => s(x.clave)).join(" + ") + ". Elige «Moverla a este ticket» (se quita del otro) o «Compartida entre los dos» (solo si de verdad cubre los dos)");
+  if (otros.length && cerca(suma, totFac)) avisos.push("La suma de " + [...otros.map((x) => s(x.clave)), claveTicket(t)].join(" + ") + " cuadra con la factura (total $" + suma.toFixed(2) + ")");
   if (actual && actual !== fac) avisos.push("Este ticket hoy está asociado a " + actual + ". Si confirmas, se cambia por " + fac);
   if (actual === fac) avisos.push("Este ticket ya está asociado a " + fac);
   // TK2033: ticket de canje de paquete + factura con el mismo facial cobrado: el admin puede agregar la «Diferencia por mejora».
@@ -279,21 +316,47 @@ async function preview(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
     avisos,
     ya_ligada: actual === fac,
     puede_confirmar: actual !== fac,
+    // DEV-83 (b): la factura ya está en otro ticket → hay que elegir «mover» (solo admin) o «compartir».
+    ya_en: otros.map((x) => ({ clave: s(x.clave), nombre: s(x.nombre), total: n(x.total) })),
+    requiere_modo: actual !== fac && otros.length > 0,
+    puede_mover: esAdmin(ses.rol),
     ...(diferencia ? { diferencia } : {}),
   });
 }
 
-function estadoLink(diff: number): LinkCuadre["estado"] {
+export function estadoLink(diff: number): LinkCuadre["estado"] {
   if (Math.abs(diff) <= TOL) return "cuadra";
   if (Math.abs(diff) <= 0.02) return "redondeo";
   return "diferencia";
 }
 
+export async function ligarFactura(ctx: Ctx, ses: Ses, p: Row): Promise<Row> { return await confirmar(ctx, ses, p); }
 async function confirmar(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
   let prevw = await preview(ctx, ses, p);
   if (prevw.error) return prevw;
   if (prevw.ya_ligada) return { ok: true, ya_ligada: true, factura: prevw.factura, ticket_clave: (prevw.ticket as Row).clave, mensaje: "Este ticket ya está asociado a " + prevw.factura };
   if (!p.confirmar) return { error: "Confirma para asociar la factura" };
+  // DEV-83 (b): factura que ya está en otro ticket: hay que elegir. «mover» la quita del otro (solo admin); «compartir» (varios tickets legítimos, p. ej. 2093/2094) la deja en los dos.
+  let movidaDe: string[] = [];
+  if (prevw.requiere_modo) {
+    const ya = (prevw.ya_en as Row[]).map((x) => s(x.clave));
+    const modo = s(p.modo);
+    if (modo !== "mover" && modo !== "compartir") {
+      return { error: "Esta factura ya está en " + ya.join(" + ") + ". Elige «Moverla a este ticket» o «Compartida entre los dos»", requiere_modo: true, ya_en: prevw.ya_en, puede_mover: prevw.puede_mover };
+    }
+    if (modo === "mover") {
+      if (!esAdmin(ses.rol)) return { error: "Solo administración puede mover una factura de " + ya.join(" + ") + " a este ticket. Pide a administración, o usa «Compartida entre los dos» si de verdad cubre ambos", requiere_modo: true, ya_en: prevw.ya_en, puede_mover: false };
+      const { quitarFactura } = await import("./tk_quitar_factura_api.ts");
+      const claveEste = s((prevw.ticket as Row).clave);
+      for (const c of ya) {
+        const q = await quitarFactura(ctx, ses, { clave: c, factura: s(prevw.factura), confirmar: true, motivo: "Movida a " + claveEste });
+        if (q.error) return { error: "No pude quitarla de " + c + ": " + s(q.error) };
+        movidaDe.push(c);
+      }
+      prevw = await preview(ctx, ses, p);
+      if (prevw.error) return prevw;
+    }
+  }
   let difAplicada: Row | null = null;
   if (p.aplicar_diferencia) {
     if (!esAdmin(ses.rol)) return { error: "Solo administración agrega la diferencia por mejora (el personal usa «Solicitar cambio»)" };
@@ -327,12 +390,18 @@ async function confirmar(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
     detalle: (anterior ? anterior + " → " : "") + fac, actor, total: totTk,
   });
   const prevDatos = { ...((cab?.datos && typeof cab.datos === "object" ? cab.datos : {}) as Row) };
-  const datos = sinContacto({
+  const datos: Row = sinContacto({
     ...prevDatos,
     factura: fac,
     forma_pago: prevDatos.forma_pago || s(prevw.factura_forma) || prevDatos.forma_pago,
     factura_ligar: { por: actor, at: now, anterior: anterior || null, nueva: fac },
   });
+  // DEV-83: asociarla a mano otra vez es una decisión explícita: se limpia la marca «Quitar factura» de esa factura.
+  delete datos.pre_asociada; // DEV-83 (d): ya tiene factura elegida
+  if (Array.isArray(datos.facturas_excluidas)) {
+    const ex = (datos.facturas_excluidas as Row[]).filter((x) => facturaNorm(x && typeof x === "object" ? x.factura : x) !== fac);
+    if (ex.length) datos.facturas_excluidas = ex; else delete datos.facturas_excluidas;
+  }
   if (cab) {
     await ctx.db.write(actor, "beta_tickets", "update", { clave }, {
       datos, historial: hist0, updated_at: now, actualizado_por: actor,
@@ -354,16 +423,21 @@ async function confirmar(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
   if (prevLink) await ctx.db.write(actor, "beta_cuadre_link", "update", { ticket_id: n(t.id) }, packed);
   else await ctx.db.write(actor, "beta_cuadre_link", "insert", {}, packed);
 
+  // DEV-83 (d): la factura elegida sale de las candidatas de los demás tickets «Pre-asociada».
+  try { const { quitarDePreAsociadas } = await import("./tk_preasociada_api.ts"); await quitarDePreAsociadas(ctx, actor, fac, clave); } catch { /* opcional */ }
   // Si la factura anterior queda sin tickets, el cuadre reabre el borrador.
   await cuadreTrasTicket(ctx, actor);
   const detalle = clave + " · " + (anterior || "(sin factura)") + " → " + fac
     + " · " + s(prevw.factura_cliente) + " · $" + totFac.toFixed(2)
-    + (n(prevw.suma) && !cerca(totTk, totFac) ? " · suma tickets $" + suma.toFixed(2) : "");
+    + (n(prevw.suma) && !cerca(totTk, totFac) ? " · suma tickets $" + suma.toFixed(2) : "")
+    + (movidaDe.length ? " · movida desde " + movidaDe.join(" + ") : "");
   try { await logAccion(ctx.db, actor, "ASOCIAR FACTURA", detalle); } catch { /* log opcional */ }
   return sinContacto({
     ok: true, ligado: true, factura: fac, ticket_clave: clave,
     anterior: anterior || null, avisos: prevw.avisos, coinciden: prevw.coinciden,
     ...(difAplicada ? { diferencia_aplicada: difAplicada } : {}),
+    ...(movidaDe.length ? { movida_de: movidaDe } : {}),
+    ...(p.modo === "compartir" && Array.isArray(prevw.ya_en) && (prevw.ya_en as Row[]).length ? { compartida_con: (prevw.ya_en as Row[]).map((x) => s(x.clave)) } : {}),
   });
 }
 

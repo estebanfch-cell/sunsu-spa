@@ -101,7 +101,7 @@ async function ticketsVentana(ctx: Ctx, v: VentanaTickets): Promise<Row[]> {
   }
 }
 
-async function ticketsParaCuadre(ctx: Ctx, ventana?: VentanaTickets): Promise<Row[]> {
+export async function ticketsParaCuadre(ctx: Ctx, ventana?: VentanaTickets): Promise<Row[]> {
   const tickets = ventana ? await ticketsVentana(ctx, ventana) : (await todas(ctx, "tickets")).filter((t) => !t.borrado_at);
   const canc = new Set((await todas(ctx, "beta_ticket_cancelados")).filter((c) => c.revertido !== true).map((c) => n(c.ticket_id)));
   const cabs = new Map((await todas(ctx, "beta_tickets")).map((c) => [s(c.clave), c]));
@@ -125,6 +125,18 @@ async function ticketsParaCuadre(ctx: Ctx, ventana?: VentanaTickets): Promise<Ro
   }
   for (const c of await todas(ctx, "clientas_registro")) { const ced = normCedula(c.cedula); if (ced) addMail("c:" + ced, c.email); }
   for (const f of await todas(ctx, "beta_migo_facturas_vivo")) { const ced = normCedula(f.cliente_ruc); if (ced) addMail("c:" + ced, f.cliente_email); }
+  // DEV-83 (a): la clienta de la gift card del ticket cuenta como «clienta del ticket» (compradora / a quien va dirigida).
+  const gcPor = new Map<string, string[]>();
+  try {
+    const { extraerCodigosGc, leerNotas } = await import("./gift_beta.ts");
+    for (const g of await todas(ctx, "gift_cards")) {
+      const cod = s(g.codigo).trim();
+      if (!cod) continue;
+      const nt = leerNotas(g.notas);
+      gcPor.set(cod, [s(g.nombre_comprador), s(g.para), nt.para, nt.de].map((x) => x.trim()).filter(Boolean));
+    }
+    void extraerCodigosGc;
+  } catch { /* gift cards opcionales */ }
   const out: Row[] = [];
   for (const r of tickets) {
     if (canc.has(n(r.id))) continue;
@@ -146,11 +158,14 @@ async function ticketsParaCuadre(ctx: Ctx, ventana?: VentanaTickets): Promise<Ro
     out.push({
       ...r, clave, fecha: fechaGye(r.timestamp),
       facturaBeta: s(d.factura),
+      facturasExcluidas: Array.isArray(d.facturas_excluidas) ? d.facturas_excluidas : [],
+      preAsociada: d.pre_asociada && typeof d.pre_asociada === "object" ? d.pre_asociada : null,
       nombre: s(d.nombre) || s(r.nombre),
       apellido: s(d.apellido) || s(r.apellido),
       extras: s(r.extras) || s((r.orig && typeof r.orig === "object" ? r.orig as Row : {})["Servicios Adicionales "]),
       lineasDetalle: dets,
       emails_cliente: [...mails], ocr_vouchers: ocrV,
+      clientes_extra: s(r.gift_card).trim() ? [...new Set((s(r.gift_card).match(/\d{2}-\d{2,4}[A-Za-z]?/g) || []).flatMap((c) => gcPor.get(c) || []))] : [],
       // TK81: con líneas beta, el monto del ticket es el total actual (no el cobrado viejo de la hoja).
       ...(cab && cab.lineas_beta === true && dets.length && n(cab.total) > 0 ? { estimado: n(cab.total) } : {}),
     });
@@ -158,7 +173,7 @@ async function ticketsParaCuadre(ctx: Ctx, ventana?: VentanaTickets): Promise<Ro
   return out;
 }
 
-function facturasDeFilas(rows: Row[]): FacturaVivo[] {
+export function facturasDeFilas(rows: Row[]): FacturaVivo[] {
   const out: FacturaVivo[] = [];
   for (const r of rows) {
     const f = parseFacturaVivo(r);
@@ -452,7 +467,7 @@ async function catalogoPrecios(ctx: Ctx): Promise<Map<string, { nombre?: string;
 async function aliasesCuadre(ctx: Ctx): Promise<AliasMap> {
   try { return mapaAliases(await todas(ctx, "beta_sku_alias")); } catch { return new Map(); }
 }
-async function datosCuadre(ctx: Ctx): Promise<{ catalogo: Map<string, { nombre?: string; pvpConIva?: number }>; aliases: AliasMap }> {
+export async function datosCuadre(ctx: Ctx): Promise<{ catalogo: Map<string, { nombre?: string; pvpConIva?: number }>; aliases: AliasMap }> {
   const [catalogo, aliases] = await Promise.all([catalogoPrecios(ctx), aliasesCuadre(ctx)]);
   return { catalogo, aliases };
 }
@@ -494,8 +509,12 @@ export async function reevaluarFlags(ctx: Ctx, actor: string): Promise<Row> {
 async function correrCuadre(ctx: Ctx, actor: string): Promise<Row> {
   const tickets = await ticketsParaCuadre(ctx);
   const facturas = facturasDeFilas(await todas(ctx, "beta_migo_facturas_vivo"));
-  const links = cruzar(facturas, tickets, await datosCuadre(ctx));
+  const preAsociadas = new Map<number, string[]>();
+  const links = cruzar(facturas, tickets, { ...await datosCuadre(ctx), preAsociadas });
   await guardarLinks(ctx, actor, links);
+  // DEV-83 (d): marca/limpia «Pre-asociada» en la cabecera (beta_tickets.datos.pre_asociada). Sin migración.
+  let preAs = 0;
+  try { const { syncPreAsociadas } = await import("./tk_preasociada_api.ts"); preAs = await syncPreAsociadas(ctx, actor, tickets, preAsociadas); } catch { preAs = 0; }
   const datosMigo = await aplicarDatosMigo(ctx, actor, tickets, links, facturas);
   const pagosMigo = await aplicarPagosMigo(ctx, actor, tickets, links, facturas);
   const hoyGye = ecuadorParts(ctx.now).ymd;
@@ -519,7 +538,7 @@ async function correrCuadre(ctx: Ctx, actor: string): Promise<Row> {
   }));
   return {
     ok: true, hoy: hoyGye, importado: importadoGye || null, facturas: facturas.length, links: links.length,
-    datos_migo: datosMigo, pagos_migo: pagosMigo, flags_abiertas: flags.length, flags_creadas: fl.creadas, flags_resueltas: fl.resueltas, lineas_corregidas: cs,
+    datos_migo: datosMigo, pagos_migo: pagosMigo, pre_asociadas: preAs, flags_abiertas: flags.length, flags_creadas: fl.creadas, flags_resueltas: fl.resueltas, lineas_corregidas: cs,
     borradores_nuevos: br.nuevos, borradores_vinculados: br.vinculados, ...(tarde.length ? { subidos_tarde: tarde } : {}),
     // Solo novedades de ESTA corrida (para el resumen del CLI). No cambia el cruce.
     resumen: { borradores: br.creados || [], flags: flagsNuevas, por_facturar: porFacturar },
@@ -709,7 +728,7 @@ extend("migo_borradores_lista", "any", async (_p, ctx, ses) => {
   const catB = await catalogoBorradores(ctx);
   const conPub = (b0: Row, conCand = false) => {
     const vb = vivos.get(s(b0.factura));
-    const cands = conCand ? candidatosParaFactura({ fecha: s(b0.fecha), cliente: s(b0.cliente), total: n(b0.total), lineas: (Array.isArray(b0.lineas) ? b0.lineas as Row[] : []), ruc: vb?.ruc, email: vb?.email }, tickets) : [];
+    const cands = conCand ? candidatosParaFactura({ factura: s(b0.factura), fecha: s(b0.fecha), cliente: s(b0.cliente), total: n(b0.total), lineas: (Array.isArray(b0.lineas) ? b0.lineas as Row[] : []), ruc: vb?.ruc, email: vb?.email }, tickets) : [];
     const tks = ticketsDeBorrador(b0, tickets, cands);
     const pub = pubBorrador(b0, vivos.get(s(b0.factura)) || null, tks, catB);
     if (conCand) pub.candidatos = cands;
@@ -740,7 +759,7 @@ extend("migo_borrador_get", "any", async (p, ctx, ses) => {
   const tickets = await ticketsParaCuadre(ctx);
   const vivo = facturasDeFilas(await todas(ctx, "beta_migo_facturas_vivo")).find((f) => f.factura === fac) || null;
   const cands = (!s(b0.ticket_clave) && !n(b0.ticket_id))
-    ? candidatosParaFactura({ fecha: s(b0.fecha), cliente: s(b0.cliente), total: n(b0.total), lineas: (Array.isArray(b0.lineas) ? b0.lineas as Row[] : []), ruc: vivo?.ruc, email: vivo?.email }, tickets)
+    ? candidatosParaFactura({ factura: s(b0.factura), fecha: s(b0.fecha), cliente: s(b0.cliente), total: n(b0.total), lineas: (Array.isArray(b0.lineas) ? b0.lineas as Row[] : []), ruc: vivo?.ruc, email: vivo?.email }, tickets)
     : [];
   const pub = pubBorrador(b0, vivo, ticketsDeBorrador(b0, tickets, cands), await catalogoBorradores(ctx));
   // TK98: en los que no cuadran, qué SKU/línea hace la diferencia.

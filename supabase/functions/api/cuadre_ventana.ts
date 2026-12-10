@@ -106,6 +106,8 @@ export type OptsVentana = {
   totalDe: (t: Row) => number;
   /** Ticket fuera del cruce (canje $0, cortesía, cancelado, sin factura explícita…). */
   excluido: (t: Row) => boolean;
+  /** DEV-83: pareja (ticket, factura) que el admin quitó a mano: nunca se vuelve a asociar sola. */
+  excluidoPar?: (t: Row, f: FacturaVentana) => boolean;
 };
 
 /** Evalúa todos los candidatos (factura ↔ 1..6 tickets) dentro de ±dias. No escribe nada. */
@@ -139,7 +141,7 @@ export function candidatosVentana(facturas: FacturaVentana[], tickets: Row[], op
       return { doc, mail, voucher, nom, ov };
     };
     const pool0 = libres
-      .filter((t) => Math.abs(diasEntre(s(t.fecha), inv.fecha)) <= D)
+      .filter((t) => Math.abs(diasEntre(s(t.fecha), inv.fecha)) <= D && !opts.excluidoPar?.(t, inv))
       .map((t) => ({ t, sg: señalesTk(t) }))
       // relevante: comparte SKU con la factura, o hay documento/correo/voucher/nombre
       .filter((x) => x.sg.ov > 0 || x.sg.doc || x.sg.mail || x.sg.voucher || x.sg.nom >= 2 || cerca(opts.totalDe(x.t), inv.total));

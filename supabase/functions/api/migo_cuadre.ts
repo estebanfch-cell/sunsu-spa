@@ -10,6 +10,12 @@ import { candidatosVentana, resolverVentana, VENTANA_AUTO_DESDE, type ResultadoV
 export const TOL_MONTO = 0.05;
 export const NUNCA_TICKET_ID = 1820;
 export const FALTA_CUADRE_DESDE = "2026-11-01";
+/**
+ * DEV-83 (a)/(d): la regla «hace falta la clienta» y «ambiguo → Pre-asociada» rige para facturas desde el inicio del ciclo
+ * de comisiones abierto (26/11). Lo anterior (ciclos cerrados) se cruza como antes, para no mover vínculos ya pagados.
+ */
+export const REGLA_CLIENTA_DESDE = "2026-11-26";
+function reglaNueva(inv: { fecha?: string }): boolean { return s(inv.fecha).slice(0, 10) >= REGLA_CLIENTA_DESDE; }
 
 export function facSeq(v: unknown): number | null {
   const t = s(v).trim();
@@ -20,6 +26,58 @@ export function facSeq(v: unknown): number | null {
   if (/^\d+(?:\.0+)?$/.test(s2)) return Number(s2.split(".")[0]);
   const d = s2.match(/(\d{3,})/);
   return d ? Number(d[1]) : null;
+}
+
+/**
+ * DEV-83: marcas «esta factura NO es de este ticket» (las deja el admin con «Quitar factura»). Viven en
+ * beta_tickets.datos.facturas_excluidas y llegan al cruce como t.facturasExcluidas. Con ellas el cruce automático
+ * (horario o tras cada ticket) no vuelve a asociar ESA factura a ESE ticket. Si el ticket trae explícitamente esa
+ * misma factura (alguien la asoció a mano de nuevo), la marca ya no aplica.
+ */
+export function seqsExcluidas(t: Row): Set<number> {
+  const out = new Set<number>();
+  const raw = Array.isArray(t.facturasExcluidas) ? t.facturasExcluidas as unknown[] : [];
+  for (const x of raw) {
+    const q = facSeq(x && typeof x === "object" ? (x as Row).factura : x);
+    if (q) out.add(q);
+  }
+  const propio = facSeq(t.facturaBeta || t.fac_7);
+  if (propio) out.delete(propio);
+  return out;
+}
+export function facturaExcluida(t: Row, seq: number | null | undefined): boolean {
+  return !!seq && seqsExcluidas(t).has(seq);
+}
+
+/**
+ * DEV-83 (c): ticket en $0 cubierto por un canje (gift card «SI, 26-166, aplica 145.00», sesión de paquete «SI, 2/3»
+ * o paquete de cortesía). No hay nada que facturar: nunca entra al cruce automático, aunque no tenga líneas beta
+ * (sin líneas se valoraba con el catálogo y parecía una venta de $145 — TK-SO-2133).
+ */
+export function ticketCubiertoPorCanje(t: Row): boolean {
+  if (n(t.estimado) > 0.004) return false;
+  if (/^\s*SI\b/i.test(s(t.gift_card))) return true;
+  if (/^\s*SI\b/i.test(s(t.paquete))) return true;
+  if (/^\s*cortes[ií]a\b/i.test(s(t.paquete))) return true;
+  return false;
+}
+
+/**
+ * DEV-83 (a): ¿la clienta de la factura es la del ticket? Documento (cédula/RUC), correo, nombre (todas las palabras de
+ * uno dentro del otro) o la clienta de la gift card / paquete del ticket (t.clientes_extra). Una factura a «Consumidor
+ * final» no trae clienta con la cual contradecir. Sin esto, el SKU + el mismo día NO bastan para asociar sola.
+ */
+export function clienteCoincide(t: Row, inv: { cliente?: string; ruc?: string; email?: string }): boolean {
+  if (esConsumidorFinal(inv.cliente)) return true;
+  const ruc = normCedula(inv.ruc);
+  if (ruc && ruc === normCedula(t.id_3)) return true;
+  const mail = s(inv.email).trim().toLowerCase();
+  if (mail && (Array.isArray(t.emails_cliente) ? t.emails_cliente as unknown[] : []).map((x) => s(x).toLowerCase()).includes(mail)) return true;
+  if (namesMatch((s(t.nombre) + " " + s(t.apellido)).trim(), inv.cliente) >= 2) return true;
+  for (const x of Array.isArray(t.clientes_extra) ? t.clientes_extra as unknown[] : []) {
+    if (namesMatch(x, inv.cliente) >= 2) return true;
+  }
+  return false;
 }
 
 export function normNombreMigo(v: unknown): string {
@@ -82,6 +140,7 @@ export function exentoCuadre(t: Row, catalogo?: Map<string, { nombre?: string; p
 
 /** TK135: ticket sin compra (total $0 / solo canjes). No se vincula a facturas pagadas ni se marca «sin factura». */
 export function ticketSoloCero(t: Row, catalogo?: Map<string, { nombre?: string; pvpConIva?: number; pvpSinIva?: number }>): boolean {
+  if (ticketCubiertoPorCanje(t)) return true; // DEV-83 (c)
   const L = lineasDeTicket(t, catalogo);
   if (L.some((l) => !esCanjeCero(l) && n(l.totalCon) > 0.004)) return false;
   // Líneas de compra a $0 suelen ser catálogo ausente: si el estimado es > $0, no es canje puro.
@@ -141,6 +200,8 @@ export type OptsCuadre = {
   ventana?: false | { desde?: string; dias?: number };
   /** TK210: recibe vínculos y sugerencias de la ventana (dry-run / bandeja). */
   onVentana?: (r: ResultadoVentana & { aplicados: string[] }) => void;
+  /** DEV-83 (d): recibe los tickets «Pre-asociada» (caso ambiguo) → facturas candidatas. No se asocian solas. */
+  preAsociadas?: Map<number, string[]>;
 };
 export type FlagDeseada = { ticket_id: number; ticket_clave: string; kind: "monto" | "clienta" | "sinfac" | "lineas" | "forma"; motivo: string; detalle: string; factura: string | null };
 
@@ -183,11 +244,15 @@ export function cruzar(facturas: FacturaVivo[], tickets: Row[], opts?: OptsCuadr
     if (ticketSoloCero(t, catalogo)) continue;
     const seq = facSeq(t.facturaBeta || t.fac_7);
     if (!seq || !bySeq.has(seq)) continue;
+    if (facturaExcluida(t, seq)) continue; // DEV-83: «Quitar factura» (solo si no la trae explícita; ver seqsExcluidas)
     const L = groups.get(seq) || [];
     L.push(t); groups.set(seq, L);
     usedT.add(n(t.id)); usedInv.add(seq);
   }
   const links: LinkCuadre[] = [];
+  const pre = new Map<number, string[]>(); // DEV-83 (d)
+  const ambPar = new Set<string>();
+  const parKey = (tid: number, seq: number) => tid + ":" + seq;
   const pushGroup = (invs: FacturaVivo[], ts: Row[], tipo: LinkCuadre["tipo"], confianza: LinkCuadre["confianza"], motivoExtra?: string) => {
     const invList = invs;
     const tsum = ts.reduce((a, t) => a + totalTicket(t), 0);
@@ -223,6 +288,7 @@ export function cruzar(facturas: FacturaVivo[], tickets: Row[], opts?: OptsCuadr
   const cands: Cand[] = [];
   for (const t of unmatchedTk) {
     for (const inv of unmatchedInv) {
+      if (facturaExcluida(t, inv.seq)) continue; // DEV-83
       const tokens = namesMatch(nombreTicket(t), inv.cliente);
       const ad = Math.abs((totalTicket(t) || 999) - inv.total);
       const days = t.fecha && inv.fecha ? Math.abs(Math.round((Date.parse(s(t.fecha) + "T12:00:00Z") - Date.parse(inv.fecha + "T12:00:00Z")) / 86400000)) : 99;
@@ -232,8 +298,26 @@ export function cruzar(facturas: FacturaVivo[], tickets: Row[], opts?: OptsCuadr
     }
   }
   cands.sort((a, b) => b.sc - a.sc || b.tokens - a.tokens || a.days - b.days || a.ad - b.ad);
+  // DEV-83 (d): misma clienta + mismo monto en dos tickets (o dos facturas) iguales → ambiguo: no se elige al azar.
+  const igual = (a: Cand, b: Cand) => a.sc === b.sc && a.tokens === b.tokens && a.days === b.days && Math.abs(a.ad - b.ad) < 0.005;
+  const ambNom = new Set<Cand>();
+  for (const c of cands) {
+    if (!reglaNueva(c.inv)) continue;
+    const rivalT = cands.filter((x) => x !== c && x.inv.seq === c.inv.seq && n(x.t.id) !== n(c.t.id));
+    const rivalI = cands.filter((x) => x !== c && n(x.t.id) === n(c.t.id) && x.inv.seq !== c.inv.seq);
+    const topT = [c, ...rivalT].sort((a, b) => b.sc - a.sc || b.tokens - a.tokens || a.days - b.days || a.ad - b.ad)[0];
+    const topI = [c, ...rivalI].sort((a, b) => b.sc - a.sc || b.tokens - a.tokens || a.days - b.days || a.ad - b.ad)[0];
+    if ((igual(c, topT) && rivalT.some((x) => igual(x, c))) || (igual(c, topI) && rivalI.some((x) => igual(x, c)))) ambNom.add(c);
+  }
+  for (const c of ambNom) {
+    ambPar.add(parKey(n(c.t.id), c.inv.seq));
+    const L = pre.get(n(c.t.id)) || [];
+    if (!L.includes(c.inv.factura)) L.push(c.inv.factura);
+    pre.set(n(c.t.id), L);
+  }
   const seenT = new Set<number>(), seenI = new Set<number>();
   for (const c of cands) {
+    if (ambNom.has(c)) continue;
     const tid = n(c.t.id);
     if (seenT.has(tid) || seenI.has(c.inv.seq)) continue;
     seenT.add(tid); seenI.add(c.inv.seq);
@@ -282,23 +366,28 @@ export function cruzar(facturas: FacturaVivo[], tickets: Row[], opts?: OptsCuadr
   const stillTk = tickets.filter((t) => !usedT.has(n(t.id)) && !exentoCuadre(t, catalogo) && !ticketSoloCero(t, catalogo) && !ticketCancelado(t));
   const stillInv = facturas.filter((f) => !usedInv.has(f.seq));
   for (const inv of stillInv) {
-    const pool = stillTk.filter((t) => fechaGye(t.fecha) === inv.fecha);
-    if (!pool.length) continue;
+    // DEV-83 (a): el SKU + el mismo día NO bastan: al menos un ticket del grupo debe ser de la clienta de la factura (documento, correo, nombre o la de la gift card / paquete).
+    // Los demás tickets del grupo entran solo si los SKU y cantidades del grupo completo cuadran con la factura (casos como 2093/2094 o 1916/1920).
+    const pool = stillTk.filter((t) => fechaGye(t.fecha) === inv.fecha && !facturaExcluida(t, inv.seq));
+    if (reglaNueva(inv) && !pool.some((t) => clienteCoincide(t, inv))) continue;
     const pf = perfilFac(inv);
     if (!pf.size) continue;
     for (const ts of combosDe(pool, 6)) {
+      if (reglaNueva(inv) && !ts.some((t) => clienteCoincide(t, inv))) continue; // al menos un ticket del grupo es de la clienta de la factura
       const r = scoreSku(perfilTks(ts), pf);
       if (!r) continue;
       skuCands.push({ sc: r.sc + (ts.length === 1 ? 0.2 : 0), invs: [inv], ts, tipo: ts.length > 1 ? "sku_fecha_suma" : "sku_fecha", conf: r.conf });
     }
   }
   for (const t of stillTk) {
-    const pool = stillInv.filter((f) => f.fecha === fechaGye(t.fecha) && perfilFac(f).size);
+    const pool = stillInv.filter((f) => f.fecha === fechaGye(t.fecha) && perfilFac(f).size && !facturaExcluida(t, f.seq));
+    if (!pool.some((f) => !reglaNueva(f) || clienteCoincide(t, f))) continue;
     if (pool.length < 2) continue;
     const pt = perfilTks([t]);
     if (!pt.size) continue;
     for (const invs of combosDe(pool, 6)) {
       if (invs.length < 2) continue;
+      if (invs.some((f) => reglaNueva(f)) && !invs.some((f) => clienteCoincide(t, f))) continue;
       const pf = new Map<string, { q: number; tot: number }>();
       for (const inv of invs) {
         for (const [k, v] of perfilFac(inv)) {
@@ -312,9 +401,39 @@ export function cruzar(facturas: FacturaVivo[], tickets: Row[], opts?: OptsCuadr
       skuCands.push({ sc: r.sc, invs, ts: [t], tipo: "facturas_suma", conf: r.conf });
     }
   }
+  // DEV-83 (d) (Emilia 09/12): casos ambiguos NO se asocian solos → «Pre-asociada» con sus candidatas para que recepción elija.
+  // Ambiguo: una factura con varios tickets iguales (mismo SKU, mismo día, misma señal de clienta — p. ej. 3 Faciales de Geisha),
+  // un ticket con varias facturas iguales, o un solo candidato cuya clienta no coincide.
+  type ParPre = { t: Row; inv: FacturaVivo; rk: number; cli: boolean };
+  const pares: ParPre[] = [];
+  for (const inv of stillInv) {
+    if (!reglaNueva(inv)) continue;
+    const pf = perfilFac(inv);
+    if (!pf.size) continue;
+    for (const t of stillTk) {
+      if (fechaGye(t.fecha) !== inv.fecha || facturaExcluida(t, inv.seq)) continue;
+      const r = scoreSku(perfilTks([t]), pf);
+      if (!r) continue;
+      const cli = clienteCoincide(t, inv);
+      pares.push({ t, inv, rk: (cli ? 100 : 0) + r.sc, cli });
+    }
+  }
+  const anotar = (p: ParPre) => {
+    const tid = n(p.t.id);
+    const L = pre.get(tid) || [];
+    if (!L.includes(p.inv.factura)) L.push(p.inv.factura);
+    pre.set(tid, L);
+  };
+  const empates = (ps: ParPre[]) => { const top = Math.max(...ps.map((p) => p.rk)); return ps.filter((p) => p.rk === top); };
+  const agrupar = (key: (p: ParPre) => number) => { const m = new Map<number, ParPre[]>(); for (const p of pares) { const k = key(p); const L = m.get(k) || []; L.push(p); m.set(k, L); } return m; };
+  for (const ps of [...agrupar((p) => p.inv.seq).values(), ...agrupar((p) => n(p.t.id)).values()]) {
+    const tops = empates(ps);
+    if (tops.length > 1) for (const p of tops) { ambPar.add(parKey(n(p.t.id), p.inv.seq)); anotar(p); }
+  }
   skuCands.sort((a, b) => b.sc - a.sc);
   for (const c of skuCands) {
     if (c.ts.some((t) => usedT.has(n(t.id))) || c.invs.some((inv) => usedInv.has(inv.seq))) continue;
+    if (c.ts.some((t) => c.invs.some((inv) => ambPar.has(parKey(n(t.id), inv.seq))))) continue; // DEV-83 (d): ambiguo → Pre-asociada
     for (const t of c.ts) usedT.add(n(t.id));
     for (const inv of c.invs) usedInv.add(inv.seq);
     pushGroup(c.invs, c.ts, c.tipo, c.conf);
@@ -328,6 +447,7 @@ export function cruzar(facturas: FacturaVivo[], tickets: Row[], opts?: OptsCuadr
     const res = resolverVentana(candidatosVentana(restInv, restTk, {
       catalogo, aliases, dias: vt.dias, nombres: namesMatch, totalDe: totalTicket,
       excluido: (t) => exentoCuadre(t, catalogo) || ticketSoloCero(t, catalogo) || ticketCancelado(t) || facturaPropiaDistinta(t),
+      excluidoPar: (t, f) => facturaExcluida(t, facSeq(f.factura)) || ambPar.has(parKey(n(t.id), facSeq(f.factura) || 0)),
     }));
     const aplicados: string[] = [];
     for (const c of res.links) {
@@ -341,7 +461,28 @@ export function cruzar(facturas: FacturaVivo[], tickets: Row[], opts?: OptsCuadr
     }
     if (opts?.onVentana) opts.onVentana({ ...res, aplicados });
   }
+  // DEV-83 (d): un solo candidato por SKU cuya clienta no coincide (y que no quedó asociado por otra vía) también es Pre-asociada.
+  for (const p of pares) {
+    if (p.cli || usedT.has(n(p.t.id)) || usedInv.has(p.inv.seq)) continue;
+    anotar(p);
+  }
+  if (opts?.preAsociadas) {
+    const facUsadas = new Set(facturas.filter((f) => usedInv.has(f.seq)).map((f) => f.factura));
+    for (const [tid, L] of pre) {
+      if (usedT.has(tid)) continue;
+      const libres = L.filter((f) => !facUsadas.has(f));
+      if (libres.length) opts.preAsociadas.set(tid, libres.sort());
+    }
+  }
   return links;
+}
+
+/** DEV-83: ¿los ítems del ticket (SKU y cantidades) son los de la factura? Solo mira SKU; no dice nada de la clienta. */
+export function skuCoincide(t: Row, inv: { lineas?: Row[] }, catalogo?: Map<string, { nombre?: string; pvpConIva?: number; pvpSinIva?: number }>, aliases?: AliasMap): boolean {
+  const pf = perfilSku((inv.lineas || []).map(normalizarLineaFactura).filter((x): x is LineaNorm => !!x), aliases);
+  if (!pf.size) return false;
+  const r = cruzarPerfilesSku(perfilSku(lineasDeTicket(t, catalogo), aliases), pf);
+  return r.mismoPrecio || r.mismaCantidad;
 }
 
 /** TK210: el ticket ya trae otro número de factura (aunque no esté importada): no se le ofrece otra. */
@@ -674,7 +815,7 @@ function etiquetaNoCuadra(sum: number, invTotal: number): string {
  * Combos de 2 o 3 que cuadran (±$0.05) van primero, marcados ✅ Cuadra.
  * Misma familia (apellido) suma puntos. No vincula solo: la admin elige.
  */
-export function candidatosParaFactura(inv: { fecha: string; cliente: string; total: number; lineas?: Row[]; ruc?: string; email?: string; formas_pago?: { forma: string; valor: number }[] }, tickets: Row[], opts?: OptsCuadre): CandidatoBorrador[] {
+export function candidatosParaFactura(inv: { factura?: string; fecha: string; cliente: string; total: number; lineas?: Row[]; ruc?: string; email?: string; formas_pago?: { forma: string; valor: number }[] }, tickets: Row[], opts?: OptsCuadre): CandidatoBorrador[] {
   // TK210: ±3 días (antes: mismo día, y el lunes si la factura es del martes).
   const dias = new Set([...fechasCandidatasBorrador(inv.fecha), ...fechasVentanaBorrador(inv.fecha)]);
   const rucInv = normCedula(inv.ruc);
@@ -698,6 +839,7 @@ export function candidatosParaFactura(inv: { fecha: string; cliente: string; tot
     // TK90 (Emilia 18/11): nunca tickets de $0 (retiros internos, gift cards de cortesía) ni cancelados.
     if (!(totalTicket(t) > 0.004)) return false;
     if (ticketCancelado(t)) return false;
+    if (inv.factura && facturaExcluida(t, facSeq(inv.factura))) return false; // DEV-83: «Quitar factura»
     return true;
   });
   const pub = (t: Row) => ({
