@@ -5,7 +5,7 @@ import { extraerCodigosGc } from "./gift_beta.ts";
 // Se muestran con sus líneas a $0 y estado gris «Cortesía» / «Consumo interno»; nunca «Por cobrar» ni «Sin factura».
 import { CEDULA_INTERNA, n, normCedula, round2, s, skuCode, type Row } from "./domain.ts";
 
-export type SinCobro = "cortesia" | "interno" | "canje";
+export type SinCobro = "cortesia" | "interno" | "canje" | "canje_gift";
 // TK99 (Emilia 18/11): canje de sesión de paquete en $0 («Paquete?» = «SI, 2/3»): estado gris «Canje de paquete».
 export type GiftCortesia = { codigo: string; tipo: string; de: string; para: string };
 
@@ -53,24 +53,38 @@ export function esCortesiaTicket(t: Row): boolean {
 
 /** DEV-85: ticket que no se factura nunca: consumo interno de Sunsu, o cortesía en $0 (lo cobrado = 0).
  *  Una cortesía con extras cobrados (estimado > 0) sigue pidiendo factura por lo cobrado. */
-export function exentoFaltaFactura(t: Row): boolean {
+export function exentoFaltaFactura(t: Row, cab?: Row | null): boolean {
   const orig = t.orig && typeof t.orig === "object" ? t.orig as Row : {};
   if (orig.anulado === true) return false;
   if (esConsumoInterno(t)) return true;
+  if (canjeGiftCero(t, cab)) return true; // DEV-83: gift card que cubre todo el ticket: no hay nada que facturar
   return esCortesiaTicket(t) && !(n(t.estimado) > 0.004);
 }
 
+/**
+ * DEV-83 (Emilia 09/12, TK-SO-2133): ticket en $0 cubierto por completo por una gift card («SI, 26-166, aplica 145.00»).
+ * Se trata como el canje de paquete: cerrado, sin «Por cobrar» ni «Falta factura». Si el ticket tiene extras cobrados
+ * (estimado > 0, o líneas beta con total > 0) NO es un canje en $0: esos extras siguen pidiendo factura.
+ */
+export function canjeGiftCero(t: Row, cab?: Row | null): boolean {
+  if (n(t.estimado) > 0.004) return false;
+  if (!/^\s*SI\b/i.test(s(t.gift_card))) return false;
+  if (cab && cab.lineas_beta === true && n(cab.total) > 0.004) return false;
+  return true;
+}
+
 /** Solo si el ticket no cobró nada (estimado ≤ 0). */
-export function tipoSinCobro(t: Row): SinCobro | null {
+export function tipoSinCobro(t: Row, cab?: Row | null): SinCobro | null {
   const orig = t.orig && typeof t.orig === "object" ? t.orig as Row : {};
   if (orig.anulado === true) return null;
   if (n(t.estimado) > 0.004) return null;
   if (esConsumoInterno(t)) return "interno";
   if (esCortesiaTicket(t)) return "cortesia";
   if (sesionPaquete(t)) return "canje";
+  if (canjeGiftCero(t, cab)) return "canje_gift";
   return null;
 }
-export const ETQ_SIN_COBRO: Record<SinCobro, string> = { cortesia: "Cortesía", interno: "Consumo interno", canje: "Canje de paquete" };
+export const ETQ_SIN_COBRO: Record<SinCobro, string> = { cortesia: "Cortesía", interno: "Consumo interno", canje: "Canje de paquete", canje_gift: "Canje de gift card" };
 
 /** Sesión canjeada del paquete: «SI, 2/3» → { n: 2, total: 3 }. Solo «SI…» (canje); «NO» o vacío → null. */
 export function sesionPaquete(t: Row): { n: number; total: number } | null {

@@ -365,7 +365,7 @@
       var an = !!(t && (t.anulado === true || orig.anulado === true));
       var cer = an || (t && t.fac && t.cob) || (t && t.estado_doc === "cerrado");
       out.push({ k: "estado", t: an ? "Cancelado" : cer ? "Cerrado" : "Abierto", c: an ? "anulado" : cer ? "cerrado" : "abierto" });
-      if (t && t.sin_cobro) out.push({ k: "sincobro", t: t.sin_cobro === "interno" ? "Consumo interno" : t.sin_cobro === "canje" ? "Canje de paquete" : "Cortesía", c: "neutro" });
+      if (t && t.sin_cobro) out.push({ k: "sincobro", t: t.sin_cobro === "interno" ? "Consumo interno" : t.sin_cobro === "canje" ? "Canje de paquete" : t.sin_cobro === "canje_gift" ? "Canje de gift card" : "Cortesía", c: "neutro" });
       else {
         out.push({ k: "cobro", t: (t && (t.cob || (L && L.p))) ? "Pagado" : "Por cobrar", c: (t && (t.cob || (L && L.p))) ? "pagado" : "porcobrar" });
         out.push({ k: "fac", t: (t && (t.fac || (L && L.factura))) ? "Facturado" : "Sin factura", c: (t && (t.fac || (L && L.factura))) ? "facturado" : "sinfactura" });

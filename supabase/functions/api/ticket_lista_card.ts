@@ -104,8 +104,8 @@ export function totalDeLineas(lineas: Row[] | undefined): number {
 export function totalValorTicket(r: Row, opts?: { lineas?: Row[]; cab?: Row | null; map?: Map<string, Row>; canje?: boolean }): number {
   const cab = opts?.cab;
   // DEV-85: consumo interno de Sunsu / cortesía en $0 = $0 aunque la cabecera beta tenga un total de catálogo.
-  const scT = tipoSinCobro(r);
-  if (scT === "interno" || scT === "cortesia") return 0;
+  const scT = tipoSinCobro(r, cab);
+  if (scT === "interno" || scT === "cortesia" || scT === "canje_gift") return 0; // DEV-83: canje de gift card en $0 = $0 también sin líneas beta
   if (cab && cab.lineas_beta === true && n(cab.total) > 0) return round2(n(cab.total));
   if (opts?.lineas && opts.lineas.length) return totalDeLineas(opts.lineas);
   const canje = opts?.canje ?? /^\s*SI\b/i.test(s(r.paquete));
@@ -225,6 +225,20 @@ export function lineasSinteticas(r: Row, map: Map<string, Row> | undefined, canj
   // DEV-85: consumo interno de Sunsu y cortesía en $0 se ven con sus líneas a $0 también en la lista
   // (el detalle ya las pone en $0): la lista y el ticket dicen lo mismo y no sale «Falta factura».
   const scL = tipoSinCobro(r);
+  if (scL === "canje_gift") {
+    // DEV-83: canje de gift card en $0 sin líneas beta: la lista y el ticket dicen $0 (antes valoraba por catálogo: $145).
+    const nombreG = (c: string) => { const x = cat.get(skuCode(c)); return s(x?.producto_servicio || x?.nombre) || c; };
+    const vistosG = new Set<string>();
+    const outG: Row[] = [];
+    for (const l of L0) {
+      const k = l.tipo + "|" + l.codigo;
+      if (vistosG.has(k)) continue;
+      vistosG.add(k);
+      const qty = L0.filter((x) => x.codigo === l.codigo && x.tipo === l.tipo).reduce((a, x) => a + x.qty, 0);
+      outG.push({ tipo: l.tipo, sku: l.codigo, nombre: l.tipo === "gift" ? "Gift card" : nombreG(l.codigo), cantidad: qty, precio_unit: 0, total_linea: 0, canje: true, estimado: false, previa: true, giftCanje: true });
+    }
+    return outG;
+  }
   if (scL === "interno" || scL === "cortesia") {
     const nombreDe0 = (c: string) => { const x = cat.get(skuCode(c)); return s(x?.producto_servicio || x?.nombre) || c; };
     const vistos0 = new Set<string>();
@@ -390,9 +404,9 @@ export async function enriquecerItemsLista(
     // TK207: el monto de la tarjeta es el total de las líneas, nunca lo cobrado ni el estimado de la hoja.
     let Lshow = Array.isArray(it.lineas) ? it.lineas as Row[] : [];
     // DEV-85: consumo interno / cortesía en $0: también las líneas guardadas en la beta van a $0 en la lista.
-    const scB = Lshow.length ? tipoSinCobro(r) : null;
-    if (scB === "interno" || scB === "cortesia") {
-      Lshow = Lshow.filter((l) => s(l.tipo) !== "diferencia").map((l) => ({ ...l, precio_unit: 0, total_linea: 0, descuento_valor: 0, ...(scB === "interno" ? { consumoInterno: true } : { cortesia: true }) }));
+    const scB = Lshow.length ? tipoSinCobro(r, cabMap.get(clave)) : null;
+    if (scB === "interno" || scB === "cortesia" || scB === "canje_gift") {
+      Lshow = Lshow.filter((l) => s(l.tipo) !== "diferencia").map((l) => ({ ...l, precio_unit: 0, total_linea: 0, descuento_valor: 0, ...(scB === "interno" ? { consumoInterno: true } : scB === "canje_gift" ? { canje: true, giftCanje: true } : { cortesia: true }) }));
       it.lineas = Lshow;
     }
     if (Lshow.length) {
