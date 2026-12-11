@@ -122,7 +122,7 @@
   function carpetaHtml(titulo, fotos) {
     if (!fotos || !fotos.length) return "";
     return '<details class="mcd-fold"><summary>' + e(titulo) + " (" + fotos.length + ")</summary><div class=\"mccl-ph\">" +
-      fotos.map(function (x) { return '<img data-mini="' + e(x.url) + '" src="' + e(VACIA) + '" alt="' + e(x.nombre) + '" data-pv="' + e(x.url) + '" data-pvn="' + e(x.nombre) + '">'; }).join("") + "</div></details>";
+      fotos.map(function (x) { return '<img data-mini="' + e(x.url) + '" src="' + e(VACIA) + '" alt="' + e(x.nombre) + '" data-pv="' + e(x.url) + '" data-pvn="' + e(x.nombre) + (x.clave && /^archivo:/.test(String(x.url || "")) ? '" data-girar-tk="' + e(x.clave) : '') + '">'; }).join("") + "</div></details>";
   }
   function fotosBlock(g) {
     var fo = g.fotos || {}, n = g.nFotos || ((fo.antes || []).length + (fo.despues || []).length + (fo.fotos || []).length);
@@ -339,6 +339,10 @@
     }
     var src = "data:" + (r.mime || "image/jpeg") + ";base64," + r.b64;
     box.querySelector(".mcpv-b").innerHTML = '<img src="' + src + '" alt="">';
+    /* DEV-86b: girar una foto ya guardada (antes/después) desde el visor. */
+    if (window.SunsuGirar && window.SunsuGirar.visorHerramientas && /^archivo:/.test(u) && window._sgfGirarTk) {
+      try { window.SunsuGirar.visorHerramientas(box, { src: src, archivo: u.slice(8), clave: window._sgfGirarTk, titulo: titulo }); } catch (eG) {}
+    }
   }
   function previa(url, titulo) {
     var id = driveId(url), u = String(url || "");
@@ -512,7 +516,7 @@
     function bloco(titulo, arr) {
       if (!arr.length) return "";
       return (titulo ? '<div class="mcd-subtag">' + e(titulo) + "</div>" : "") + '<div class="mcd-ph">' +
-        arr.map(function (x) { return '<img data-mini="' + e(x.url) + '" src="' + e(VACIA) + '" alt="' + e(x.nombre || "") + '" data-pv="' + e(x.url) + '" data-pvn="' + e(x.nombre || "Foto") + '">'; }).join("") + "</div>";
+        arr.map(function (x) { return '<img data-mini="' + e(x.url) + '" src="' + e(VACIA) + '" alt="' + e(x.nombre || "") + '" data-pv="' + e(x.url) + '" data-pvn="' + e(x.nombre || "Foto") + (x.clave && /^archivo:/.test(String(x.url || "")) ? ' data-girar-tk="' + e(x.clave) + '"' : "") + '">'; }).join("") + "</div>";
     }
     var hasAD = fo.antes.length || fo.despues.length;
     return bloco(hasAD ? "Antes" : "", fo.antes) + bloco(hasAD ? "Después" : "", fo.despues) + bloco(hasAD && fo.fotos.length ? "Otras" : "", fo.fotos);
@@ -674,7 +678,7 @@
         if (pq) window.MCPaquetes.marcarSesion(pq, 0, async function () { var nd = await api("cl_get", { key: d.key }); if (nd && !nd.error) { K.d = nd; repintarFicha(main); } });
         return;
       }
-      var pv = ev.target.closest("[data-pv]"); if (pv) { previa(pv.getAttribute("data-pv"), pv.getAttribute("data-pvn")); return; }
+      var pv = ev.target.closest("[data-pv]"); if (pv) { window._sgfGirarTk = pv.getAttribute("data-girar-tk") || ""; previa(pv.getAttribute("data-pv"), pv.getAttribute("data-pvn")); return; }
       var dz = ev.target.closest("[data-dzip]"); if (dz) { descargarDoc(dz.getAttribute("data-dzip")); return; }
       var pd = ev.target.closest("[data-pvd]"); if (pd) { previaBucket(pd.getAttribute("data-pvd"), pd.getAttribute("data-pvn")); return; }
       var pt = ev.target.closest("[data-pvt]"); if (pt) { previaTarjeta(pt.getAttribute("data-pvt"), pt.getAttribute("data-pvn")); return; }
