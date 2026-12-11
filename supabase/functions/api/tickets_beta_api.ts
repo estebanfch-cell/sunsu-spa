@@ -529,6 +529,36 @@ extend("tk_agregar_fotos", "any", async (p, ctx, ses) => {
   try { await logAccion(ctx.db, actor, "FOTOS AGREGAR", s(p.clave) + " · " + momento + " · " + nuevos.length); } catch { /* el log no tumba la subida */ }
   return { ok: true, momento, agregadas: nuevos.length, total: prev.length + nuevos.length };
 });
+/** DEV-86b (Emilia 10/12): girar una foto de la clienta ya guardada (antes/después). El navegador manda la imagen
+ *  ya girada (píxeles girados) y aquí se reemplaza el contenido del MISMO archivo (archivo:<id>), así el ticket,
+ *  la ficha/galería y la tarjeta PDF la ven derecha sin cambiar referencias. El original se guarda como respaldo
+ *  en app_archivos (kind "foto_backup_giro"). Pueden: admin, recepción y el personal dueño del ticket. */
+extend("tk_foto_girar", "any", async (p, ctx, ses) => {
+  const r = await ticketPorClave(ctx, s(p.clave));
+  if (!r) return { error: "Ticket no encontrado" };
+  if (esVisor(ses.rol)) return { error: "No tienes permiso" };
+  if (!(await veTicket(ctx, ses, r))) return { error: "No tienes permiso para ese ticket" };
+  const id = s(p.archivo).replace(/^archivo:/, "").replace(/[^\-\w]/g, "");
+  if (!id) return { error: "Falta la foto" };
+  const img = s(p.imagen);
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(img);
+  if (!m) return { error: "Imagen inválida" };
+  if (m[2].length > 1_500_000) return { error: "La foto pesa más de 1.5 MB" };
+  const cols = ["fotos_antes", "fotos_despues", "fotos"];
+  const tiene = cols.some((c) => colTicket(r, c).split(/\s*\|\s*|\s*,\s*|\s+/).map((x) => x.trim()).includes("archivo:" + id));
+  if (!tiene) return { error: "Esa foto no es de este ticket" };
+  const f = (await consultar(ctx.db, "app_archivos", { filtros: [{ col: "id", op: "eq", val: id }], limite: 1 })).rows[0];
+  if (!f) return { error: "Foto no encontrada" };
+  const actor = actorOf(ses);
+  const backupId = crypto.randomUUID().replace(/-/g, "").slice(0, 20);
+  await ctx.db.write(actor, "app_archivos", "insert", {}, {
+    id: backupId, kind: "foto_backup_giro", nombre: "original de " + id + " · ticket " + s(p.clave),
+    mime: s(f.mime) || "image/jpeg", data_b64: s(f.data_b64), created_by: actor,
+  });
+  await ctx.db.write(actor, "app_archivos", "update", { id }, { mime: m[1], data_b64: m[2] });
+  try { await logAccion(ctx.db, actor, "FOTO GIRAR", s(p.clave) + " · archivo:" + id + " · " + (Number(p.grados) || 0) + "° · respaldo archivo:" + backupId); } catch { /* el log no tumba el guardado */ }
+  return { ok: true, archivo: "archivo:" + id, respaldo: "archivo:" + backupId };
+});
 /** Comprobantes vivos (no borrados) en beta_tickets.datos.comprobantes. */
 export function compsVivos(d: Row | undefined): Row[] {
   const L = Array.isArray(d?.comprobantes) ? d!.comprobantes as Row[] : [];

@@ -438,7 +438,9 @@
   function thPrev(x, etq) {
     var id = idFoto(x.url), c = (id && typeof window._fotoThumbGet === "function") ? window._fotoThumbGet(id) : "";
     var esImg = !/\.pdf(\?|$)/i.test(String(x.url || "")) && x.tipo !== "factura";
-    return '<button type="button" class="mctk-pv-th" data-pv="' + e(x.url) + '" data-pvn="' + e(x.nombre || etq) + '" title="' + e(x.nombre || etq) + '">' +
+    /* DEV-86b: las fotos de la clienta (antes/después) se pueden girar desde el visor. */
+    var gir = (x.tipo === "foto" && /^archivo:/.test(String(x.url || "")) && ((K.d && K.d.clave) || "")) ? ' data-girar-tk="' + e(K.d.clave) + '"' : "";
+    return '<button type="button" class="mctk-pv-th" data-pv="' + e(x.url) + '" data-pvn="' + e(x.nombre || etq) + '"' + gir + ' title="' + e(x.nombre || etq) + '">' +
       (esImg && id ? '<img class="mob-th' + (c ? "" : " mob-th-wait") + '" alt="" ' + (c ? 'src="' + e(c) + '"' : 'data-arch="' + e(id) + '"') + ">" : '<span class="mctk-pv-ico" aria-hidden="true">' + (x.tipo === "factura" ? "📄" : "🧾") + "</span>") +
       '<span class="mctk-pv-l">' + e(etq) + "</span></button>";
   }
@@ -1475,7 +1477,7 @@
     function cerrarMenuDe(el) { var dd = el && el.closest && el.closest(".mctk-dd"); if (dd) dd.hidden = true; }
     async function onDocs(ev) {
       var pv = ev.target.closest("[data-pv]");
-      if (pv && window.MCPrevia) { cerrarMenuDe(pv); window.MCPrevia.abrir(pv.getAttribute("data-pv"), pv.getAttribute("data-pvn")); return; }
+      if (pv && window.MCPrevia) { cerrarMenuDe(pv); window._sgfGirarTk = pv.getAttribute("data-girar-tk") || ""; window.MCPrevia.abrir(pv.getAttribute("data-pv"), pv.getAttribute("data-pvn")); return; }
       var b = ev.target.closest("[data-doc]"); if (!b) return;
       cerrarMenuDe(b);
       if (b.getAttribute("data-doc") === "tarjeta" && window.MCPrevia) { var hh = await cardDelTicket(); if (!hh) { toast2("No encontré la tarjeta de este ticket", true); return; } window.MCPrevia.tarjeta(claveCard(), "Tarjeta del tratamiento"); return; }
@@ -1582,11 +1584,19 @@
       inp.onchange = async function () {
         var fs = Array.prototype.slice.call(inp.files || [], 0, 6), mom = inp.getAttribute("data-mom") === "despues" ? "despues" : "antes";
         inp.value = ""; if (!fs.length) return;
-        toast2("⏳ Subiendo " + fs.length + (fs.length === 1 ? " foto" : " fotos") + "…");
         try {
-          var ok = 0, r = null;
-          for (var i = 0; i < fs.length; i++) {
-            var img = await (window.MCVoucher && window.MCVoucher.comprimir ? window.MCVoucher.comprimir(fs[i]) : comprimir(fs[i]));
+          var ok = 0, r = null, listas;
+          /* DEV-86b: vista previa con botones para girar antes de subir (EXIF respetado al leer). */
+          if (window.SunsuGirar) {
+            listas = await window.SunsuGirar.revisarArchivos(fs, { titulo: "Foto de " + (mom === "antes" ? "antes" : "después"), okTexto: "✓ Subir esta foto", max: 1600, calidad: 0.85 });
+            if (!listas.length) return;
+          } else {
+            listas = [];
+            for (var j = 0; j < fs.length; j++) listas.push(await (window.MCVoucher && window.MCVoucher.comprimir ? window.MCVoucher.comprimir(fs[j]) : comprimir(fs[j])));
+          }
+          toast2("⏳ Subiendo " + listas.length + (listas.length === 1 ? " foto" : " fotos") + "…");
+          for (var i = 0; i < listas.length; i++) {
+            var img = listas[i];
             r = await api("tk_agregar_fotos", { clave: K.d.clave, momento: mom, imagenes: [img] });
             if (!r || r.error) break;
             ok++;

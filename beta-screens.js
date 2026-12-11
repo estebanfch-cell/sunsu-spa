@@ -8173,7 +8173,7 @@ function descargarPDFHistorial(){
     +'.cli{font-size:12px;font-weight:800;color:#1A237E}.sub{font-size:9px;color:#888}.tot{font-size:14px;font-weight:900;color:#2E7D32;text-align:right}'
     +'.row{display:flex;justify-content:space-between;padding:2px 0;border-top:1px solid #f5f5f5;font-size:10px}'
     +'.row.sub{padding-left:14px;opacity:0.75}.lbl{flex:1;color:#444}'
-    +'.orden{width:100%;border-collapse:collapse;font-size:9px;margin:4px 0}.orden th{text-align:left;border-bottom:1px solid #ccc;color:#666;font-weight:700}.orden td,.orden th{padding:2px 4px;white-space:nowrap}.orden .n{text-align:right}'
+    +'.orden{width:100%;border-collapse:collapse;font-size:9px;margin:4px 0}.orden th{text-align:left;border-bottom:1px solid #ccc;color:#666;font-weight:700}.orden td,.orden th{padding:2px 4px;line-height:1.25}.orden .n{text-align:right}'
     +'.nota{font-size:9px;color:#666;margin-top:4px;padding-top:4px;border-top:1px solid #f0f0f4}'
     +'@media print{.noprint{display:none}}'
     +'</style></head><body>'
@@ -8496,7 +8496,7 @@ function _dashCss(){
     +'.dsh-v{font-size:1.45rem;font-weight:800;color:var(--navy-d);margin:2px 0 1px}'
     +'.dsh-sub{font-size:0.58rem;font-weight:700;color:var(--gray);line-height:1.45}'
     +'.dsh-l{font-size:0.62rem;font-weight:700;color:var(--text);line-height:1.5}'
-    +'.dsh-pill{font-size:0.56rem;font-weight:800;padding:3px 8px;border-radius:20px;white-space:nowrap}'
+    +'.dsh-pill{font-size:0.56rem;font-weight:800;padding:3px 8px;border-radius:20px;line-height:1.25}'
     +'.dsh-pill-up{background:var(--green-l);color:#2E7D52}.dsh-pill-down{background:var(--red-l);color:#B04A4A}.dsh-pill-gray{background:var(--gray-l);color:var(--gray)}'
     +'.dsh-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.dsh-grid .dsh-card{margin-bottom:0}'
     +'.dsh-grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}'
@@ -16255,6 +16255,15 @@ function cargarFotoClienta(input, seccion){
     toast('⚠️ Solo caben '+espacio+' más (máx. 3) — tomo la'+(espacio>1?'s primeras '+espacio:' primera'),'#C9A227');
     archivos=archivos.slice(0,espacio);
   }
+  /* DEV-86b: vista previa con botones para girar (↺ ↻ 180°) antes de agregar; EXIF respetado al leer. */
+  if(window.SunsuGirar){
+    SunsuGirar.revisarArchivos(archivos,{titulo:'Foto de '+lbl, okTexto:'✓ Usar esta foto', max:1100, calidad:0.74}).then(function(lista){
+      lista.forEach(function(d){ if(T[key].length<3) T[key].push(d); });
+      _fotosCliRender();
+      if(lista.length) toast('📷 '+lista.length+' foto'+(lista.length>1?'s':'')+' de '+lbl+' agregada'+(lista.length>1?'s':'')+' ('+T[key].length+'/3)','var(--green)');
+    });
+    return;
+  }
   var agregadas=0;
   var procesar=function(idx){
     if(idx>=archivos.length){
@@ -16283,11 +16292,20 @@ function cargarFotoClienta(input, seccion){
   };
   procesar(0);
 }
+/* DEV-86b: tocar una miniatura ya agregada (aún sin guardar) para girarla. */
+function _fotosCliGirar(key,i){
+  if(!window.SunsuGirar||!T[key]||!T[key][i]) return;
+  var lbl=key==='fotosDespues'?'después':'antes';
+  SunsuGirar.preview(T[key][i],{titulo:'Girar foto de '+lbl, okTexto:'✓ Listo', max:1100, calidad:0.8}).then(function(d){
+    if(d){ T[key][i]=d; _fotosCliRender(); }
+  });
+}
 function _fotosCliRender(){
   [['fotosAntes','fotos-antes-prev'],['fotosDespues','fotos-despues-prev']].forEach(function(par){
     var box=document.getElementById(par[1]); if(!box) return;
     box.innerHTML=(T[par[0]]||[]).map(function(d,i){
-      return '<div style="position:relative"><img src="'+d+'" style="width:78px;height:78px;object-fit:cover;border-radius:10px;border:1.5px solid var(--cream-d)">'
+      return '<div style="position:relative"><img src="'+d+'" onclick="_fotosCliGirar(\''+par[0]+'\','+i+')" title="Toca para girar" style="width:78px;height:78px;object-fit:cover;border-radius:10px;border:1.5px solid var(--cream-d);cursor:pointer">'
+        +'<button type="button" onclick="_fotosCliGirar(\''+par[0]+'\','+i+')" title="Girar foto" style="position:absolute;bottom:-6px;right:-6px;background:#3D5A7A;color:white;border:none;border-radius:99px;width:22px;height:22px;font-size:0.75rem;cursor:pointer;line-height:1">↻</button>'
         +'<button onclick="T.'+par[0]+'.splice('+i+',1);_fotosCliRender()" style="position:absolute;top:-6px;right:-6px;background:#B86B6B;color:white;border:none;border-radius:99px;width:20px;height:20px;font-size:0.7rem;cursor:pointer;line-height:1">✕</button></div>';
     }).join('');
   });
@@ -21135,9 +21153,9 @@ function _migoVincEnsureCss(){
     +"font-size:.8rem;font-weight:500;letter-spacing:0;text-transform:none;color:var(--navy,#1A2744);line-height:1.35}"
     +"#migo-vinc-form .migo-pick-row input.migo-pick,.migo-pick-row input.migo-pick{width:18px!important;height:18px!important;min-width:18px;max-width:18px;flex:0 0 18px;margin:0!important;padding:0!important;border-radius:4px;accent-color:var(--navy,#1A2744);box-sizing:border-box}"
     +".migo-pick-main{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;flex:1 1 auto;min-width:0}"
-    +".migo-pick-id{flex:0 0 auto;white-space:nowrap}"
+    +".migo-pick-id{flex:0 0 auto;line-height:1.25}"
     +".migo-pick-name{font-weight:650;min-width:0}"
-    +".migo-pick-date{color:#6b7280;font-size:.74rem;font-weight:500;white-space:nowrap}"
+    +".migo-pick-date{color:#6b7280;font-size:.74rem;font-weight:500;line-height:1.25}"
     +".migo-pick-total{margin-left:auto;font-weight:800;white-space:nowrap;flex:0 0 auto;font-variant-numeric:tabular-nums}"
     +".migo-pick-main .mc-cos{font-size:.7rem;padding:1px 8px;flex:0 0 auto;max-width:100%;overflow:hidden;text-overflow:ellipsis}"
     +".migo-cand-card{margin:8px 0;padding:8px 10px}"
@@ -21717,3 +21735,191 @@ function _tkPintarDiffEdicion(x){
 }
 /* TK154-DIFF-FIN */
 window._tkPintarDiffEdicion=_tkPintarDiffEdicion;
+
+// ══════ DEV-86b · GIRAR FOTOS (antes/después) ══════
+// Emilia (10/12 6:33 pm): el personal puede girar una foto al subirla (vista previa) y también una
+// foto ya guardada desde el visor del ticket. Se guardan los píxeles ya girados, así la tarjeta PDF,
+// el ticket y la galería la ven derecha. La orientación EXIF se respeta sola al leer el archivo.
+(function(){
+  if(window.SunsuGirar) return;
+  var cssInyectado=false;
+  function css(){
+    if(cssInyectado) return; cssInyectado=true;
+    var st=document.createElement('style');
+    st.textContent=''
+      +'.sgf-ov{position:fixed;inset:0;background:rgba(20,28,40,.82);z-index:100000;display:flex;align-items:center;justify-content:center;padding:12px;box-sizing:border-box}'
+      +'.sgf-box{background:#fff;border-radius:16px;width:100%;max-width:520px;max-height:96vh;display:flex;flex-direction:column;overflow:hidden;font-family:inherit}'
+      +'.sgf-h{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-bottom:1px solid #ECEEF4;color:#3D5A7A;font-weight:800;font-size:.95rem}'
+      +'.sgf-h button{border:none;background:#F1F2F6;border-radius:99px;width:32px;height:32px;font-size:1.1rem;cursor:pointer;color:#4A5568}'
+      +'.sgf-stage{flex:1;min-height:220px;background:#F7F4EC;display:flex;align-items:center;justify-content:center;padding:10px;overflow:hidden}'
+      +'.sgf-stage img{max-width:100%;max-height:58vh;object-fit:contain;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.12);transition:transform .15s}'
+      +'.sgf-rot{display:flex;gap:8px;padding:10px 12px 4px;justify-content:center;flex-wrap:wrap}'
+      +'.sgf-rot button{flex:1;min-width:96px;padding:11px 8px;border:1.5px solid #3D5A7A;border-radius:11px;background:#fff;color:#3D5A7A;font-weight:800;font-size:.8rem;cursor:pointer;line-height:1.25}'
+      +'.sgf-rot button:active{background:#E8EEF5}'
+      +'.sgf-nota{font-size:.66rem;color:#6B7280;text-align:center;padding:2px 12px 6px}'
+      +'.sgf-acc{display:flex;gap:8px;padding:8px 12px 14px}'
+      +'.sgf-acc button{flex:1;padding:13px 10px;border-radius:12px;font-weight:800;font-size:.9rem;cursor:pointer;border:none}'
+      +'.sgf-ok{background:#3D5A7A;color:#fff}.sgf-cancel{background:#fff;color:#6B7280;border:1.5px solid #D7DBE5!important}'
+      +'.sgf-tools{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:8px 6px}'
+      +'.sgf-tools button{padding:10px 12px;border-radius:11px;border:1.5px solid #3D5A7A;background:#fff;color:#3D5A7A;font-weight:800;font-size:.8rem;cursor:pointer;line-height:1.25}'
+      +'.sgf-tools button.sgf-save{background:#3D5A7A;color:#fff}'
+      +'.sgf-tools button[disabled]{opacity:.5;cursor:default}';
+    document.head.appendChild(st);
+  }
+  function aviso(msg,color){ try{ if(typeof toast==='function') toast(msg,color); }catch(e){} }
+
+  // Lee un File/Blob respetando la orientación EXIF (createImageBitmap from-image; respaldo: <img>).
+  function leerOrientado(file){
+    return new Promise(function(res,rej){
+      var clasico=function(){
+        var u=URL.createObjectURL(file), im=new Image();
+        im.onload=function(){ URL.revokeObjectURL(u); res(im); };
+        im.onerror=function(){ URL.revokeObjectURL(u); rej(new Error('No se pudo leer la imagen')); };
+        im.src=u;
+      };
+      if(window.createImageBitmap){
+        try{ createImageBitmap(file,{imageOrientation:'from-image'}).then(function(b){res(b);}).catch(clasico); }
+        catch(e){ clasico(); }
+      } else clasico();
+    });
+  }
+  function cargarImg(src){
+    return new Promise(function(res,rej){
+      var im=new Image();
+      im.onload=function(){res(im);};
+      im.onerror=function(){rej(new Error('No se pudo leer la imagen'));};
+      im.src=src;
+    });
+  }
+  function dims(src){ return {w:src.naturalWidth||src.width, h:src.naturalHeight||src.height}; }
+  // Dibuja src (ya orientado) reducido a MAX px y girado 'grados' (0/90/180/270 horario).
+  function dibujar(src, grados, MAX, calidad){
+    var d=dims(src), w=d.w, h=d.h;
+    MAX=MAX||1100;
+    if(w>MAX||h>MAX){ var esc=Math.min(MAX/w,MAX/h); w=Math.round(w*esc); h=Math.round(h*esc); }
+    var g=((Math.round((grados||0)/90)*90)%360+360)%360;
+    var cv=document.createElement('canvas');
+    cv.width=(g===90||g===270)?h:w; cv.height=(g===90||g===270)?w:h;
+    var x=cv.getContext('2d');
+    x.fillStyle='#fff'; x.fillRect(0,0,cv.width,cv.height);
+    x.translate(cv.width/2, cv.height/2);
+    x.rotate(g*Math.PI/180);
+    x.drawImage(src,-w/2,-h/2,w,h);
+    return cv.toDataURL('image/jpeg', calidad||0.85);
+  }
+  // Convierte File → dataURL JPEG ya derecho (EXIF aplicado) y reducido.
+  async function archivoADataUrl(file, MAX, calidad){
+    var src=await leerOrientado(file);
+    return dibujar(src,0,MAX||1100,calidad||0.74);
+  }
+  async function rotarDataUrl(dataUrl, grados, MAX, calidad){
+    var im=await cargarImg(dataUrl);
+    return dibujar(im,grados,MAX||1600,calidad||0.88);
+  }
+
+  // Vista previa con botones de girar. opts: {titulo, okTexto, cancelTexto, nota, calidad, max}
+  // Devuelve promesa con el dataURL final (girado) o null si canceló.
+  function preview(dataUrl, opts){
+    css(); opts=opts||{};
+    return new Promise(function(res){
+      var grados=0, base=null;
+      var ov=document.createElement('div'); ov.className='sgf-ov';
+      ov.innerHTML='<div class="sgf-box" role="dialog" aria-modal="true">'
+        +'<div class="sgf-h"><span>'+(opts.titulo||'Revisa la foto')+'</span><button type="button" data-sgf="x" title="Cancelar">×</button></div>'
+        +'<div class="sgf-stage"><img alt="" src="'+dataUrl+'"></div>'
+        +'<div class="sgf-rot">'
+        +'<button type="button" data-sgf="izq">↺<br>Girar izquierda</button>'
+        +'<button type="button" data-sgf="der">↻<br>Girar derecha</button>'
+        +'<button type="button" data-sgf="180">⇅<br>Girar 180°</button>'
+        +'</div>'
+        +'<div class="sgf-nota">'+(opts.nota||'Gira la foto hasta que quede derecha antes de guardarla.')+'</div>'
+        +'<div class="sgf-acc"><button type="button" class="sgf-cancel" data-sgf="cancel">'+(opts.cancelTexto||'Cancelar')+'</button>'
+        +'<button type="button" class="sgf-ok" data-sgf="ok">'+(opts.okTexto||'✓ Usar esta foto')+'</button></div>'
+        +'</div>';
+      document.body.appendChild(ov);
+      var img=ov.querySelector('.sgf-stage img');
+      cargarImg(dataUrl).then(function(im){ base=im; }).catch(function(){});
+      var pintar=function(){
+        if(!base) return;
+        img.src=dibujar(base,grados,900,0.85);
+      };
+      var cerrar=function(val){ try{ov.remove();}catch(e){} res(val); };
+      ov.addEventListener('click',function(ev){
+        var b=ev.target.closest('[data-sgf]'); if(!b) return;
+        var a=b.getAttribute('data-sgf');
+        if(a==='izq'){ grados=(grados+270)%360; pintar(); }
+        else if(a==='der'){ grados=(grados+90)%360; pintar(); }
+        else if(a==='180'){ grados=(grados+180)%360; pintar(); }
+        else if(a==='ok'){
+          var fin=(base&&grados)?dibujar(base,grados,opts.max||1100,opts.calidad||0.8):dataUrl;
+          cerrar(fin);
+        }
+        else cerrar(null);
+      });
+    });
+  }
+
+  // Fotos de la clienta al crear/editar el ticket: vista previa antes de agregarlas.
+  async function revisarArchivos(files, opts){
+    var out=[];
+    for(var i=0;i<files.length;i++){
+      var d;
+      try{ d=await archivoADataUrl(files[i], (opts&&opts.max)||1100, (opts&&opts.calidad)||0.74); }
+      catch(e){ aviso('❌ No se pudo leer una imagen','#B86B6B'); continue; }
+      var o=Object.assign({},opts||{});
+      if(files.length>1) o.titulo=(opts&&opts.titulo||'Revisa la foto')+' ('+(i+1)+'/'+files.length+')';
+      var r=await preview(d,o);
+      if(r) out.push(r);
+    }
+    return out;
+  }
+
+  // Visor de una foto ya guardada: botones para girar y «Guardar giro» (el servidor guarda el respaldo del original).
+  function visorHerramientas(box, info){
+    css();
+    try{ if(typeof esVisorRol==='function' && esVisorRol()) return; }catch(eV){}
+    if(window.state && window.state.vista) return;
+    var body=box.querySelector('.mcpv-b'); if(!body) return;
+    var img=body.querySelector('img'); if(!img) return;
+    var grados=0, base=null;
+    cargarImg(info.src).then(function(im){ base=im; }).catch(function(){});
+    var tools=document.createElement('div'); tools.className='sgf-tools';
+    tools.innerHTML='<button type="button" data-sgv="izq">↺<br>Girar izquierda</button>'
+      +'<button type="button" data-sgv="der">↻<br>Girar derecha</button>'
+      +'<button type="button" data-sgv="180">⇅<br>Girar 180°</button>'
+      +'<button type="button" class="sgf-save" data-sgv="save" disabled>💾 Guardar giro</button>';
+    body.appendChild(tools);
+    var btnSave=tools.querySelector('[data-sgv="save"]');
+    var pintar=function(){
+      if(base&&grados) img.src=dibujar(base,grados,1600,0.9);
+      else img.src=info.src;
+      btnSave.disabled=!grados;
+    };
+    tools.addEventListener('click', async function(ev){
+      var b=ev.target.closest('[data-sgv]'); if(!b) return;
+      ev.preventDefault(); ev.stopPropagation();
+      var a=b.getAttribute('data-sgv');
+      if(a==='izq'){ grados=(grados+270)%360; pintar(); return; }
+      if(a==='der'){ grados=(grados+90)%360; pintar(); return; }
+      if(a==='180'){ grados=(grados+180)%360; pintar(); return; }
+      if(a==='save'){
+        if(!grados||!base) return;
+        if(!confirm('¿Guardar la foto girada?\\nSe verá así en la tarjeta, el ticket y la galería. El original queda guardado como respaldo.')) return;
+        btnSave.disabled=true; btnSave.textContent='⏳ Guardando…';
+        try{
+          var nueva=dibujar(base,grados,1600,0.88);
+          var r=await api('tk_foto_girar',{clave:info.clave, archivo:info.archivo, imagen:nueva, grados:grados});
+          if(!r||!r.ok){ btnSave.textContent='💾 Guardar giro'; btnSave.disabled=false; aviso('❌ '+((r&&r.error)||'No se pudo guardar'),'#B86B6B'); return; }
+          info.src=nueva; base=await cargarImg(nueva); grados=0; pintar();
+          btnSave.textContent='💾 Guardar giro';
+          try{ if(typeof window._fotoThumbSet==='function') window._fotoThumbSet(info.archivo, nueva); }catch(eT){}
+          document.querySelectorAll('img[data-arch="'+info.archivo+'"], img[data-mini="archivo:'+info.archivo+'"]').forEach(function(t){ t.src=nueva; });
+          aviso('✓ Foto girada y guardada','var(--green)');
+          if(typeof info.onGuardado==='function') info.onGuardado(nueva);
+        }catch(eS){ btnSave.textContent='💾 Guardar giro'; btnSave.disabled=false; aviso('❌ '+((eS&&eS.message)||'No se pudo guardar'),'#B86B6B'); }
+      }
+    });
+  }
+
+  window.SunsuGirar={ visorHerramientas:visorHerramientas, leerOrientado:leerOrientado, archivoADataUrl:archivoADataUrl, rotarDataUrl:rotarDataUrl, dibujar:dibujar, preview:preview, revisarArchivos:revisarArchivos, css:css };
+})();
