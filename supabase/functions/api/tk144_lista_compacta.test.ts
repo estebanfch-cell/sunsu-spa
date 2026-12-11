@@ -70,7 +70,7 @@ describe("TK144 tarjetas compactas de la lista", () => {
   });
 
   it("la API enriquece la página en lote y guarda quién creó el ticket nuevo", () => {
-    assert.match(lista, /enriquecerItemsLista\(ctx\.db, filas, items, cabMap(, \{ map, canje: canjeFacial \})?\)/);
+    assert.match(lista, /enriquecerItemsLista\(ctx\.db, filas, items, cabMap(, \{ map, canje: canjeFacial(, facturas: facturasVivo)? \})?\)/);
     assert.doesNotMatch(lista, /for \(const it of items\)[\s\S]{0,200}consultar\(/);
     assert.match(handlers, /creado_por = s\(ses/);
   });

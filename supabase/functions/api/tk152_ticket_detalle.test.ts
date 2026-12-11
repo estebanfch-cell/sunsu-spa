@@ -51,7 +51,7 @@ describe("TK152 precarga de líneas: tk_historial + cache, sin «Cargando línea
   });
 
   it("tk_historial sigue llamando enriquecerItemsLista (batch, sin N+1)", () => {
-    assert.match(listaApi(), /enriquecerItemsLista\(ctx\.db, filas, items, cabMap(, \{ map, canje: canjeFacial \})?\)/);
+    assert.match(listaApi(), /enriquecerItemsLista\(ctx\.db, filas, items, cabMap(, \{ map, canje: canjeFacial(, facturas: facturasVivo)? \})?\)/);
     assert.match(card(), /it\.lineas = L\.map\(\(l\) => lineaHistorial\(l\)\)/);
     assert.match(card(), /col: "ticket_clave", op: "in"/);
   });

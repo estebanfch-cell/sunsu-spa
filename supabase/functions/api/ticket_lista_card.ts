@@ -6,6 +6,7 @@ import { leerSerie } from "./series.ts";
 import { lineasTicket, precioLineaTicket } from "./productos.ts";
 import { tipoSinCobro } from "./sin_cobro.ts";
 import { round2, skuCode } from "./domain.ts";
+import { asignarCobradoGift, cortesiasDe, totalFacturaMigoTicket } from "./ticket_lineas_reglas.ts";
 
 export type ResumenTk = {
   faciales: number;
@@ -101,13 +102,18 @@ export function totalDeLineas(lineas: Row[] | undefined): number {
  * Total a mostrar en listas y cruces: líneas beta, o líneas sintéticas del catálogo.
  * No usa el estimado/cobrado de la hoja (TK207, Emilia: el valor del ticket, nunca lo cobrado).
  */
-export function totalValorTicket(r: Row, opts?: { lineas?: Row[]; cab?: Row | null; map?: Map<string, Row>; canje?: boolean }): number {
+export function totalValorTicket(r: Row, opts?: { lineas?: Row[]; cab?: Row | null; map?: Map<string, Row>; canje?: boolean; facturas?: Row[] }): number {
   const cab = opts?.cab;
   // DEV-85: consumo interno de Sunsu / cortesía en $0 = $0 aunque la cabecera beta tenga un total de catálogo.
   const scT = tipoSinCobro(r, cab);
   if (scT === "interno" || scT === "cortesia" || scT === "canje_gift") return 0; // DEV-83: canje de gift card en $0 = $0 también sin líneas beta
   if (cab && cab.lineas_beta === true && n(cab.total) > 0) return round2(n(cab.total));
   if (opts?.lineas && opts.lineas.length) return totalDeLineas(opts.lineas);
+  // Igual que el detalle (TK72): si la factura Migo del ticket cuadra con lo cobrado (±$1), sus líneas son las del ticket.
+  if (!(cab && cab.lineas_beta === true)) {
+    const fm = totalFacturaMigoTicket(r, opts?.facturas);
+    if (fm != null) return fm;
+  }
   const canje = opts?.canje ?? /^\s*SI\b/i.test(s(r.paquete));
   const syn = lineasSinteticas(r, opts?.map, canje);
   if (syn.length) return totalDeLineas(syn);
@@ -259,7 +265,9 @@ export function lineasSinteticas(r: Row, map: Map<string, Row> | undefined, canj
   const oD = r.orig && typeof r.orig === "object" ? r.orig as Row : {};
   const dl = new Map((Array.isArray(oD.desc_lineas) ? oD.desc_lineas as Row[] : []).map((x) => [skuCode(s(x.sku)), x]));
   for (const [k, x] of dl) if (L0.some((l) => skuCode(l.codigo) === k && !(canje && l.tipo === "facial"))) cobrado = Math.max(0, round2(cobrado - (n(x.bruto) - n(x.monto))));
-  const cobrables = L0.filter((x) => !(canje && x.tipo === "facial") && !dl.has(skuCode(x.codigo)));
+  // Emilia 04/12 (TK-SO-2103): las cortesías [CORTESIA…] van en $0 y no se reparten lo cobrado, igual que en el detalle.
+  const cort = cortesiasDe(r);
+  const cobrables = L0.filter((x) => !(canje && x.tipo === "facial") && !cort.has(skuCode(x.codigo)) && !dl.has(skuCode(x.codigo)));
   const out: Row[] = [];
   const vistos = new Set<string>();
   for (const l of L0) {
@@ -272,6 +280,10 @@ export function lineasSinteticas(r: Row, map: Map<string, Row> | undefined, canj
       out.push({ tipo: l.tipo, sku: l.codigo, nombre, cantidad: qty, precio_unit: 0, total_linea: 0, canje: true, estimado: false, previa: true });
       continue;
     }
+    if (cort.has(skuCode(l.codigo)) && l.tipo !== "facial") {
+      out.push({ tipo: l.tipo, sku: l.codigo, nombre, cantidad: qty, precio_unit: 0, total_linea: 0, cortesia: true, canje: false, estimado: false, previa: true });
+      continue;
+    }
     const dx = dl.get(skuCode(l.codigo));
     if (dx) {
       const bruto = n(dx.bruto), monto = n(dx.monto);
@@ -282,6 +294,17 @@ export function lineasSinteticas(r: Row, map: Map<string, Row> | undefined, canj
     const unit = !pr.estimado && pr.unit != null ? pr.unit : (l.lista > 0 ? l.lista : (pr.unit ?? 0));
     out.push({ tipo: l.tipo, sku: l.codigo, nombre, cantidad: qty, precio_unit: round2(unit), total_linea: round2(unit * qty), canje: false, estimado: pr.estimado || !(l.lista > 0), previa: true });
   }
+  // Emilia 04/12: venta de gift card = lo cobrado que no explican las otras líneas (no $3 de la caja), igual que el detalle.
+  const gifts = out.filter((l) => l.tipo === "gift");
+  if (gifts.length === 1) {
+    const g = gifts[0];
+    const antes = n(g.precio_unit);
+    asignarCobradoGift(out, Math.max(0, round2(n(r.estimado))));
+    if (n(g.precio_unit) !== antes) g.total_linea = round2(n(g.precio_unit) * n(g.cantidad));
+  }
+  // Tickets sin cobro (canje de paquete, consumo interno): todo en $0, igual que el detalle (sin_cobro.ts).
+  const sc = tipoSinCobro(r);
+  if (sc === "canje" || sc === "interno") for (const l of out) { l.precio_unit = 0; l.total_linea = 0; l.descuento_tipo = null; l.descuento_valor = 0; l.estimado = false; }
   return out;
 }
 
@@ -290,7 +313,7 @@ export async function enriquecerItemsLista(
   filas: Row[],
   items: Row[],
   cabMap: Map<string, Row>,
-  opts: { map?: Map<string, Row>; canje?: (r: Row) => boolean } = {},
+  opts: { map?: Map<string, Row>; canje?: (r: Row) => boolean; facturas?: Row[] } = {},
 ): Promise<void> {
   if (!filas.length || !items.length) return;
   const claves = filas.map((r) => claveDe(r, leerSerie(r, "so_num")));
@@ -410,7 +433,9 @@ export async function enriquecerItemsLista(
       it.lineas = Lshow;
     }
     if (Lshow.length) {
-      const tot = totalDeLineas(Lshow);
+      let tot = totalDeLineas(Lshow);
+      // Igual que el detalle (TK72): sin líneas guardadas, la factura Migo que cuadra con lo cobrado manda sobre el catálogo.
+      if (it.lineasPrevia === true && !(cabMap.get(clave)?.lineas_beta === true)) { const fm = totalFacturaMigoTicket(r, opts.facturas); if (fm != null) tot = fm; }
       it.total = tot;
       it.estimado = tot;
     }

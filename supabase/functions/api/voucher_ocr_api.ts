@@ -25,7 +25,7 @@ export async function contextoVoucher(ctx: Ctx, r: Row, cab: Row | undefined, it
   if (!(totalTicket > 0) && cab && cab.lineas_beta === true && n(cab.total) > 0) totalTicket = n(cab.total);
   if (!(totalTicket > 0)) {
     const map = await catMap(ctx);
-    totalTicket = totalValorTicket(r, { cab, map, canje: canjeFacial(r) });
+    totalTicket = totalValorTicket(r, { cab, map, canje: canjeFacial(r), facturas: await todas(ctx, "beta_migo_facturas_vivo") });
   }
   if (!(totalTicket > 0)) totalTicket = n(r.estimado);
   let facturaMigo: string | null = null, totalFacturaMigo: number | null = null;
@@ -56,7 +56,7 @@ export async function contextoVoucher(ctx: Ctx, r: Row, cab: Row | undefined, it
         const claveH = claveDe(h, leerSerie(h, "so_num"));
         const cabH = (await consultar(ctx.db, "beta_tickets", { filtros: [{ col: "clave", op: "eq", val: claveH }], limite: 1 })).rows[0];
         if (!mapH) mapH = await catMap(ctx);
-        const tot = totalValorTicket(h, { cab: cabH, map: mapH, canje: canjeFacial(h) });
+        const tot = totalValorTicket(h, { cab: cabH, map: mapH, canje: canjeFacial(h), facturas: await todas(ctx, "beta_migo_facturas_vivo") });
         if (!(tot > 0)) continue;
         hermanosTotal = round2(hermanosTotal + tot);
         hermanos.push(claveH);
@@ -303,6 +303,7 @@ extend("tk_voucher_abono", "any", async (p, ctx, ses) => {
 /** TK208: tickets con total de líneas > $0 y sin factura Migo (desde FALTA_DESDE). */
 export async function alertasFaltaFactura(ctx: Ctx): Promise<Row[]> {
   const map = await catMap(ctx);
+  const facturasVivo = await todas(ctx, "beta_migo_facturas_vivo");
   const cabMap = new Map((await todas(ctx, "beta_tickets")).map((c) => [s(c.clave), c]));
   const linkByTk = new Map((await todas(ctx, "beta_cuadre_link")).map((L) => [n(L.ticket_id), L]));
   const canc = new Set((await todas(ctx, "beta_ticket_cancelados")).filter((c) => c.revertido !== true).map((c) => n(c.ticket_id)));
@@ -326,7 +327,7 @@ export async function alertasFaltaFactura(ctx: Ctx): Promise<Row[]> {
     const clave = claveDe(r, leerSerie(r, "so_num"));
     const cab = cabMap.get(clave);
     const d = ((cab?.datos || {}) as Row);
-    const tot = totalValorTicket(r, { cab, map, canje: canjeFacial(r) });
+    const tot = totalValorTicket(r, { cab, map, canje: canjeFacial(r), facturas: facturasVivo });
     const pagoDir = esPagoDirecto(r, { datos: d });
     const total = pagoDir ? 0 : (tot > 0 ? tot : n(r.estimado));
     const facReal = hayFactura(r.fac_7, d.factura, linkByTk.get(n(r.id))?.factura);
