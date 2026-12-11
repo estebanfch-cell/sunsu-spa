@@ -111,7 +111,10 @@ extend("cns_calc", "any", async (p, ctx, ses) => {
   // DEV-88: control por línea (recibido − ya cobrado y facturas Migo ±3 días). La OC del mismo periodo no se cuenta como «ya cobrado».
   const legPer = ocLegacyDelPeriodo(await todas(ctx, "ordenes_compra"), s(prov.familia), s(r.qLabel));
   const excl = new Set<string>([...(oc ? [s(oc.id), s(oc.numero)] : []), ...(legPer ? [s(legPer.numero)] : [])]);
-  const ctl = await controlConsig(ctx.db, ((r.fact || []) as Row[]).map((it) => ({ sku: s(it.sku), cantidad: n(it.vendido) })), s(r.ini), s(r.fin), excl);
+  // Periodo ya liquidado por el sistema viejo (OC-064…086): cerrado, no se controla (su «vendido» recalculado
+  // trae las ventas importadas al kardex el 21/10 y no es lo que se cobró). Lo ya cobrado no cambia.
+  const ctl = legPer ? { lineas: [], bloqueos: [], rojas: [], migoDatos: false, error: "" } as Awaited<ReturnType<typeof controlConsig>>
+    : await controlConsig(ctx.db, ((r.fact || []) as Row[]).map((it) => ({ sku: s(it.sku), cantidad: n(it.vendido) })), s(r.ini), s(r.fin), excl);
   const ctlDe = new Map(ctl.lineas.map((c) => [c.sku, c]));
   const items: Row[] = ((r.items || []) as Row[]).map((it) => ({ ...it, producto_id: idDe.get(skuCode(s(it.sku))) || "", ...(ctlDe.has(skuCode(s(it.sku))) ? { control: ctlDe.get(skuCode(s(it.sku))) } : {}) }));
   // TK44: detalle del consumo interno del periodo (📦 Abrir producto o transferencia a cabina), a costo.
