@@ -1,6 +1,6 @@
 """Idempotent import Sheet(xlsx export) -> Supabase via PostgREST. Upsert on sheet_row; deletes rows whose sheet_row no longer exists.
 Usage: python3 import.py sheet.xlsx   (env SUPABASE_SERVICE_ROLE_KEY)"""
-import openpyxl,json,os,sys,datetime,decimal,urllib.request,urllib.parse
+import openpyxl,json,os,sys,datetime,decimal,urllib.request,urllib.parse,re
 import os,importlib; TABS=importlib.import_module(os.environ.get('TABSMOD','tabs')).TABS
 URL='https://heuolwxyxoezkewyufrl.supabase.co/rest/v1/'; K=os.environ['SUPABASE_SERVICE_ROLE_KEY']
 S=json.load(open(os.path.join(os.path.dirname(__file__),os.environ.get('SCHEMA','schema.json'))))
@@ -30,12 +30,22 @@ for tab,s in S.items():
   if has_origin(t): BETA_SAFE.add(t)
   rows=list(wb[tab].iter_rows(values_only=True))
   hdr=rows[hr-1] if hr else ()
+  hidx={}
+  for k,h in enumerate(hdr):
+    m=re.match(r'^(?:SUNSU-)?([A-Z]{2,3}-\d+)',str(h or '').strip().upper())
+    if m and m.group(1) not in hidx: hidx[m.group(1)]=k
   recs=[]
   for n,r in enumerate(rows[hr:],start=hr+1):
     if not any(c not in (None,'') for c in r): continue
     orig={(str(hdr[i]) if i<len(hdr) and hdr[i] not in (None,'') else f'col_{i+1}'):js(c) for i,c in enumerate(r) if c not in (None,'')}
     d={'sheet_row':n,'orig':orig}
-    for i,c,ty,_ in s['cols']: d[c]=conv(r[i] if i<len(r) else None,ty)
+    for i,c,ty,_ in s['cols']:
+      # DEV-88 (11/12/2026): las columnas de producto (vk_013, jn_001…) se leen por NOMBRE de encabezado, nunca por
+      # posición: con la posición fija, 2 columnas nuevas en la hoja corrieron VK/JN/SU/PH/BV +2 (VK-013 → vk_015).
+      if t=='tickets' and re.match(r'^[a-z]{2}_\d{3}$',c) and c not in ('id_3','fac_7'):
+        j=hidx.get(c.upper().replace('_','-'))
+        d[c]=conv(r[j] if j is not None and j<len(r) else None,ty); continue
+      d[c]=conv(r[i] if i<len(r) else None,ty)
     recs.append(d)
   for i in range(0,len(recs),500):
     req('POST',t+'?on_conflict=sheet_row',recs[i:i+500],{'Prefer':'resolution=merge-duplicates,return=minimal'})

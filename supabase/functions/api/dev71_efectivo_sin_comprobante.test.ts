@@ -10,7 +10,7 @@ const root = new URL("../../../", import.meta.url);
 const screens = readFileSync(new URL("beta-screens.js", root), "utf8");
 const html = readFileSync(new URL("index.html", root), "utf8");
 const sw = readFileSync(new URL("sw.js", root), "utf8");
-const CACHE = "sunsu-2026-12-10-GIRAR-LISTA";
+const CACHE = "sunsu-2026-12-11-DEV88-FANTASMAS";
 
 function sliceFn(src: string, name: string, next: string): string {
   const a = src.indexOf("function " + name);

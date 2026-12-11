@@ -13,6 +13,7 @@ import { consultar } from "./query.ts";
 import { actasDeOc } from "./actas_api.ts";
 import { familiaDeFila } from "./ventas.ts";
 import { estadoOc, estadoPago, siguienteAnual, siguienteOc, totales } from "./compras_beta.ts";
+import { controlConsig } from "./consig_tope.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
 const soloAdmin = (ses: Ses): Row | null => esAdmin(ses.rol) ? null : { error: "Solo administradores" };
@@ -115,6 +116,12 @@ export async function crearOc(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
   const L = (lineas as Row[]).filter((l) => n(l.cantidad) > 0);
   if (!L.length) return { error: "Agrega al menos un producto con cantidad" };
   if (L.some((l) => n(l.precio) < 0)) return { error: "Precio inválido" };
+  // DEV-88 (Emilia 11/12/2026): una OC de consignación nunca cobra más que recibido − ya cobrado por SKU.
+  if (s(p.tipo) === "consignacion") {
+    const hoy = hoyEc(ctx.now);
+    const ctl = await controlConsig(ctx.db, (L as Row[]).map((l) => ({ sku: s(l.sku), cantidad: n(l.cantidad) })), s(p.desde) || hoy, s(p.hasta) || hoy);
+    if (ctl.error) return { error: ctl.error, bloqueos: ctl.bloqueos };
+  }
   const conIva = p.con_iva !== false;
   const t = totales(L, conIva);
   const ocs = await todas(ctx, "erp_oc");

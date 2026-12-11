@@ -20,6 +20,7 @@ import { crearActa } from "./actas_api.ts";
 import { listaProductos } from "./productos_api.ts";
 import { consigEfectiva, duenoConsig, famsConsig } from "./consig_config.ts";
 import { cargarPreciosConsig, ocLegacyDelPeriodo } from "./consig_precios.ts";
+import { controlConsig } from "./consig_tope.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
 const soloAdmin = (ses: Ses): Row | null => esAdmin(ses.rol) ? null : { error: "Solo administradores" };
@@ -107,7 +108,12 @@ extend("cns_calc", "any", async (p, ctx, ses) => {
   // TK-OC1630 (Emilia t1017u): lo pedido en restocks anteriores que todavía no llega se muestra como pendiente
   // (sigue abierto en 📥 Recepciones; no se suma al pedido nuevo para no recibirlo dos veces).
   const pendientes = pendientesRestock(rst, s(r.ini));
-  const items: Row[] = ((r.items || []) as Row[]).map((it) => ({ ...it, producto_id: idDe.get(skuCode(s(it.sku))) || "" }));
+  // DEV-88: control por línea (recibido − ya cobrado y facturas Migo ±3 días). La OC del mismo periodo no se cuenta como «ya cobrado».
+  const legPer = ocLegacyDelPeriodo(await todas(ctx, "ordenes_compra"), s(prov.familia), s(r.qLabel));
+  const excl = new Set<string>([...(oc ? [s(oc.id), s(oc.numero)] : []), ...(legPer ? [s(legPer.numero)] : [])]);
+  const ctl = await controlConsig(ctx.db, ((r.fact || []) as Row[]).map((it) => ({ sku: s(it.sku), cantidad: n(it.vendido) })), s(r.ini), s(r.fin), excl);
+  const ctlDe = new Map(ctl.lineas.map((c) => [c.sku, c]));
+  const items: Row[] = ((r.items || []) as Row[]).map((it) => ({ ...it, producto_id: idDe.get(skuCode(s(it.sku))) || "", ...(ctlDe.has(skuCode(s(it.sku))) ? { control: ctlDe.get(skuCode(s(it.sku))) } : {}) }));
   // TK44: detalle del consumo interno del periodo (📦 Abrir producto o transferencia a cabina), a costo.
   const nomDe = new Map(prods.map((x) => [skuCode(s(x.sku)), s(x.nombre)]));
   const consumos = (await todas(ctx, "erp_consignacion_consumo")).filter((c) => s(c.familia) === s(prov.familia) && s(c.quincena_ini).slice(0, 10) === s(r.ini) && s(c.quincena_fin).slice(0, 10) === s(r.fin))
@@ -121,6 +127,7 @@ extend("cns_calc", "any", async (p, ctx, ses) => {
   return {
     ok: true, proveedor: prov, familia: prov.familia, desde: r.ini, hasta: r.fin, label: r.qLabel,
     items, fact: items.filter((it) => n(it.vendido) + n(it.consumido) > 0), totales: r.totales,
+    control: { bloqueos: ctl.bloqueos.length, rojas: ctl.rojas.length, migoDatos: ctl.migoDatos, error: ctl.error || "" },
     oc: oc ? { id: s(oc.id), numero: s(oc.numero), total: n(oc.total) } : null,
     ocLegacy: ocLegacy ? { numero: s(ocLegacy.numero), fecha: s(ocLegacy.fecha), total: n(ocLegacy.total), subtotal: n(ocLegacy.subtotal) } : null,
     precios: [...precios.values()].sort((a, b) => a.sku.localeCompare(b.sku)),

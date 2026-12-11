@@ -503,17 +503,30 @@ export function prodCol(sku: string): { sku: string; col: string; typ: "numeric"
 export function productQtys(row: Row): { sku: string; qty: number; nombre?: string }[] {
   const out: { sku: string; qty: number }[] = [];
   const seen = new Set<string>();
+  const orig = row.orig && typeof row.orig === "object" ? row.orig as Row : null;
+  const skuDeClave = (k: string) => { const m = k.toUpperCase().match(/^(?:SUNSU-)?([A-Z]{2,3}-\d+)/); return m ? m[1] : ""; };
+  // DEV-88 (Emilia 11/12/2026): UNA sola versión por ticket. En un ticket de la hoja (orig sin «beta») manda la
+  // fila de la hoja (orig); las columnas solo se leen si la fila no trae productos. Antes se sumaban las dos y
+  // un ticket importado con columnas corridas (+2: VK-013 guardado en vk_015) contaba el producto real Y un
+  // fantasma: la OC-091 cobró VK-015/VK-012/VK-013/VK-009 que nadie se llevó. Los corridos se migraron.
+  if (orig && !orig.beta && String(row.origin || "") === "sheet") {
+    for (const [k, v] of Object.entries(orig)) {
+      const sku = skuDeClave(k); if (!sku || seen.has(sku)) continue;
+      const q = n(v);
+      if (q > 0) { out.push({ sku, qty: q }); seen.add(sku); }
+    }
+    if (out.length) return out;
+  }
   for (const c of PROD_COLS) {
     const q = n(row[c.col]);
     if (q > 0) { out.push({ sku: c.sku, qty: q }); seen.add(c.sku); }
   }
-  const orig = row.orig;
-  if (orig && typeof orig === "object") {
-    for (const [k, v] of Object.entries(orig as Row)) {
-      const m = k.toUpperCase().match(/^(?:SUNSU-)?([A-Z]{2,3}-\d+)/);
-      if (!m || seen.has(m[1])) continue;
+  // Ticket de la beta: escribe columnas y orig a la vez (productosPatch); orig aporta los códigos sin columna (INV-123…).
+  if (orig) {
+    for (const [k, v] of Object.entries(orig)) {
+      const sku = skuDeClave(k); if (!sku || seen.has(sku)) continue;
       const q = n(v);
-      if (q > 0) { out.push({ sku: m[1], qty: q }); seen.add(m[1]); }
+      if (q > 0) { out.push({ sku, qty: q }); seen.add(sku); }
     }
   }
   return out;

@@ -170,8 +170,8 @@ describe("TK223 · UI", () => {
     assert.match(html, /api\("voucher_alertas"/);
     assert.match(html, /asis_permiso_resolver[\s\S]{0,400}pintarBadgeNotif/);
     assert.match(html, /solicitud_resolver[\s\S]{0,250}pintarBadgeNotif/);
-assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-10-GIRAR-LISTA"/);
-    assert.match(sw, /const CACHE = "sunsu-2026-12-10-GIRAR-LISTA"/);
+assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-11-DEV88-FANTASMAS"/);
+    assert.match(sw, /const CACHE = "sunsu-2026-12-11-DEV88-FANTASMAS"/);
   });
 });
 
