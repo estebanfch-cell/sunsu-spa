@@ -29,6 +29,7 @@ import { armarLineasMigo, asignarCobradoGift, cortesiasDe } from "./ticket_linea
 export { asignarCobradoGift, cortesiasDe };
 import { listaProductos } from "./productos_api.ts";
 import { SOLICITUD_HOOKS, veTicket } from "./inline_api.ts";
+import { puedeVerDesdeHistorial, vistaAjena } from "./ticket_historial_api.ts";
 import { asegurarPaquetesVenta } from "./paquete_venta.ts";
 import { alertaCanje, alertaMejoraMalHecha } from "./canje_linea.ts";
 import { avisosDuplicado } from "./ticket_idempotencia.ts";
@@ -462,7 +463,11 @@ async function cuadreVista(ctx: Ctx, r: Row, lineas: Row[], cab: Row | undefined
 extend("tk_get", "any", async (p, ctx, ses) => {
   const r = await ticketPorClave(ctx, s(p.clave));
   if (!r) return { error: "Ticket no encontrado" };
-  if (!(await veTicket(ctx, ses, r))) return { error: "No tienes permiso para ver ese ticket" };
+  if (!(await veTicket(ctx, ses, r))) {
+    // DEV-95 (Emi 12-dic): desde el historial de la clienta cualquier staff abre el ticket (solo lectura, sin comisiones).
+    if (await puedeVerDesdeHistorial(ctx, ses, r, p.cliente)) return vistaAjena(await vistaTicket(ctx, ses, r));
+    return { error: "No tienes permiso para ver ese ticket" };
+  }
   return await vistaTicket(ctx, ses, r);
 });
 /** Subir el documento que falta (comprobante). Lo puede hacer quien ve el ticket aunque no pueda editarlo. */

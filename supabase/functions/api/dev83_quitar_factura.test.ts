@@ -17,7 +17,7 @@ import type { Ctx } from "./lib.ts";
 
 const root = new URL("../../../", import.meta.url);
 const file = (p: string) => readFileSync(new URL(p, root), "utf8");
-const CACHE = "sunsu-2026-12-12-SUBTOTAL";
+const CACHE = "sunsu-2026-12-12-HISTORIAL";
 const FAC = "001-001-000003119";
 const A = "TK-SO-2133";
 const B = "TK-SO-2116";
