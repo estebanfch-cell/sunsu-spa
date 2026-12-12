@@ -13,7 +13,7 @@ import { agrupar, estadoTrasRecibir, proveedorVisible, repartir, UNDO_MS } from 
 import { barrasFabrica, codigoSunsuDe } from "./etiquetas.ts";
 import { crearActa } from "./actas_api.ts";
 import { famsConsig } from "./consig_config.ts";
-import { recibirRestock, restockParaRecibir, restocksAbiertos } from "./consignacion_beta_api.ts";
+import { recibirRestock, restockParaRecibir, restocksAbiertos, restocksRecibidosRecientes } from "./consignacion_beta_api.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
 const BODEGAS_OK = ["VENTA", "CASA", "CABINA", "CAB2", "CAB3"];
@@ -63,8 +63,9 @@ extend("rcp_lista", "any", async (_p, ctx, ses) => {
     items.push({ id: s(o.id), numero: s(o.numero), fecha: s(o.fecha), fecha_esperada: s(o.fecha_esperada), tipo: s(o.tipo) || "compra", estado: est, proveedor: proveedorVisible(prov, hoja, L.map((l) => skuDe.get(s(l.producto_id)) || ""), esAdmin(ses.rol)), productos: new Set(L.map((l) => s(l.producto_id))).size, pendiente: round2(pend) });
   }
   for (const r of await restocksAbiertos(ctx, esAdmin(ses.rol))) items.push(r);
+  const recibidas = await restocksRecibidosRecientes(ctx, esAdmin(ses.rol));
   items.sort((a, b) => s(a.fecha).localeCompare(s(b.fecha)));
-  return { ok: true, items };
+  return { ok: true, items, recibidas };
 });
 
 extend("rcp_get", "any", async (p, ctx, ses) => {

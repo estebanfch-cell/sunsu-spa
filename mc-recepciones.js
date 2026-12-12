@@ -77,7 +77,47 @@
     }).join("") || '<p class="mccf-sub">No hay nada por recibir 🎉</p>';
     return '<div class="mob-cards ss-cards" id="mcrc-cards">' + cards + "</div>" +
       '<div id="mcrc-lista" class="sheet-scroll mcrc-sheet"><table class="tk-table nowrap-table"><thead><tr><th>Orden</th><th>Proveedor</th><th>Fecha</th><th>Esperada</th><th class="num">Productos</th><th class="num">Unid. pendientes</th><th>Estado</th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
+      recibidasHtml() +
       '<p class="note">Elige la orden que llegó. Por cada producto anota cuántas llegaron, imprime las etiquetas y márcalas Recibido o No recibido.</p>';
+  }
+  // DEV-92: RST ya recibidos (últimos 14 días) para volver a abrir el acta y compartirla.
+  function recibidasHtml() {
+    var R = K.recibidas || []; if (!R.length) return "";
+    return '<details class="mccf-card" style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">📝 Recibidas recientes · ver / enviar acta (' + R.length + ')</summary><ul class="mcoc-log" style="margin-top:6px">' +
+      R.map(function (o) { return '<li class="tk-row" data-oc="' + e(o.id) + '" style="cursor:pointer"><b>' + e(o.numero) + '</b> · ' + e(o.proveedor || "—") + " · " + e(f(o.fecha)) + ' · <span class="mccf-sub">ver actas →</span></li>'; }).join("") + "</ul></details>";
+  }
+  function fh(iso) { try { return new Date(iso).toLocaleString("es-EC", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "America/Guayaquil" }); } catch (x) { return String(iso || ""); } }
+  // DEV-92: mismo formato que el acta de la OC (Compras), con el número del RST como orden.
+  function specActaRst(d, a, lineas, numero) {
+    var o = d.oc, todas = lineas || a.lineas || [];
+    return { nombre: (numero || a.numero) + " " + o.numero, paginas: [{
+      titulo: "Acta de entrega-recepción", numero: numero || a.numero, subt: "Orden " + o.numero,
+      info: [["Proveedor", o.proveedor || ""], ["Orden", o.numero], ["Fecha", fh(a.fecha)], ["Recibió", a.por || ""]],
+      tabla: { cols: [{ t: "SKU", w: 1.1 }, { t: "Producto", w: 3.4 }, { t: "Pedido", w: 0.9, al: "r" }, { t: "Recibido", w: 0.9, al: "r" }, { t: "No recibido", w: 1, al: "r" }, { t: "Bodega", w: 1.1 }], filas: todas.map(function (l) { return [l.sku, l.nombre, l.pedido, l.recibido, l.no_recibido || "", l.bodega || ""]; }) },
+      notas: ["Sunsu Spa deja constancia de lo recibido en esta entrega. Lo marcado como «No recibido» no llegó y no se paga."],
+      firmas: [{ label: "Recibe · Sunsu Spa", nombre: a.firmadoPor, img: a.firmaSunsu, fecha: a.firmadoAt ? fh(a.firmadoAt) : "" }, { label: "Entrega · " + (o.proveedor || "Proveedor"), nombre: a.firmaProveedorNombre, img: a.firmaProveedor, fecha: a.firmaProveedorAt ? fh(a.firmaProveedorAt) : "" }],
+    }] };
+  }
+  function actasDe(d) { return (d.recepciones || []).filter(function (r) { return Array.isArray(r.lineas); }); }
+  function lineasJuntas(A_) {
+    // una fila por producto: suma lo recibido de cada acta (cada «Etiquetas pegadas · Recibir» genera su acta)
+    var M = {}, orden = [];
+    A_.forEach(function (a) { (a.lineas || []).forEach(function (l) {
+      var k = String(l.sku || l.nombre);
+      if (!M[k]) { M[k] = { sku: l.sku, nombre: l.nombre, pedido: l.pedido, recibido: 0, no_recibido: 0, bodega: l.bodega }; orden.push(k); }
+      M[k].recibido += Number(l.recibido || 0); M[k].no_recibido += Number(l.no_recibido || 0);
+      M[k].pedido = Math.max(Number(M[k].pedido || 0), Number(l.pedido || 0));
+    }); });
+    return orden.map(function (k) { return M[k]; });
+  }
+  async function compartirPdf(titulo, spec) {
+    try {
+      var x = await window.MCDocPdf.generar(spec);
+      var blob = x.doc.output("blob");
+      var file = typeof File === "function" ? new File([blob], x.nom, { type: "application/pdf" }) : null;
+      if (file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: titulo }); return; }
+      window.MCDocPdf.ver(titulo, spec);
+    } catch (e2) { if (!e2 || e2.name !== "AbortError") toast2((e2 && e2.message) || "No se pudo armar el PDF", true); }
   }
   function bodSel(g) {
     var B = K.d.bodegas || [];
@@ -104,7 +144,10 @@
         (bloq ? '<td colspan="3" class="mccf-sub">En espera</td>' : listo ? '<td colspan="3" class="mccf-sub">Listo</td>' :
           '<td><input class="mcrc-q" data-q="' + e(g.producto_id) + '" type="text" inputmode="decimal" value="' + e(s.cantidad != null ? s.cantidad : g.pendiente) + '"' + (s.accion === "no_recibido" ? " disabled" : "") + "></td><td>" + bodSel(g) + '</td><td><div class="mcrc-ac">' + print + '<button type="button" class="r' + (s.accion === "recibido" ? " on" : "") + '" data-ac="recibido" data-p="' + e(g.producto_id) + '">✓ Recibido</button><button type="button" class="n' + (s.accion === "no_recibido" ? " on" : "") + '" data-ac="no_recibido" data-p="' + e(g.producto_id) + '">✗ No recibido</button></div></td>') + "</tr>";
     }).join("");
-    var recs = (d.recepciones || []).map(function (r) { return "<li><b>" + e(r.numero) + "</b> · " + e(fh(r.fecha)) + (r.por ? " · " + e(r.por) : "") + (r.anulada ? " · deshecha" : "") + "</li>"; }).join("");
+    var conActas = d.oc.tipo === "restock" && actasDe(d).length > 0;
+    var recs = (d.recepciones || []).map(function (r) { return "<li><b>" + e(r.numero) + "</b> · " + e(fh(r.fecha)) + (r.por ? " · " + e(r.por) : "") + (r.anulada ? " · deshecha" : "") +
+      (conActas && Array.isArray(r.lineas) ? ' · <button type="button" class="btn ghost small" data-acta-pdf="' + e(r.id) + '">📄 PDF</button> <button type="button" class="btn ghost small" data-acta-share="' + e(r.id) + '">📤 Enviar</button>' : "") + "</li>"; }).join("");
+    var actaTodo = conActas ? '<div class="mcoc-acts" style="margin-top:8px"><button type="button" class="btn small" id="rc-acta-todo">📄 Acta completa (PDF)</button> <button type="button" class="btn small" id="rc-acta-enviar">📤 Enviar acta</button></div><p class="mcoc-sub" style="margin-top:4px">El acta se genera sola al recibir. Si recibiste producto por producto hay un acta por producto; «Acta completa» las junta en un solo PDF con todos los productos.</p>' : "";
     var marcados = Object.keys(K.sel).filter(function (k) { return K.sel[k].accion; }).length;
     return '<div class="mcoc-bar" style="display:flex;gap:6px;margin-bottom:10px"><button class="btn ghost small" type="button" data-go="#/m/recepciones">← Por recibir</button></div>' +
       '<div class="mccf-card"><div class="mcrc-top"><div><h1>' + e(o.numero) + '</h1><div class="mcrc-prov">' + e(o.proveedor || "—") + '</div><div class="mccf-sub">Fecha ' + e(f(o.fecha)) + (o.fecha_esperada ? " · esperada " + e(f(o.fecha_esperada)) : "") + "</div></div><div>" + pill(o.estado) + "</div></div></div>" +
@@ -112,7 +155,7 @@
       '<div class="mccf-card"><div class="sheet-scroll"><table class="mcrc-t"><thead><tr><th>Producto</th><th class="num">Pedido</th><th class="num">Ya recibido</th><th class="num">Pendiente</th><th>Llegó</th><th>Bodega</th><th></th></tr></thead><tbody>' + filas + "</tbody></table></div>" +
       '<p class="note">Anota cuántas llegaron y pulsa Enter: aparece 🖨 con esa cantidad. Imprime, pega una etiqueta en cada unidad y toca «Etiquetas pegadas · Recibir»: ese producto entra al stock en ese momento.</p>' +
       '<p class="err" id="rc-err" role="alert"' + (K.err ? ' style="background:#fdf0ee;border:1.5px solid #C0392B;border-radius:10px;padding:10px 12px;font-weight:700"' : "") + ">" + (K.err ? "⚠️ " + e(K.err) : "") + "</p>" + '<div class="mcrc-acts"><span class="mccf-sub" id="rc-cuenta">' + (marcados ? marcados + " producto(s) marcados" : "Marca cada producto") + '</span>' + (d.bloqueado ? "" : '<button class="btn small" type="button" id="rc-ok"' + (marcados ? "" : " disabled") + ">Confirmar recepción</button>") + "</div></div>" +
-      '<div class="mccf-card"><b>Recepciones de esta orden</b>' + (recs ? '<ul class="mcrc-log">' + recs + "</ul>" : '<p class="mccf-sub">Todavía ninguna</p>') + "</div>";
+      '<div class="mccf-card"><b>Recepciones de esta orden</b>' + (recs ? '<ul class="mcrc-log">' + recs + "</ul>" : '<p class="mccf-sub">Todavía ninguna</p>') + actaTodo + "</div>";
   }
   function mismoCodigo(a, b) {
     if (window.MCBuscar && window.MCBuscar.mismo) return window.MCBuscar.mismo(a, b);
@@ -225,12 +268,22 @@
     };
   }
   async function cargar(id) { K.d = await A("rcp_get", { id: id }); }
+  function wireActasRst(main) {
+    var d = K.d; if (!d || d.oc.tipo !== "restock") return;
+    var A_ = actasDe(d);
+    function una(id) { return A_.filter(function (a) { return a.id === id; })[0]; }
+    main.querySelectorAll("[data-acta-pdf]").forEach(function (b) { b.onclick = function () { var a = una(b.getAttribute("data-acta-pdf")); if (a && window.MCDocPdf) window.MCDocPdf.ver(a.numero, specActaRst(d, a)); }; });
+    main.querySelectorAll("[data-acta-share]").forEach(function (b) { b.onclick = function () { var a = una(b.getAttribute("data-acta-share")); if (a && window.MCDocPdf) compartirPdf(a.numero, specActaRst(d, a)); }; });
+    function completa() { var ult = A_[A_.length - 1]; return specActaRst(d, ult, lineasJuntas(A_), A_.length > 1 ? A_[0].numero + " a " + ult.numero : ult.numero); }
+    var bt = main.querySelector("#rc-acta-todo"); if (bt) bt.onclick = function () { if (window.MCDocPdf) window.MCDocPdf.ver("Acta " + d.oc.numero, completa()); };
+    var be = main.querySelector("#rc-acta-enviar"); if (be) be.onclick = function () { if (window.MCDocPdf) compartirPdf("Acta " + d.oc.numero, completa()); };
+  }
   async function render(route) {
     css();
     try {
       var sub = route.sub ? decodeURIComponent(route.sub) : "";
       if (sub) { if (!K.d || K.d.oc.id !== sub) { K.sel = {}; K.err = ""; K.idemOk = ""; } await cargar(sub); return detHtml(); }
-      K.items = (await A("rcp_lista")).items || []; return listaHtml();
+      var L_ = await A("rcp_lista"); K.items = L_.items || []; K.recibidas = L_.recibidas || []; return listaHtml();
     } catch (x) { return '<p class="err">' + e(x.message || x) + '</p><button class="btn ghost small" type="button" data-go="#/m/recepciones">← Recepciones</button>'; }
   }
   function cablearPistola() {
@@ -255,8 +308,8 @@
     });
   }
   function wire(main, route) {
-    if (route.sub && K.d) { wireDet(main); cablearPistola(); return; }
+    if (route.sub && K.d) { wireDet(main); wireActasRst(main); cablearPistola(); return; }
     main.addEventListener("click", function (ev) { var tr = ev.target.closest && ev.target.closest("[data-oc]"); if (tr) go("#/m/recepciones/" + encodeURIComponent(tr.getAttribute("data-oc"))); });
   }
-  window.MCRecepciones = { render: render, wire: wire, ensureList: async function () { if ((K.items || []).length) return true; K.items = (await A("rcp_lista")).items || []; return true; }, _k: K };
+  window.MCRecepciones = { render: render, wire: wire, ensureList: async function () { if ((K.items || []).length) return true; var L_ = await A("rcp_lista"); K.items = L_.items || []; K.recibidas = L_.recibidas || []; return true; }, _k: K };
 })();

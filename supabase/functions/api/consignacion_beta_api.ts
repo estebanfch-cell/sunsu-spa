@@ -293,6 +293,16 @@ extend("cns_acta_crear", "any", async (p, ctx, ses) => {
   return { ok: true, id, numero, lineas: L, proveedor: { nombre: prov.nombre, ruc: prov.ruc, email: prov.email, telefono: prov.telefono }, fecha: hoy, nota };
 });
 
+/** DEV-92: RST ya recibidos en los últimos 14 días, para volver a abrirlos en 📥 Recepciones y ver / compartir sus actas. Solo lectura. */
+export async function restocksRecibidosRecientes(ctx: Ctx, admin = false, dias = 14): Promise<Row[]> {
+  const [rs, provs, hoja, actas] = await Promise.all([todas(ctx, "beta_consig_restock"), todas(ctx, "erp_proveedores"), hojaProveedores(ctx.db), todas(ctx, "beta_actas")]);
+  const desde = new Date(ctx.now.getTime() - dias * 86400e3).toISOString();
+  return rs.filter((x) => s(x.estado) === "recibida" && s(x.updated_at || x.created_at) >= desde && actas.some((a) => s(a.restock_id) === s(x.id))).map((x) => {
+    const L = Array.isArray(x.lineas) ? x.lineas as Row[] : [];
+    const prov = provs.find((p) => p.id === x.proveedor_id);
+    return { id: "rst:" + s(x.id), numero: s(x.numero), fecha: s(x.updated_at || x.created_at).slice(0, 10), fecha_esperada: "", tipo: "restock", estado: "Recibida", proveedor: proveedorVisible(prov, hoja, L.map((l) => l.sku), admin), productos: L.length, pendiente: 0, soloActa: true };
+  }).sort((a, b) => s(b.fecha).localeCompare(s(a.fecha)));
+}
 /** Pedidos de restock abiertos para 📥 Recepciones (TK27: se reciben a la bodega CONSIGNACION). */
 export async function restocksAbiertos(ctx: Ctx, admin = false): Promise<Row[]> {
   const [rs, provs, hoja] = await Promise.all([todas(ctx, "beta_consig_restock"), todas(ctx, "erp_proveedores"), hojaProveedores(ctx.db)]);
@@ -336,7 +346,9 @@ export async function restockParaRecibir(ctx: Ctx, id: string, admin = false): P
       return { producto_id: s(l.producto_id), sku: skuCode(s(l.sku) || s(p?.sku)), codigoSunsu: codigoSunsuDe(s(p?.sku) || s(l.sku), s(p?.codigo_sunsu)), nombre: s(l.nombre) || s(p?.nombre), pedido: n(l.cantidad), recibido: n(l.recibido), no_recibido: n(l.no_recibido), pendiente: pendienteRst(l), lineas: [s(l.producto_id)], uso: "vendible", origen: "consignacion", deshacer: 0, bodega_id: BODEGA_VENTA, barras: barrasFabrica(p) };
     }),
     bodegas: cons ? [{ id: s(cons.id), codigo: s(cons.codigo), nombre: s(cons.nombre), tipo: s(cons.tipo) }] : [],
-    recepciones: actas.filter((a) => s(a.restock_id) === s(x.id)).map((a) => ({ id: s(a.id), numero: s(a.numero), fecha: s(a.created_at), por: s(a.creado_por) })),
+    recepciones: actas.filter((a) => s(a.restock_id) === s(x.id)).sort((p1, p2) => s(p1.created_at).localeCompare(s(p2.created_at))).map((a) => ({ id: s(a.id), numero: s(a.numero), fecha: s(a.created_at), por: s(a.creado_por),
+      // DEV-92: datos para ver / compartir el acta desde Recepciones (el RST sin OC no tiene ficha de OC donde estaban los botones).
+      lineas: Array.isArray(a.lineas) ? a.lineas : [], firmaSunsu: s(a.firma_sunsu), firmadoPor: s(a.firmado_por), firmadoAt: s(a.firmado_at), firmaProveedor: s(a.firma_proveedor), firmaProveedorNombre: s(a.firma_proveedor_nombre), firmaProveedorAt: s(a.firma_proveedor_at) })),
   };
 }
 
