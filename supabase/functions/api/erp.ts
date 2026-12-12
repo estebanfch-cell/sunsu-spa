@@ -480,10 +480,9 @@ export async function runErp(op: string, body: Row, db: Db, actor: string, now =
     const refsBajos = new Set<string>();
     for (const m of mins) {
       let q = stock.filter((r) => r.producto_id === m.producto_id && r.bodega_id === m.bodega_id).reduce((a, r) => a + n(r.cantidad), 0);
-      if (ventaB && String(m.bodega_id) === String(ventaB.id) && now.toISOString() >= CORTE_ERP) {
-        const p = porId.get(String(m.producto_id));
-        q = saldoTrasCorte(skuCode(s(p?.sku)), String(m.producto_id), String(ventaB.id), movs, dbMap).saldo;
-      } else if (q < 0 && now.toISOString() >= CORTE_ERP) q = 0;
+      // DEV-98: Venta = erp_stock tal cual (misma cifra que Inventario y tickets).
+      if (ventaB && String(m.bodega_id) === String(ventaB.id) && now.toISOString() >= CORTE_ERP) { /* q ya es erp_stock */ }
+      else if (q < 0 && now.toISOString() >= CORTE_ERP) q = 0;
       if (q <= n(m.stock_min)) {
         refsBajos.add(String(m.producto_id) + "|" + String(m.bodega_id));
         const p = porId.get(String(m.producto_id));
@@ -654,10 +653,9 @@ export async function runErp(op: string, body: Row, db: Db, actor: string, now =
         if (bid && String(b.id) !== bid) continue;
         let q = stock.filter((r) => r.producto_id === p.id && r.bodega_id === b.id).reduce((a, r) => a + n(r.cantidad), 0);
         let frenado = false;
+        // DEV-98 (12/12/2026): Venta es erp_stock tal cual (kardex), sin recalcular desde la hoja del 24/10.
         if (corteOn && ventaB && String(b.id) === String(ventaB.id)) {
-          const applied = saldoTrasCorte(skuCode(s(p.sku)), String(p.id), String(b.id), movs, dbMap);
-          q = applied.saldo;
-          frenado = applied.frenado;
+          frenado = false;
         } else if (corteOn && q < 0) {
           const aprobado = movs.some((m) => String(m.producto_id) === String(p.id) && String(m.bodega_id) === String(b.id) && s(m.aprobado_negativo_por));
           if (!aprobado) { frenado = true; q = 0; }
@@ -1066,10 +1064,9 @@ export async function runErp(op: string, body: Row, db: Db, actor: string, now =
     const sugerencias = [];
     for (const m of mins) {
       let q = stock.filter((r) => r.producto_id === m.producto_id && r.bodega_id === m.bodega_id).reduce((a, r) => a + n(r.cantidad), 0);
-      if (ventaB && String(m.bodega_id) === String(ventaB.id) && now.toISOString() >= CORTE_ERP) {
-        const p = porId.get(String(m.producto_id));
-        q = saldoTrasCorte(skuCode(s(p?.sku)), String(m.producto_id), String(ventaB.id), movs, dbMap).saldo;
-      } else if (q < 0 && now.toISOString() >= CORTE_ERP) q = 0;
+      // DEV-98: Venta = erp_stock tal cual (misma cifra que Inventario y tickets).
+      if (ventaB && String(m.bodega_id) === String(ventaB.id) && now.toISOString() >= CORTE_ERP) { /* q ya es erp_stock */ }
+      else if (q < 0 && now.toISOString() >= CORTE_ERP) q = 0;
       const punto = n(m.punto_reorden) || n(m.stock_min);
       if (q <= punto) {
         const p = porId.get(String(m.producto_id));

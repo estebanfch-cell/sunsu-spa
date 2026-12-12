@@ -20,6 +20,7 @@ import { datosGiftConvPaquete, etiquetaGift, familiaDe, infoSaldoGift, montoGcAp
 import { cfgAplicada, reemplazarTramos } from "./comision_cfg.ts";
 import { activarPrueba, ocultarPrueba, purgarPrueba } from "./prueba.ts";
 import { enPrueba, type Db } from "./db.ts";
+import { ventaErpPorCodigo } from "./stock_venta.ts";
 import { facturaTxt } from "./ticket_total.ts";
 import { cargarAlias } from "./clientes_alias.ts";
 import { autorizaDe, autorizaFotosCorregidas, siNo } from "./consent_override.ts";
@@ -1793,7 +1794,9 @@ reg("getCatalogoTabla", "any", async (p, ctx, ses) => {
   const est = await estadoBeta(ctx);
   const bases = await ctx.db.all("inventario_base");
   const compra = new Map(bases.map((b0) => [skuCode(s(b0.sku)), n(b0.compra)]));
-  const inv = await FNS.getInventario(p, ctx, ses) as R;
+  // DEV-98: Venta sale del kardex (erp_stock), igual que Inventario y la ficha. Sin ERP, queda el cálculo viejo.
+  const ventaErp = await ventaErpPorCodigo(ctx.db);
+  const inv = ventaErp ? { items: [] } : await FNS.getInventario(p, ctx, ses) as R;
   const ventaDe = new Map(((inv.items as R[]) || []).map((it) => [skuCode(s(it.sku)), it]));
   const stockErp = new Map<string, R>();
   try {
@@ -1838,9 +1841,9 @@ reg("getCatalogoTabla", "any", async (p, ctx, ses) => {
       utilidad: prc.utilidad,
       faltaCosto: prc.faltaCosto,
       margenPct: prc.margenPct,
-      stock: deHoja ? n(deHoja.stock) : n(erp.venta),
+      stock: ventaErp ? n(ventaErp.get(code)) : deHoja ? n(deHoja.stock) : n(erp.venta),
       lugares: {
-        venta: deHoja ? n(deHoja.stock) : n(erp.venta),
+        venta: ventaErp ? n(ventaErp.get(code)) : deHoja ? n(deHoja.stock) : n(erp.venta),
         cabina1: n(erp.cabina1), cab2: n(erp.cab2), cab3: n(erp.cab3), bodega: n(erp.bodega),
       },
     });
@@ -1860,11 +1863,13 @@ reg("repararColumnasTicket", "any", async () => ({ ok: true, beta: "Las columnas
 
 reg("getInventario", "any", async (_p, ctx) => {
   const cmap = await catMap(ctx);
+  // DEV-98 (Emilia 12/12/2026): el stock de Venta es erp_stock (kardex), la misma fuente que Inventario, ficha, conteo y Recepciones.
+  const erpVenta = await ventaErpPorCodigo(ctx.db);
   let basesMin: R[] = [];
   try { basesMin = await ctx.db.all("inventario_base"); } catch { basesMin = []; }
   const minBase = new Map(basesMin.map((b0) => [skuCode(s(b0.sku)), n(b0.minimo)]));
-  const entradas = await ctx.db.all("inventario_entradas");
-  const tks = await tickets(ctx);
+  const entradas = erpVenta ? [] : await ctx.db.all("inventario_entradas");
+  const tks = erpVenta ? [] : await tickets(ctx);
   let cortes: R[] = [];
   try { cortes = await ctx.db.all("inventario_corte"); } catch { cortes = []; }
   const deHoja = cortes.filter((r) => s(r.lugar).toUpperCase() === "VENTA" && s(r.fecha).slice(0, 10) === "2026-10-24");
@@ -1890,6 +1895,7 @@ reg("getInventario", "any", async (_p, ctx) => {
   }
   const codes = new Set<string>(usarDb ? [...dbMap.keys()] : Object.keys(CORTE_VENTA));
   for (const code of cmap.keys()) if (/^[A-Z]{2,3}-\d+/.test(code)) codes.add(code);
+  if (erpVenta) for (const [code, q] of erpVenta) if (/^[A-Z]{2,3}-\d+/.test(code) && (q !== 0 || cmap.has(code))) codes.add(code);
   const items = [];
   const allSkus: string[] = [];
   const frenados: string[] = [];
@@ -1900,15 +1906,17 @@ reg("getInventario", "any", async (_p, ctx) => {
     const movs: MovCorte[] = [];
     if (ent.get(code)) movs.push({ delta: ent.get(code) || 0, tipo: "recepcion" });
     if (ventas.get(code)) movs.push({ delta: -(ventas.get(code) || 0), tipo: "venta" });
-    const applied = aplicarTrasCorte(apertura, movs);
+    const applied = erpVenta
+      ? { saldo: n(erpVenta.get(code)), crudo: n(erpVenta.get(code)), frenado: false }
+      : aplicarTrasCorte(apertura, movs);
     const deBase = minBase.get(code) || 0;
     const minimo = deBase > 0 ? deBase : (n(r?.minimo) || CORTE_MIN[code] || 0);
-    const alerta = applied.frenado ? "BAJO CERO" : applied.saldo < 0 ? "LA HOJA" : applied.saldo <= 0 ? "SIN STOCK" : applied.saldo <= minimo ? "STOCK BAJO" : "OK";
+    const alerta = applied.frenado ? "BAJO CERO" : applied.saldo < 0 ? (erpVenta ? "BAJO CERO" : "LA HOJA") : applied.saldo <= 0 ? "SIN STOCK" : applied.saldo <= minimo ? "STOCK BAJO" : "OK";
     if (applied.frenado) frenados.push(sku);
     allSkus.push(sku);
     items.push({
       sku, nombre: r ? s(r.producto_servicio) : code, stock: applied.saldo, crudo: applied.crudo,
-      apertura, minimo, alerta, frenado: applied.frenado, hojaNegativa: apertura < 0,
+      apertura, minimo, alerta, frenado: applied.frenado, hojaNegativa: erpVenta ? false : apertura < 0,
       lugares: { venta: applied.saldo, cabina1: 0, cab2: 0, cab3: 0, casa: 0 },
     });
   }

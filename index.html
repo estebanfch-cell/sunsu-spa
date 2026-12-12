@@ -2629,6 +2629,7 @@ async function api(accion, body = {}) {
       data.error = "El servidor está ocupado. Inténtalo de nuevo en unos segundos."; data.red = true; data.transitorio = true;
     }
   }
+  if (data && typeof data === "object" && !data.error && typeof STOCK_MUEVE !== "undefined" && STOCK_MUEVE.has(String(accion))) { try { setTimeout(invalidarStock, 0); } catch (eInv) {} }
   if (data && data.requiere_aprobacion && !body.aprobar_negativo) {
     const ok = window.confirm(data.error || "El stock quedaría negativo. ¿Aprobar y dejar constancia de quién lo autorizó?");
     if (!ok) return data;
@@ -3854,20 +3855,56 @@ function pantallaSunsu(route) {
   return "";
 }
 let catalogoTicketListo = false;
+// DEV-98 (Emilia 12/12/2026): el stock del ticket se pedía UNA vez por sesión; una recepción nueva no se veía hasta cerrar la app.
+// Ahora el mapa de stock se vuelve a pedir cada vez que se abre el Ticket (en segundo plano, sin pantalla de carga),
+// al volver a la app y cuando algo mueve el stock (recibir, conteo, ajuste, transferencia, venta). Misma fuente que Inventario.
+var _stockTkT = 0, _stockTkBusy = null;
+function aplicarStockInventario(inv) {
+  const filas = (inv && inv.items) || [];
+  const mapa = {};
+  filas.forEach((it) => {
+    mapa[it.sku] = it.stock;
+    if (typeof _skuRetail === "function") {
+      const rSt = _skuRetail(it.sku);
+      if (rSt) mapa[rSt.sku] = it.stock;
+    }
+  });
+  window._stockMap = mapa;
+  _stockTkT = Date.now();
+  if (typeof window._repintarStockTicket === "function") window._repintarStockTicket();
+}
+function refrescarStockTicket(force) {
+  if (!state.token || previewOn()) return Promise.resolve();
+  if (_stockTkBusy) return _stockTkBusy;
+  if (!force && Date.now() - _stockTkT < 15000) return Promise.resolve();
+  _stockTkBusy = api("getInventario").then((inv) => { if (inv && !inv.error) aplicarStockInventario(inv); }).catch(() => {}).finally(() => { _stockTkBusy = null; });
+  return _stockTkBusy;
+}
+window.refrescarStockTicket = refrescarStockTicket;
+var STOCK_SWR = ["getInventario", "getCatalogoTabla", "stk_saldo", "mcprod_list", "prod_list"];
+var STOCK_MUEVE = new Set(["rcp_recibir", "rcp_no_recibido_undo", "compras_recibir", "oc_recibir", "oc_devolver", "oc_cancel", "cns_acta_crear", "cns_restock_guardar", "cns_restock_anular", "cns_conteo_inicial", "cns_conteo_transferir", "conteo_aplicar", "conteo_aprobar", "ajuste_save", "trf_enviar", "trfb_save", "trfb_estado", "crearTicket", "editarTicket", "ticket_editar", "eliminarTicket", "tk_guardar", "tk_cancelar", "tk_envio"]);
+function invalidarStock() {
+  _stockTkT = 0;
+  /* DEV-96: las pantallas guardadas (Inventario, Productos, Recepciones…) más viejas que esta marca se descartan. */
+  window.__escrituraT = Date.now();
+  try {
+    const borrar = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i) || "";
+      if (k.indexOf("sunsu.swr.") === 0 && STOCK_SWR.some((a) => k.indexOf("|" + a + ":") > 0)) borrar.push(k);
+    }
+    borrar.forEach((k) => localStorage.removeItem(k));
+  } catch (e) {}
+  void refrescarStockTicket(true);
+}
+window.sunsuInvalidarStock = invalidarStock;
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") void refrescarStockTicket(false); });
 async function prepararTicket() {
-  if (catalogoTicketListo) return;
+  if (catalogoTicketListo) { void refrescarStockTicket(false); return; }
   catalogoTicketListo = true;
   try {
     const [cat, inv] = await Promise.all([api("getCatalogo"), api("getInventario")]);
-    window._stockMap = window._stockMap || {};
-    const filas = (inv && inv.items) || [];
-    filas.forEach((it) => {
-      window._stockMap[it.sku] = it.stock;
-      if (typeof _skuRetail === "function") {
-        const rSt = _skuRetail(it.sku);
-        if (rSt) window._stockMap[rSt.sku] = it.stock;
-      }
-    });
+    if (inv && !inv.error) aplicarStockInventario(inv);
     if (Array.isArray(cat) && cat.length && typeof _aplicarCatalogoATicket === "function") _aplicarCatalogoATicket(cat);
     if (typeof _cargarProdColMap === "function") _cargarProdColMap();
   } catch (e) { catalogoTicketListo = false; }
@@ -9542,7 +9579,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-12-INSTANT"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-12-DEV98-STOCK"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -9740,7 +9777,7 @@ window.SunsuUpdate.init();
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261204etq"></script>
 <script src="descuento_justif.js?v=20261211dev89"></script>
-<script src="beta-screens.js?v=20261212hfa"></script>
+<script src="beta-screens.js?v=20261212dev98"></script>
 <script src="mc-rol.js?v=20261126rolmod"></script>
 <script src="beta-inline.js?v=20261202soldet"></script>
 <script src="mc-productos.js?v=20261207bod1"></script>

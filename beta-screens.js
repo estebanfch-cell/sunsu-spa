@@ -1591,17 +1591,7 @@ function renderTicket(c){
       <div class="prov-body" id="pb-body-${pv.id}">
         ${pv.prods.map(p=>{
           const q=T.productos[p.sku]||0;
-          const stk=window._stockMap&&window._stockMap[p.sku]!==undefined?window._stockMap[p.sku]:null;
-          const stkVis=_esVentaCabinaSku(p.sku)?null:stk;
-          const sinStk=stkVis!==null&&Number(stkVis)<=0;
-          const stkColor=stkVis===null?null:stkVis<=0?'#C00':stkVis<=3?'#C4943A':null;
-          const stkBg=stkVis===null?null:stkVis<=0?'#FEE2E2':stkVis<=3?'#FFF9E6':null;
-          const stkLabel=stkVis===null?''
-            :stkVis<=0?'Sin stock'
-            :stkVis<=3?stkVis+' uds'
-            :'';
-          const stkBadge=stkLabel?`<span style="font-size:0.55rem;font-weight:700;color:${stkColor};background:${stkBg};padding:1px 5px;border-radius:4px;display:block;margin-top:2px">${stkLabel}</span>`
-            :stkVis!==null?`<span style="font-size:0.55rem;color:#bbb;display:block;margin-top:1px">${stkVis} uds</span>`:'';
+          const stkI=_stockInfo(p.sku), sinStk=stkI.sinStk, stkBadge=stkI.html;
           return `<div class="prod-row ${q>0?'has-qty':''}${sinStk?' sin-stock':''}" id="pr-${p.sku}"${sinStk?' title="Sin stock en Inventario (se puede vender igual)"':''}>
             <div style="display:flex;flex-direction:column;align-items:flex-start">
               <span class="prod-badge" style="background:${pv.colorL};color:${pv.badge}">${p.sku}</span>
@@ -2364,6 +2354,33 @@ function _esVentaCabinaSku(sku){
   var s=String(sku||'').toUpperCase().replace(/^SUNSU-/,'');
   return !!SKUS_VENTA_CABINA[s];
 }
+// DEV-98: UNA sola función pinta el stock del producto en el ticket (al dibujar y al refrescar en segundo plano).
+function _stockInfo(sku){
+  var m=window._stockMap, stk=(m&&m[sku]!==undefined&&m[sku]!==null)?m[sku]:null;
+  var v=_esVentaCabinaSku(sku)?null:stk;
+  if(v===null) return {sinStk:false,html:''};
+  v=Number(v);
+  var sin=v<=0, col=v<=0?'#C00':v<=3?'#C4943A':null, bg=v<=0?'#FEE2E2':v<=3?'#FFF9E6':null;
+  var lbl=v<=0?'Sin stock':v<=3?v+' uds':'';
+  var html=lbl?'<span class="stk-badge" style="font-size:0.55rem;font-weight:700;color:'+col+';background:'+bg+';padding:1px 5px;border-radius:4px;display:block;margin-top:2px">'+lbl+'</span>'
+    :'<span class="stk-badge" style="font-size:0.55rem;color:#bbb;display:block;margin-top:1px">'+v+' uds</span>';
+  return {sinStk:sin,html:html};
+}
+// Repinta los chips de stock del ticket que ya están en pantalla (sin recargar la pantalla).
+function _repintarStockTicket(){
+  try{
+    var rows=document.querySelectorAll('.prod-row[id^="pr-"]');
+    Array.prototype.forEach.call(rows,function(row){
+      var sku=row.id.slice(3), info=_stockInfo(sku);
+      var cont=row.querySelector('.prod-badge'); if(!cont||!cont.parentNode) return;
+      var old=cont.parentNode.querySelector('.stk-badge'); if(old) old.parentNode.removeChild(old);
+      if(info.html) cont.parentNode.insertAdjacentHTML('beforeend',info.html);
+      row.classList[info.sinStk?'add':'remove']('sin-stock');
+      if(info.sinStk) row.title='Sin stock en Inventario (se puede vender igual)'; else row.removeAttribute('title');
+    });
+  }catch(e){}
+}
+window._repintarStockTicket=_repintarStockTicket;
 function _sinStock(sku){
   if(_esVentaCabinaSku(sku)) return false;
   var m=window._stockMap; return !!(m&&m[sku]!==undefined&&m[sku]!==null&&Number(m[sku])<=0);
