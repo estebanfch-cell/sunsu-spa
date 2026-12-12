@@ -326,7 +326,7 @@
     document.body.appendChild(box); return box;
   }
   async function previaArchivo(u, titulo) {
-    var box = marcoPrevia(titulo, '<p class="mccf-sub">Cargando…</p>');
+    var box = marcoPrevia(titulo, '<p class="mccf-sub"></p>');
     var r = await api("fotoB64", { id: u.slice(8) });
     if (!document.getElementById("mcpv")) return;
     if (!r || !r.ok) { box.querySelector(".mcpv-b").innerHTML = '<p class="err">' + e((r && r.error) || "No se pudo abrir") + "</p>"; return; }

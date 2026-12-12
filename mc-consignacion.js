@@ -111,7 +111,7 @@
       h += '<div class="mccf-card" style="background:#eef8f0;margin-top:10px"><b>✅ ' + e(a.res.numero) + ' creada</b><div class="mccf-sub">Ya aparece en 📥 Recepciones. Recepción debe contar y confirmar; ahí mismo imprime las etiquetas.</div>' +
         '<div class="mcoc-acts"><button class="btn small" type="button" id="cn-acta-pdf">📄 PDF / compartir</button> <a class="btn ghost small" href="#/m/recepciones">Ir a Recepciones →</a> <button class="btn ghost small" type="button" id="cn-acta-otra">Crear otra</button></div></div>';
     } else if (!a.prov) h += '<p class="mccf-sub" style="margin-top:8px">Elige el proveedor para ver sus productos.</p>';
-    else if (!F) h += '<p class="mccf-sub" style="margin-top:8px">Cargando productos…</p>';
+    else if (!F) h += '<p class="mccf-sub" style="margin-top:8px"></p>';
     else {
       h += '<div style="margin-top:8px"><input class="mcoc-in" id="cn-acta-filtro" type="text" placeholder="Buscar por código (AS-002, SUNSU-AS-002) o nombre" value="' + e(a.filtro || "") + '"></div>' +
         '<div class="sheet-scroll" style="margin-top:8px;max-height:340px;overflow:auto"><table class="mcoc-t"><thead><tr><th>Código Sunsu</th><th>Producto</th><th class="num">Cantidad</th></tr></thead><tbody>' +

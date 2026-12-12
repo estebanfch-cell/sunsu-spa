@@ -6,6 +6,7 @@
 //   mcprod_codigos_save / mcprod_codigo_interno   códigos de barras (EAN-13 e internos)
 //   mcprod_escalas_save      escalas de precio (precio fijo o markup sobre costo)
 //   mcprod_proveedores_save  proveedores del producto (código, precio, predeterminado)
+import { archivoPorId } from "./db.ts";
 import { extend } from "./handlers.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { actorOf, guardarArchivo, logAccion } from "./lib.ts";
@@ -127,7 +128,7 @@ extend("mcprod_archivo", "any", async (p, ctx, ses) => {
   const aid = s(p.archivo_id);
   const mio = arr(prod.beta_archivos).some((a) => s(a.id) === aid && !a.borrado) || s(prod.foto_url) === "archivo:" + aid;
   if (!aid || !mio) return { error: "Archivo no encontrado" };
-  const a = (await safeAll(ctx, "app_archivos")).find((x) => s(x.id) === aid);
+  const a = await archivoPorId(ctx.db, aid);
   if (!a || !s(a.data_b64)) return { error: "Archivo no encontrado" };
   return { ok: true, nombre: s(a.nombre), mime: s(a.mime), data: "data:" + (s(a.mime) || "application/octet-stream") + ";base64," + s(a.data_b64) };
 });

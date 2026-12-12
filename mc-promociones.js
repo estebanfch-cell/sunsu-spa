@@ -50,7 +50,7 @@
   // ---------- Módulo ----------
   function render() {
     css();
-    return '<div class="mcpm" id="mcpm-root"><p class="note">Cargando promociones…</p></div>';
+    return '<div class="mcpm" id="mcpm-root"><p class="note"></p></div>';
   }
   async function cargar(main) {
     var root = main.querySelector("#mcpm-root"); if (!root) return;

@@ -198,7 +198,7 @@
   async function abrirDesc(main, edit) {
     var box = main.querySelector("#desc-panel");
     if (!box) return;
-    box.innerHTML = '<p class="note">Cargando anticipos y préstamos…</p>';
+    box.innerHTML = '<p class="note"></p>';
     var d = await api("rol_desc_lista", {});
     if (!d || d.error) { box.innerHTML = '<p class="err">' + esc((d && d.error) || "No se pudo cargar") + "</p>"; return; }
     box._data = d;
@@ -626,7 +626,7 @@
   }
   async function abrirHistorial(main) {
     var box = main.querySelector("#rolx-hist");
-    box.innerHTML = '<p class="note">Cargando historial…</p>';
+    box.innerHTML = '<p class="note"></p>';
     var l = await api("roles_lista", { persona: RX.persona });
     if (!l || l.error) { box.innerHTML = '<p class="err">' + esc((l && l.error) || "No se pudo cargar") + "</p>"; return; }
     var items = (l.items || []).filter(function (it) { return it.estado === "aprobado"; });
@@ -681,7 +681,7 @@
       }
       if (t.hasAttribute("data-rolx-equipo")) {
         var eq = root.querySelector("#rolx-equipo");
-        eq.innerHTML = '<p class="note">Cargando el resumen del equipo…</p>';
+        eq.innerHTML = '<p class="note"></p>';
         eq.innerHTML = (await htmlPreRolResumen({ compacto: true })) || '<p class="err">No se pudo cargar</p>';
         eq.scrollIntoView({ block: "start", behavior: "smooth" });
         return;

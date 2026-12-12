@@ -1,6 +1,7 @@
 // Acciones del módulo Productos (estilo MineCore). Lectura: mcprod_list / mcprod_get.
 // Escritura solo admin: mcprod_save (columnas de erp_productos, nunca catalogo ni la hoja),
 // mcprod_foto y mcprod_nuevo. Cada cambio queda en audit_log por el trigger trg_audit.
+import { archivoPorId } from "./db.ts";
 import { extend, FNS } from "./handlers.ts";
 import { SOLICITUD_HOOKS } from "./inline_api.ts";
 import type { Ctx, Ses } from "./lib.ts";
@@ -369,7 +370,7 @@ extend("mcprod_get", "any", async (p, ctx, ses) => {
   let foto_data = "";
   const foto = s(prod.foto_url);
   if (foto.startsWith("archivo:")) {
-    const arch = (await safeAll(ctx, "app_archivos")).find((r) => s(r.id) === foto.slice(8));
+    const arch = await archivoPorId(ctx.db, foto.slice(8));
     if (arch && s(arch.data_b64)) foto_data = "data:" + (s(arch.mime) || "image/jpeg") + ";base64," + s(arch.data_b64);
   } else if (foto.startsWith("data:") || foto.startsWith("http")) foto_data = foto;
 

@@ -1,5 +1,6 @@
 // 💵 Pagos + caja chica (TK19). Todo en tablas beta_* (beta_pagos, beta_caja_movimientos, beta_caja_cierres):
 // la caja de la hoja (caja_chica) se LEE para arrancar con su saldo, nunca se escribe.
+import { archivoPorId } from "./db.ts";
 import { extend } from "./handlers.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { actorOf, guardarArchivo, logAccion } from "./lib.ts";
@@ -293,7 +294,7 @@ extend("cj_comprobante", "any", async (p, ctx, ses) => {
   if (!(await puedeCaja(ctx, ses))) return { error: "No tienes permiso" };
   const m = (await todas(ctx, "beta_caja_movimientos")).find((x) => s(x.id) === s(p.id));
   if (!m || !s(m.comprobante_id)) return { error: "Sin comprobante" };
-  const a = (await todas(ctx, "app_archivos")).find((x) => s(x.id) === s(m.comprobante_id));
+  const a = await archivoPorId(ctx.db, s(m.comprobante_id));
   if (!a) return { error: "Archivo no encontrado" };
   return { ok: true, url: "data:" + (s(a.mime) || "image/jpeg") + ";base64," + s(a.data_b64) };
 });

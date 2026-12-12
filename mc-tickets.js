@@ -321,7 +321,7 @@
     return null;
   }
   function claveDeFila(t) { return (t && t.so_num) || (t && t.tkRow ? "r" + t.tkRow : ""); }
-  /* DEV-80 (Emilia 07/12/2026, «Cargando líneas…» 10 s): las líneas de cada ticket que ya se vieron (lista o detalle) se guardan
+  /* DEV-80 (Emilia 07/12/2026, «» 10 s): las líneas de cada ticket que ya se vieron (lista o detalle) se guardan
      también en el teléfono (localStorage), así el ticket abre con todas sus líneas al instante aunque se recargue la app. */
   var LS_LIN = "sunsu.tklineas.v1", lsLin = null, lsTimer = 0;
   function lsLeer() {
@@ -711,7 +711,7 @@
   }
   function lineasHtml() {
     calc();
-    if (!K.L.length) return '<div class="mccf-sub" style="padding:12px">' + ((K.d && K.d.hidratando) ? "Cargando líneas…" : "Sin líneas.") + "</div>";
+    if (!K.L.length) return '<div class="mccf-sub" style="padding:12px">' + ((K.d && K.d.hidratando) ? "" : "Sin líneas.") + "</div>";
     var ed = !!(K.d.puedeEditar || K.d.puedePedir), ajeno = !!K.d.ajeno;
     K.open = K.open || {};
     var mapped = K.L.map(function (l, i) {
@@ -958,7 +958,7 @@
       accionesHtml() + edicionHtml() +
       (t.cancelado ? '<div class="mctk-canc"><b>🚫 Ticket cancelado</b>' + (t.cancelado.por ? " por " + e(t.cancelado.por) : "") + (t.cancelado.ts ? " · " + e(String(t.cancelado.ts).slice(0, 16).replace("T", " ")) : "") + (t.cancelado.motivo ? "<br>Motivo: " + e(t.cancelado.motivo) : "") + "<br><small>No suma en totales, comisiones ni dashboard. El stock de productos volvió a su bodega.</small></div>" : "") +
       flagsHtml() + faltaHtml() + sugeridasHtml() + voucherThumbsHtml() +
-      (d.previaHist ? "" : (d.hidratando && !(K.L && K.L.length) ? '<p class="mctk-load" id="mctk-load">Cargando detalle…</p>' : "")) +
+      (d.previaHist ? "" : (d.hidratando && !(K.L && K.L.length) ? '<p class="mctk-load" id="mctk-load"></p>' : "")) +
       '<div class="mccf-card"><div class="mctk-top"><div><h1 class="mctk-num">' + e(num) + '</h1>' + ((d.info && (d.info.nombre || d.info.clienteCodigo)) ? '<div class="mctk-cli">' + e(((d.info.nombre || "") + " " + (d.info.apellido || "")).trim()) + (d.info.clienteCodigo ? ' · <a class="mctk-cod" href="#/m/clientes/c/' + encodeURIComponent(d.clienteKey || "") + '">' + e(d.info.clienteCodigo) + "</a>" : "") + "</div>" : "") + '<div class="mctk-fac" data-k="factura"><span' + ((d.puedeEditar || d.puedePedir) ? ' class="mctk-ed" data-ed="factura" tabindex="0" title="Clic para editar"' : "") + ">" + (fac ? "Factura " + e(fac) : '<span class="mccf-sub">' + ((d.chips || []).some(function (c) { return c && (c.k === "sincobro" || c.k === "pagodirecto"); }) ? ((d.chips || []).some(function (c) { return c && c.k === "pagodirecto"; }) ? "Pago directo" : "No se factura (en $0)") : "Falta factura") + "</span>") + "</span>" + (facPdf ? ' <button type="button" class="btn ghost small" data-pv="' + e(facPdf.url) + '" data-pvn="' + e(facPdf.nombre || ("Factura " + fac)) + '">📄 Ver factura</button>' : "") + (d.soloLectura ? "" : ' <button type="button" class="btn ghost small" id="mctk-ligar-fac" title="' + (fac ? "Cambiar factura" : "Asociar factura") + '">' + (fac ? "Cambiar factura" : "Asociar factura") + "</button>") + "</div></div>" + estadosHtml() + dupBannerHtml() + "</div>" +
       '<details class="mctk-det"' + (esMovilTk() ? "" : " open") + '><summary>Detalles</summary><div class="mctk-grid"><dl>' + campo("nombre", "Nombre") + campo("apellido", "Apellido") + campo("cedula", "CI") + ((d.campos || []).some(function (c) { return c[0] === "email"; }) ? campo("email", "Email") + campo("telefono", "Teléfono") : "") + campo("cosmetologa", "Atendió") + campo("notas", "Notas") + campo("recomendaciones", "Recomendaciones") + "</dl>" +
       "<dl>" + ro("Fecha", e(fecha(inf.fecha, inf.hora))) + campo("local", "Local") + campo("cabina", "Cabina") + ro("Orden", e(inf.orden != null ? "#" + inf.orden : "")) + campo("retorno", "Fecha de regreso", { fmt: function (v) { return v ? fecha(v) : ""; } }) + campo("retornoTrat", "Tratamiento recomendado") + ro("Reagendada", e(reag)) +
@@ -2010,7 +2010,7 @@
     var box = document.createElement("div");
     box.id = "mctk-pre-box";
     box.style.cssText = "position:fixed;inset:0;background:rgba(30,36,50,.45);z-index:9999;display:flex;align-items:flex-start;justify-content:center;padding:6vh 12px 24px;overflow:auto";
-    box.innerHTML = '<div role="dialog" aria-label="Pre-asociadas" style="background:#FBF8F2;border-radius:14px;max-width:920px;width:100%;padding:16px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b>Pre-asociadas · elige la factura de cada ticket</b><button type="button" class="btn ghost small" data-x>×</button></div><div data-lista><p class="mccf-sub">Cargando…</p></div></div>';
+    box.innerHTML = '<div role="dialog" aria-label="Pre-asociadas" style="background:#FBF8F2;border-radius:14px;max-width:920px;width:100%;padding:16px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b>Pre-asociadas · elige la factura de cada ticket</b><button type="button" class="btn ghost small" data-x>×</button></div><div data-lista><p class="mccf-sub"></p></div></div>';
     document.body.appendChild(box);
     var cerrarP = function () { if (box.parentNode) box.parentNode.removeChild(box); window._preAsocAt = 0; };
     box.addEventListener("click", function (ev) { if (ev.target === box || (ev.target.getAttribute && ev.target.getAttribute("data-x") != null)) { ev.preventDefault(); cerrarP(); } });

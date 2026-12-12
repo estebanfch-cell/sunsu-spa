@@ -459,7 +459,7 @@
   }
   function cajaHtml() {
     var d = K.d;
-    if (!d) return '<p class="mccj-sub">Cargando…</p>';
+    if (!d) return '<p class="mccj-sub"></p>';
     if (d.error) return '<p class="err">' + e(d.error) + "</p>";
     var h = '<div class="mccj"><div class="mccj-head"><div><h2>💵 Caja chica</h2><a class="mccj-pagos" href="#/m/caja/pagos">Ver pagos →</a></div>' + (d.iniciada ? '<div class="mccj-saldo-box"><div class="mccj-sub">Saldo</div><div class="mccj-saldo">' + $m(d.saldo) + "</div></div>" : "") + "</div>";
     if (!d.iniciada) {
@@ -574,7 +574,7 @@
   // ---------- Pagos recibidos ----------
   function pagosHtml() {
     var d = K.p;
-    if (!d) return '<p class="mccj-sub">Cargando…</p>';
+    if (!d) return '<p class="mccj-sub"></p>';
     if (d.error) return '<p class="err">' + e(d.error) + "</p>";
     var E = d.etiquetas || {};
     return '<div class="mccj"><h2>💳 Pagos recibidos</h2><p class="mccj-sub">Cobros de tickets por forma de pago: los registrados en la app y los cobrados en el sistema anterior. <a href="#/m/caja">← Caja chica</a></p>' +

@@ -76,7 +76,7 @@
   function nSel() { return Object.keys(K.sel).filter(function (k) { return K.sel[k]; }).length; }
   function htmlTodo() {
     var d = K.d;
-    if (!d) return '<p class="mcbr-sub">Cargando…</p>';
+    if (!d) return '<p class="mcbr-sub"></p>';
     if (d.error) return '<p class="err">' + e(d.error) + "</p>";
     var chips = [["todos", "Todos (" + d.total + ")"], ["con", "Con código (" + (d.total - d.sinCodigo) + ")"], ["sin", "Sin código (" + d.sinCodigo + ")"], ["prob", "Con problemas (" + (d.items.filter(function (i) { return i.problemas.some(function (p) { return p.tipo !== "sin_codigo"; }); }).length) + ")"]];
     return '<div class="mcbr"><h2>🏷️ Códigos de barras</h2><p class="mcbr-sub">Escanea con el lector (USB/Bluetooth) o la cámara para encontrar el producto. Revisa qué productos no tienen código o lo tienen mal, genera códigos internos e imprime etiquetas de 50 × 25 mm.</p>' +

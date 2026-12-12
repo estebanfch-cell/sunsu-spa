@@ -540,7 +540,7 @@
       if (box.getAttribute("data-on") === "1") {
         box.hidden = true; box.setAttribute("data-on", "0"); histBtn.textContent = "Ver historial"; histBtn.disabled = false; return;
       }
-      box.innerHTML = '<p class="ix-cuando">Cargando historial…</p>';
+      box.innerHTML = '<p class="ix-cuando"></p>';
       box.hidden = false;
       var h = await api("getSolicitudes", { historial: true }).catch(function () { return null; });
       var list = ((h && h.items) || []).map(function (s) { return tarjetaSol(s, true); }).join("") || '<p class="ix-cuando">No hay solicitudes anteriores.</p>';

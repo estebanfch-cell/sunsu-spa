@@ -1,0 +1,185 @@
+// DEV-99 (Emilia 12/12/2026, «no tiene que cargar nada, todo tiene que estar ya, como MineCore»): almacén local de datos POR USUARIO.
+// Igual que MineCore (mcIdb + MCWarm): todo lo que la app LEE del servidor se guarda en IndexedDB del teléfono; al abrir la app se hidrata a
+// memoria ANTES de pintar, cada pantalla se pinta al instante desde ahí (incluso la primera vez que se abre en esa sesión) y se revalida en
+// silencio. Si llega algo distinto, la pantalla se vuelve a pintar sola (sin «»), salvo que la persona esté escribiendo o tenga un
+// diálogo abierto. Al abrir la app y al volver al foco se precalientan las lecturas que esa persona usa.
+// Reglas: (1) la clave lleva la cuenta (y «Ver como»); se borra todo al cerrar sesión o cambiar de usuario. (2) Comisiones, rol de pagos,
+// costos, usuarios, permisos y accesos SOLO en memoria (nunca en el disco del teléfono). (3) Tras cualquier guardado, todo se revalida YA
+// y el stock nunca se muestra viejo: después de un guardado, una lectura de stock espera el dato fresco del servidor.
+(function () {
+  "use strict";
+  var DBN = "sunsu-datos", ST = "kv", MAX_ENTRADA = 4000000, MAX_USADAS = 80, EDAD_REVALIDAR = 4000;
+  var dbp = null, mem = new Map(), usadas = new Map(), inflight = new Map(), rutaKeys = new Set(), rutaT = 0;
+  var cuentaHid = null, hidP = null, escT = 0, oyentes = [], tGuardar = 0, pendientes = new Map(), tUsadas = 0, calentando = null, ultCalentar = 0;
+  var RX_NO = /foto|pdf|b64|archivo|ocr|imagen|^ping$|^whoami$|version|ver_como|disponibilidad|^ag_|descargar|_url$|export|xlsx/i;
+  var RX_MEMORIA = /comision|rol_|^rol|roles|nomina|costo|utilidad|sueldo|prestamo|anticipo|cred_|usuario|permiso|acceso|iess|empleado|^emp_|multa|liquid|bitacora|audit/i;
+  var RX_STOCK = /stock|rcp|cmpb|mb_|migo|tk_historial|inv|prod|kardex|conteo|recep|lugares|bodega|transfer|ajuste|consig|compra|^oc_|^cns_|catalogo|cf_|etiq|barras/i;
+  var RX_SIN_REDIBUJO = /notif|aviso|solicitudes|reloj|ping|pendientes|alertas|voucher/i;
+  function cuenta() { try { return typeof window.sunsuCuentaCache === "function" ? String(window.sunsuCuentaCache() || "") : ""; } catch (e) { return ""; } }
+  function clon(d) {
+    if (d == null || typeof d !== "object") return d;
+    try { return typeof structuredClone === "function" ? structuredClone(d) : JSON.parse(JSON.stringify(d)); } catch (e) { return JSON.parse(JSON.stringify(d)); }
+  }
+  function idb() {
+    if (dbp) return dbp;
+    dbp = new Promise(function (res) {
+      try {
+        if (!window.indexedDB) return res(null);
+        var r = indexedDB.open(DBN, 1);
+        r.onupgradeneeded = function () { r.result.createObjectStore(ST); };
+        r.onsuccess = function () { res(r.result); };
+        r.onerror = function () { res(null); };
+        r.onblocked = function () { res(null); };
+      } catch (e) { res(null); }
+    });
+    return dbp;
+  }
+  function tx(modo, f) {
+    return idb().then(function (d) {
+      if (!d) return null;
+      return new Promise(function (res) {
+        try {
+          var t = d.transaction(ST, modo), q = f(t.objectStore(ST));
+          t.oncomplete = function () { res(q && q.result); };
+          t.onerror = t.onabort = function () { res(null); };
+        } catch (e) { res(null); }
+      });
+    }).catch(function () { return null; });
+  }
+  function rango(prefijo) { try { return IDBKeyRange.bound(prefijo, prefijo + "\uffff"); } catch (e) { return null; } }
+  function clave(cu, accion, body) {
+    var b = {};
+    Object.keys(body || {}).forEach(function (k) { if (k !== "token" && k !== "_fmt") b[k] = body[k]; });
+    return cu + "|" + accion + "|" + JSON.stringify(b);
+  }
+  function cacheable(accion, body) {
+    if (!accion || RX_NO.test(accion)) return false;
+    var lee = typeof window.sunsuEsLectura === "function" ? window.sunsuEsLectura : window.lecturaEnVista;
+    if (typeof lee !== "function" || !lee(accion)) return false;
+    if (typeof window.previewOn === "function" && window.previewOn()) return false;
+    if (body && (body.force || body.fresco || body.sin_cache)) return false;
+    return !!cuenta();
+  }
+  /** Carga a memoria TODO lo guardado de esta cuenta (antes de pintar la primera pantalla). Máx. 1,5 s; si IndexedDB no responde se sigue sin caché. */
+  function hidratar() {
+    var cu = cuenta();
+    if (!cu) return Promise.resolve();
+    if (cuentaHid === cu && hidP) return hidP;
+    cuentaHid = cu; mem.clear(); usadas.clear(); rutaKeys.clear();
+    var p = tx("readonly", function (s) { var r = rango(cu + "|"); return r && s.getAll ? s.getAll(r) : null; }).then(function (rows) {
+      if (cuentaHid !== cu) return;
+      (rows || []).forEach(function (x) {
+        if (!x || !x.k) return;
+        if (x.k === cu + "|__usadas") { (x.l || []).forEach(function (u) { usadas.set(u.k, u); }); return; }
+        if (!mem.has(x.k)) mem.set(x.k, { t: x.t || 0, d: x.d, j: "" });
+      });
+    });
+    hidP = Promise.race([p, new Promise(function (r) { setTimeout(r, 1500); })]);
+    return hidP;
+  }
+  function persistir(k, e) {
+    pendientes.set(k, e);
+    if (tGuardar) return;
+    tGuardar = setTimeout(function () {
+      tGuardar = 0;
+      var lote = Array.from(pendientes.entries()); pendientes.clear();
+      tx("readwrite", function (s) { lote.forEach(function (x) { try { s.put({ k: x[0], t: x[1].t, d: x[1].d }, x[0]); } catch (er) {} }); return null; });
+    }, 400);
+  }
+  function guardarUsadas() {
+    if (tUsadas) return;
+    tUsadas = setTimeout(function () {
+      tUsadas = 0;
+      var cu = cuenta(); if (!cu) return;
+      var l = Array.from(usadas.values()).filter(function (u) { return u.k.indexOf(cu + "|") === 0; }).sort(function (a, b) { return b.t - a.t; }).slice(0, MAX_USADAS);
+      tx("readwrite", function (s) { s.put({ k: cu + "|__usadas", t: Date.now(), l: l }, cu + "|__usadas"); return null; });
+    }, 1500);
+  }
+  function guardar(k, accion, d) {
+    var j = ""; try { j = JSON.stringify(d); } catch (e) { return false; }
+    var prev = mem.get(k), cambio = !prev || (prev.j || safeJson(prev.d)) !== j;
+    var e = { t: Date.now(), d: d, j: j };
+    mem.set(k, e);
+    if (!RX_MEMORIA.test(accion) && j.length <= MAX_ENTRADA) persistir(k, e);
+    return cambio;
+  }
+  function safeJson(d) { try { return JSON.stringify(d); } catch (e) { return ""; } }
+  function avisar(k, accion) {
+    if (RX_SIN_REDIBUJO.test(accion) || !rutaKeys.has(k)) return;
+    oyentes.forEach(function (f) { try { f(k, accion); } catch (e) {} });
+  }
+  function refrescar(k, accion, body, red) {
+    if (inflight.has(k)) return inflight.get(k);
+    var p = Promise.resolve(red(accion, body)).then(function (d) {
+      inflight.delete(k);
+      if (!d || typeof d !== "object" || d.error || cuenta() !== k.slice(0, k.indexOf("|"))) return d;
+      var habia = mem.has(k);
+      if (guardar(k, accion, d) && habia) avisar(k, accion);
+      return d;
+    }, function (er) { inflight.delete(k); throw er; });
+    inflight.set(k, p);
+    return p;
+  }
+  /** Lectura: al instante desde el almacén local (y revalida por detrás); si no hay nada, va a la red. */
+  function leerOPedir(accion, body, red) {
+    var cu = cuenta();
+    if (!cu) return red(accion, body);
+    var k = clave(cu, accion, body), ahora = Date.now();
+    usadas.set(k, { k: k, a: accion, b: body || {}, t: ahora }); guardarUsadas();
+    if (ahora - rutaT < 10000) rutaKeys.add(k);
+    var e = mem.get(k);
+    if (e) {
+      var vieja = e.t < escT;
+      if (vieja && RX_STOCK.test(accion)) {
+        // Tras un guardado el stock NUNCA se muestra viejo: se espera el dato del servidor (si falla la red, el último conocido).
+        return refrescar(k, accion, body, red).then(function (d) { return d && !d.error ? clon(d) : clon(e.d); }, function () { return clon(e.d); });
+      }
+      if (vieja || ahora - e.t > EDAD_REVALIDAR) refrescar(k, accion, body, red).catch(function () {});
+      return Promise.resolve(clon(e.d));
+    }
+    return refrescar(k, accion, body, red).then(function (d) { return d && !d.error ? clon(d) : d; });
+  }
+  /** Tras cualquier guardado: todo lo guardado pasa a «viejo» y lo de la pantalla actual se revalida YA. */
+  function trasEscritura(red) {
+    escT = Date.now();
+    if (typeof red !== "function") return;
+    rutaKeys.forEach(function (k) {
+      var u = usadas.get(k); if (!u) return;
+      refrescar(k, u.a, u.b, red).catch(function () {});
+    });
+  }
+  /** Precarga al abrir la app y al volver al foco: revalida en segundo plano las lecturas que esta persona usa (más recientes primero). */
+  function calentar(red, semillas) {
+    var cu = cuenta();
+    if (!cu || typeof red !== "function") return Promise.resolve();
+    if (calentando) return calentando;
+    if (Date.now() - ultCalentar < 30000) return Promise.resolve();
+    ultCalentar = Date.now();
+    var lista = Array.from(usadas.values()).filter(function (u) { return u.k.indexOf(cu + "|") === 0; }).sort(function (a, b) { return b.t - a.t; });
+    (semillas || []).forEach(function (s) {
+      if (!cacheable(s[0], s[1] || {})) return;
+      var k = clave(cu, s[0], s[1] || {});
+      if (!usadas.has(k)) lista.push({ k: k, a: s[0], b: s[1] || {}, t: 0 });
+    });
+    lista = lista.filter(function (u) { var e = mem.get(u.k); return !e || Date.now() - e.t > 20000 || e.t < escT; }).slice(0, 40);
+    var i = 0;
+    function siguiente() {
+      if (i >= lista.length || cuenta() !== cu) return Promise.resolve();
+      var u = lista[i++];
+      return refrescar(u.k, u.a, u.b, red).catch(function () {}).then(siguiente);
+    }
+    calentando = Promise.all([siguiente(), siguiente(), siguiente(), siguiente()]).then(function () { calentando = null; }, function () { calentando = null; });
+    return calentando;
+  }
+  function limpiar() {
+    mem.clear(); usadas.clear(); inflight.clear(); rutaKeys.clear(); pendientes.clear(); cuentaHid = null; hidP = null; ultCalentar = 0;
+    tx("readwrite", function (s) { return s.clear(); });
+  }
+  window.SunsuDatos = {
+    cacheable: cacheable, hidratar: hidratar, leerOPedir: leerOPedir, trasEscritura: trasEscritura, calentar: calentar, limpiar: limpiar,
+    nuevaRuta: function () { rutaKeys.clear(); rutaT = Date.now(); },
+    alCambiar: function (f) { oyentes.push(f); },
+    esStock: function (a) { return RX_STOCK.test(a); },
+    _mem: mem, _usadas: usadas, _clave: clave,
+  };
+})();

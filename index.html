@@ -682,6 +682,9 @@
   .sk-kpi { height: 58px; }
   .sk-card { height: 52px; margin: 6px 0; }
   .rc-stale { pointer-events: none; }
+  /* DEV-99: nada de «» ni ruedas: si un bloque aún no tiene datos queda vacío (sin bloquear) y se llena solo. */
+  .loading { font-size: 0 !important; color: transparent !important; min-height: 8px; padding: 0 !important; }
+  .loading .spinner, .spinner { display: none !important; }
   @keyframes sk-shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
 
   .tab-emo { font-size: 1.25rem; line-height: 1; display: block; }
@@ -1922,7 +1925,10 @@ b + p.mcpq-hist { margin-top: 8px; border-top: 0; }
 <script>
 const PROD_API = "https://heuolwxyxoezkewyufrl.supabase.co/functions/v1/api";
 const local = location.hostname === "localhost" || location.hostname === "127.0.0.1";
-const API = local && new URLSearchParams(location.search).get("api") || PROD_API;
+/* DEV-99 (causa raíz de la lentitud): la función corría en la región más cercana al teléfono y CADA consulta cruzaba a la base de datos en
+   us-east-2 (Ohio); un pedido hace 5–50 consultas seguidas, así que cada viaje sumaba. Ahora la función corre en la MISMA región que la base. */
+const API_BASE = local && new URLSearchParams(location.search).get("api") || PROD_API;
+const API = API_BASE + (/supabase\.co\/functions\//.test(API_BASE) && API_BASE.indexOf("forceFunctionRegion") < 0 ? (API_BASE.indexOf("?") < 0 ? "?" : "&") + "forceFunctionRegion=us-east-2" : "");
 const VENTA = "11111111-1111-4111-8111-111111111111";
 const CABINA = "22222222-2222-4222-8222-222222222222";
 const CASA = "44444444-4444-4444-8444-444444444444";
@@ -2569,8 +2575,40 @@ window.MCFmt = (function () {
 const API_LIMITE_MS = { crearTicket: 25000, registrarGC: 20000 };
 /* DEV-96: cualquier guardado/cambio de esta sesión invalida las pantallas guardadas más viejas (así nunca se ve «un ticket que falta» recién creado). */
 const API_ESCRIBE = /(crear|guardar|nuev|edit|actualiz|cancel|anula|aprob|rechaz|registr|enviar|^set|save|update|delete|borrar|elimin|marcar|confirm|recib|ajust|transfer|vincul|ligar|quitar|asocia|cerrar|abrir|cobr|pagar|import|subir|upload|reagend|etiqueta|solicitud|imprim|login|logout)/i;
+/* DEV-99: api() lee primero del almacén local por usuario (mc-datos.js, como MineCore) y revalida por detrás; las escrituras van directo
+   al servidor y, si salen bien, todo lo guardado se revalida YA (el stock después de un guardado siempre se pide fresco). */
+/* DEV-99: lecturas (para el almacén local). Además de las de «Ver como», las listas/resúmenes/pendientes que solo leen. Una lectura
+   nunca cuenta como guardado (antes «tk_preasociadas» o «aprobaciones_pendientes» caían en API_ESCRIBE por el nombre). */
+const API_LEE_EXTRA = /(_lista|_list|_historial|_resumen|_meta|_pendientes|_preasociadas|_alertas|_tabla|_kpi|_get|_personas|_catalogo)$|^notif_mias$|^mb_facturas_borrador$|^staff_home$|^home$/;
+function sunsuEsLectura(accion) { const a = String(accion || ""); return lecturaEnVista(a) || API_LEE_EXTRA.test(a); }
+window.sunsuEsLectura = sunsuEsLectura;
+function hoyYmd() { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+/* DEV-99: semillas de precarga [acción, cuerpo, módulo requerido, "admin"|"staff"]; los cuerpos son EXACTAMENTE los que piden las pantallas. */
+Object.defineProperty(window, "SUNSU_SEMILLAS", { configurable: true, get() {
+  const hoy = hoyYmd();
+  return [
+    ["tk_historial", { desde: "", hasta: "", cosm: "", q: "", est: "", seg: "", offset: 0, limit: 50 }, "tickets"],
+    ["tk_ediciones_pendientes", {}, "tickets", "admin"], ["tk_preasociadas", {}, "tickets"], ["migo_borradores_lista", {}, "tickets"],
+    ["mb_facturas_borrador", {}, "tickets"], ["getSolicitudes", {}], ["notif_mias", {}],
+    ["staff_home", { periodo: "hoy" }, null, "staff"],
+    ["cl_list", {}, "clientes"], ["mcprod_list", {}, "productos"], ["prod_list", {}, "inventario", "admin"],
+    ["rcp_lista", {}, "recepciones"], ["cmpb_lista", {}, "compras"], ["cns_meta", {}, "compras", "admin"],
+    ["gcb_lista", { q: "*", estado: "vigentes", offset: 0, limit: 50 }, "gift_cards"], ["pq_lista", { q: "*", estado: "todos", offset: 0, limit: 50 }, "paquetes"],
+    ["cj_resumen", { desde: hoy, hasta: hoy }, "caja"], ["pg_lista", { desde: hoy, hasta: hoy }, "caja"],
+    ["getDashboard", { periodo: "hoy" }, null, "admin"], ["aprobaciones_pendientes", {}, null, "admin"], ["voucher_alertas", {}, null, "admin"],
+    ["cf_list", { mios: true }], ["getProveedoresTabla", {}, "proveedores", "admin"], ["cf_list", {}, "conteos", "admin"],
+  ];
+} });
 async function api(accion, body = {}) {
-  if (API_ESCRIBE.test(String(accion))) window.__escrituraT = Date.now();
+  const D = window.SunsuDatos;
+  if (D && !state.vista && D.cacheable(accion, body)) return D.leerOPedir(accion, body, apiRed);
+  const escribe = (typeof STOCK_MUEVE !== "undefined" && STOCK_MUEVE.has(String(accion))) || (!sunsuEsLectura(accion) && API_ESCRIBE.test(String(accion)));
+  if (escribe) window.__escrituraT = Date.now();
+  const r = await apiRed(accion, body);
+  if (escribe && D && r && !r.error) D.trasEscritura(apiRed);
+  return r;
+}
+async function apiRed(accion, body = {}) {
   const solPrueba = !!state.vista && accion === "solicitud_crear" && !!state.vistaPrueba;
   if (state.vista && accion !== "ver_como" && !lecturaEnVista(accion) && !solPrueba) {
     if (accion === "solicitud_crear") return { error: "Estás viendo como " + (state.vista.name || "otra persona") + ". Es una vista de solo lectura. Activa «Simular solicitudes» en la barra de arriba para enviar solicitudes que no cambian nada." };
@@ -2662,6 +2700,8 @@ function sunsuCacheLimpiar() {
     localStorage.removeItem("sunsu.cache.cuenta");
   } catch {}
   try { if (window.MCAgenda && window.MCAgenda.limpiar) window.MCAgenda.limpiar(); } catch {}
+  try { if (window.SunsuDatos) window.SunsuDatos.limpiar(); } catch {}
+  try { for (let i = sessionStorage.length - 1; i >= 0; i--) { const k = sessionStorage.key(i); if (k && k.indexOf("sunsu.tkcache.") === 0) sessionStorage.removeItem(k); } } catch {}
 }
 window.sunsuCacheLimpiar = sunsuCacheLimpiar;
 function swrKey(accion, body) {
@@ -2686,7 +2726,7 @@ function swrSet(accion, body, d) {
   if (!k) return;
   try { localStorage.setItem(k, JSON.stringify({ t: Date.now(), d })); } catch {}
 }
-/* DEV-96: caché de la ÚLTIMA pantalla pintada por ruta (HTML). Al volver a una pantalla se ve al instante (sin esqueleto ni «Cargando…»)
+/* DEV-96: caché de la ÚLTIMA pantalla pintada por ruta (HTML). Al volver a una pantalla se ve al instante (sin esqueleto ni «»)
    y la versión fresca la reemplaza por detrás; si es idéntica no se repinta (sin parpadeo). Memoria siempre; localStorage solo para
    pantallas de operación diaria (nunca nómina, accesos, usuarios, costos). Abrir un ticket NO pasa por aquí. */
 const RC_MAX_ENTRADA = 300000;
@@ -2749,7 +2789,8 @@ window.sunsuSwrGet = swrGet;
 window.sunsuSwrSet = swrSet;
 
 function htmlEsqueleto() {
-  return `<div class="sk" aria-hidden="true"><div class="sk-line w"></div><div class="sk-kpis"><div class="sk-kpi"></div><div class="sk-kpi"></div><div class="sk-kpi"></div></div><div class="sk-card"></div><div class="sk-card"></div><div class="sk-card"></div><div class="sk-card"></div></div>`;
+  // DEV-99: nunca más bloques grises de carga; el almacén local pinta la pantalla al instante.
+  return `<div class="sk-vacio" aria-hidden="true"></div>`;
 }
 
 function applySession(data) {
@@ -3971,6 +4012,56 @@ async function montarSunsu(tab) {
 /* DEV-96: precarga en segundo plano en cuanto abre la app y cada vez que vuelve al foco (máx. 1 vez cada 30 s): la Agenda de hoy / mañana /
    pasado mañana queda lista antes de que la persona toque la pantalla. Además el generador de QR (solo para etiquetas) se baja cuando la
    app está ociosa en vez de bloquear el arranque (el lector ZXing ya se cargaba solo al abrir la cámara). */
+/* DEV-99: lecturas de las pantallas principales que se precargan aunque la persona todavía no las haya abierto en este teléfono
+   (después se suman solas las que usa). Solo las de módulos a los que tiene acceso; el servidor igual valida cada una. */
+function semillasPrecarga() {
+  const L = [];
+  const si = (mod) => acceso(mod) !== "no";
+  const adm = !!state.admin;
+  for (const x of (window.SUNSU_SEMILLAS || [])) {
+    if (!x || !x[0]) continue;
+    if (x[2] && !si(x[2])) continue;
+    if (x[3] === "admin" && !adm) continue;
+    if (x[3] === "staff" && adm) continue;
+    L.push([x[0], x[1] || {}]);
+  }
+  return L;
+}
+/* DEV-99: si llegan datos distintos a los que se ven, la pantalla se vuelve a pintar sola (nunca mientras se escribe o hay un diálogo). */
+let _redibT = 0, _redibN = 0;
+function hayEdicionAbierta() {
+  const app = document.getElementById("app");
+  if (!app) return true;
+  const a = document.activeElement;
+  if (a && app.contains(a) && window.SunsuTeclado && window.SunsuTeclado.editable(a)) return true;
+  const ins = app.querySelectorAll("input,textarea,select");
+  for (const el of ins) {
+    if (el.type === "checkbox" || el.type === "radio") { if (el.checked !== el.defaultChecked) return true; }
+    else if (el.tagName === "SELECT") { for (const o of el.options) if (o.selected !== o.defaultSelected && !(o.index === 0 && !Array.from(el.options).some((z) => z.defaultSelected))) return true; }
+    else if (el.type !== "hidden" && el.type !== "file" && el.type !== "button" && el.type !== "submit" && el.value !== el.defaultValue) return true;
+  }
+  for (const el of Array.from(document.body.children)) {
+    if (el.id === "app" || /^(SCRIPT|STYLE|LINK|TEMPLATE)$/.test(el.tagName)) continue;
+    try { const cs = getComputedStyle(el); if (cs.position === "fixed" && cs.display !== "none" && cs.visibility !== "hidden" && el.offsetHeight > window.innerHeight * 0.4) return true; } catch {}
+  }
+  return false;
+}
+function programarRedibujo() {
+  clearTimeout(_redibT);
+  _redibT = setTimeout(redibujarSuave, 200);
+}
+async function redibujarSuave() {
+  const h = location.hash;
+  if (/tickets\/t\/|#\/doc\/|conteos\/hacer|#\/s\//.test(h) || !state.token) return;
+  if (hayEdicionAbierta()) { if (++_redibN <= 8) _redibT = setTimeout(redibujarSuave, 2500); return; }
+  _redibN = 0;
+  const y = window.scrollY || 0;
+  try { if (window.SunsuListaPos) { const k = window.SunsuListaPos.keyFromHash(h); if (k) window.SunsuListaPos.save(k); } } catch {}
+  window.__redibujoSuave = true;
+  try { await draw(); } catch {} finally { window.__redibujoSuave = false; }
+  if (location.hash === h) { try { window.scrollTo(0, y); } catch {} }
+}
+if (window.SunsuDatos) window.SunsuDatos.alCambiar(programarRedibujo);
 function precargarApp() {
   if (!state.token || !state.user || previewOn() || state.vista) return;
   const idle = window.requestIdleCallback ? (f) => window.requestIdleCallback(f, { timeout: 4000 }) : (f) => setTimeout(f, 800);
@@ -3978,6 +4069,7 @@ function precargarApp() {
     try {
       if (acceso("agenda") !== "no" && window.MCAgenda && window.MCAgenda.precargar) void window.MCAgenda.precargar();
     } catch {}
+    try { if (window.SunsuDatos) void window.SunsuDatos.calentar(apiRed, semillasPrecarga()); } catch {}
     if (!window._qrLazy && typeof window.qrcode !== "function") {
       window._qrLazy = true;
       const sc = document.createElement("script");
@@ -3992,7 +4084,7 @@ if (!window._precargaFoco) {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") precargarApp(); });
   window.addEventListener("focus", () => precargarApp());
 }
-/* DEV-96: «Cargando…» en cualquier pantalla, lista o selector. Cuando algo del DOM pinta un bloque de carga (spinner o «Cargando…») dentro de
+/* DEV-96: «» en cualquier pantalla, lista o selector. Cuando algo del DOM pinta un bloque de carga (spinner o «») dentro de
    un contenedor, se cambia ya mismo por la ÚLTIMA versión terminada de ese mismo contenedor (misma cuenta, misma ruta, mismo texto de carga)
    y queda sin clics hasta que llega la fresca, que la reemplaza sola. No toca nada si no hay versión guardada (primera vez), ni la ruta de abrir
    tickets. La caché es por usuario (cuentaCache) y se borra al cerrar sesión. */
@@ -4161,6 +4253,7 @@ async function draw() {
     }
     state.passOk = true;
   }
+  if (window.SunsuDatos) { await window.SunsuDatos.hidratar(); window.SunsuDatos.nuevaRuta(); }
   await asegurarLugares();
   const route = parseRoute();
   if (rutaRetiradaAProductos(route)) {
@@ -6225,7 +6318,7 @@ async function renderAsistencia() {
   // TK166 (Emilia t763u): botones de marca y el estado de hoy ARRIBA de todo, antes del calendario.
   const trabajadoHoy = (cal && cal.bloques && cal.bloques.hoy && cal.bloques.hoy.total && cal.bloques.hoy.total.texto) || "0 min";
   const botones = !state.admin || hoy.empleada ? htmlBotonesAsis(hoy.marcajes || []) : `<p class="note">Esta cuenta de admin no tiene ficha de empleada. La marca de entrada queda en Personal solo cuando la persona está en RR.HH.</p>`;
-  const tablero = state.admin ? `<div class="card asis-tablero" id="asis-tablero"><div class="card-title">Equipo hoy <span class="note" data-tab-hora></span></div><div data-tab-lista><p class="note">Cargando…</p></div><div id="asis-tablero-editor"></div></div>` : "";
+  const tablero = state.admin ? `<div class="card asis-tablero" id="asis-tablero"><div class="card-title">Equipo hoy <span class="note" data-tab-hora></span></div><div data-tab-lista><p class="note"></p></div><div id="asis-tablero-editor"></div></div>` : "";
   return tablero + sel + `
     <div class="card asis-hoy-top">
       ${botones}
@@ -6766,7 +6859,7 @@ function wireMarcasAdmin(cont, onCambio, fechaIni, abierto) {
   if (fechaIni) selF.value = fechaIni;
   const ts = (hora) => selF.value + "T" + String(hora).slice(0, 5) + ":00-05:00";
   const cargar = async () => {
-    box.innerHTML = `<p class="note">Cargando…</p>`;
+    box.innerHTML = `<p class="note"></p>`;
     const data = await api("asis_marcas_admin", { nombre, fecha: selF.value });
     if (data.error) { box.innerHTML = `<p class="err">${esc(data.error)}</p>`; return; }
     box.innerHTML = htmlMarcasAdminDia(data);
@@ -7396,7 +7489,7 @@ async function abrirVerComo() {
   const lista = document.getElementById("vista-lista");
   if (!sheet || !lista) return;
   sheet.hidden = false;
-  lista.innerHTML = `<p class="note">Cargando el equipo…</p>`;
+  lista.innerHTML = `<p class="note"></p>`;
   const data = await api("getUsuarios");
   const users = Array.isArray(data) ? data : (data && data.users) || (data && data.items) || [];
   const yo = state.user && state.user.id;
@@ -7893,7 +7986,7 @@ async function abrirCliente(key) {
   } else {
     document.querySelectorAll("#lista [data-cli]").forEach((tr) => tr.classList.toggle("on", tr.getAttribute("data-cli") === key));
   }
-  body.innerHTML = `<p class="note">Cargando…</p>`;
+  body.innerHTML = `<p class="note"></p>`;
   const data = await api("cliente_detalle", { key });
   if (data.error) { body.innerHTML = fail(data); return; }
   const c = data.cliente || {};
@@ -8302,7 +8395,7 @@ async function cargarComisiones() {
   const box = document.getElementById("com-tabla");
   const persona = (document.getElementById("com-persona") || {}).value || "";
   const ciclo = (document.getElementById("com-ciclo") || {}).value || "";
-  if (box) box.innerHTML = '<div class="loading"><div class="spinner"></div>Cargando comisiones...</div>';
+  if (box) box.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
   try {
     const data = await api("getComisionesTabla", { persona, desde: ciclo, hasta: ciclo });
     if (data.error) {
@@ -9204,7 +9297,7 @@ function bindMisSolicitudes(main) {
       box.hidden = true; box.setAttribute("data-on", "0"); histBtn.textContent = "Ver historial"; return;
     }
     histBtn.disabled = true;
-    box.innerHTML = `<p class="note">Cargando historial…</p>`;
+    box.innerHTML = `<p class="note"></p>`;
     box.hidden = false;
     const h = await api("getSolicitudes", { historial: true }).catch(() => null);
     const items = (h && h.items) || [];
@@ -9579,7 +9672,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-12-DEV99-CUADRE"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-12-DEV99-SINCARGA"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -9774,12 +9867,13 @@ function mostrarNuevaVersion() { if (window.SunsuUpdate) window.SunsuUpdate.pint
 function revisarVersionServidor() { if (window.SunsuUpdate) window.SunsuUpdate.revisarVersionServidor(); }
 window.SunsuUpdate.init();
 </script>
+<script src="mc-datos.js?v=20261212dev99sc"></script>
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261204etq"></script>
 <script src="descuento_justif.js?v=20261211dev89"></script>
-<script src="beta-screens.js?v=20261212dev99"></script>
-<script src="mc-rol.js?v=20261126rolmod"></script>
-<script src="beta-inline.js?v=20261202soldet"></script>
+<script src="beta-screens.js?v=20261212dev99sc"></script>
+<script src="mc-rol.js?v=20261212dev99sc"></script>
+<script src="beta-inline.js?v=20261212dev99sc"></script>
 <script src="mc-productos.js?v=20261207bod1"></script>
 <script src="mc-etiquetas.js?v=20261204etq3"></script>
 <script src="mc-nav.js?v=20261207bod1"></script>
@@ -9789,31 +9883,31 @@ window.SunsuUpdate.init();
 <script src="mc-transferencias.js?v=20261120tk179"></script>
 <script src="mc-ajustes.js?v=20261120tk179"></script>
 <script src="mc-wa.js?v=20261124tk217"></script>
-<script src="mc-tickets.js?v=20261212hfa"></script>
-<script src="mc-maestro.js?v=20261120tk186"></script>
+<script src="mc-tickets.js?v=20261212dev99sc"></script>
+<script src="mc-maestro.js?v=20261212dev99sc"></script>
 <script src="mc-empleados.js?v=20261120tk179"></script>
 <script src="mc-edit.js?v=20261120tk179"></script>
 <script src="mc-paquetes.js?v=20261120tk179"></script>
 <script src="mc-aperturas.js?v=20261120tk179"></script>
 <script src="mc-acceso.js?v=20261120tk179"></script>
-<script src="mc-barras.js?v=20261204etq"></script>
-<script src="mc-caja.js?v=20261128pagado"></script>
+<script src="mc-barras.js?v=20261212dev99sc"></script>
+<script src="mc-caja.js?v=20261212dev99sc"></script>
 <script src="mc-giftcards.js?v=20261128gcval"></script>
 <script src="mc-multas.js?v=20261125dev37"></script>
-<script src="mc-clientes.js?v=20261212hfa"></script>
+<script src="mc-clientes.js?v=20261212dev99sc"></script>
 <script src="mc-clientes-dup.js?v=20261120tk179"></script>
 <script src="mc-docpdf.js?v=20261120tk179"></script>
 <script src="mc-compras.js?v=20261212hfa"></script>
-<script src="mc-consignacion.js?v=20261212dev90"></script>
-<script src="mc-proveedores.js?v=20261120tk179"></script>
+<script src="mc-consignacion.js?v=20261212dev99sc"></script>
+<script src="mc-proveedores.js?v=20261212dev99sc"></script>
 <script src="mc-recepciones.js?v=20261212hfa"></script>
 <script src="mc-movil.js?v=20261120tk179"></script>
-<script src="mc-promociones.js?v=20261120tk179"></script>
+<script src="mc-promociones.js?v=20261212dev99sc"></script>
 <script src="mc-agenda.js?v=20261212instant"></script>
 <script src="mc-staff-home.js?v=20261126tk226"></script>
 <script src="mc-aviso-tarde.js?v=20261126tk226"></script>
-<script src="mc-borradores.js?v=20261120tk179"></script>
-<script src="mc-portal.js?v=20261120tk179"></script>
+<script src="mc-borradores.js?v=20261212dev99sc"></script>
+<script src="mc-portal.js?v=20261212dev99sc"></script>
 <script src="mc-portal-admin.js?v=20261120tk179"></script><script>
 try {
   var _sunsuDraw = draw();

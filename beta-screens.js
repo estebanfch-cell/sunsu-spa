@@ -4434,7 +4434,7 @@ function renderGCDigitales(){
     +'<div style="font-size:0.88rem;font-weight:800;color:var(--navy)">📜 GC Digitales</div>'
     +'<button onclick="showTab(\'buscar-gc\')" style="padding:5px 11px;background:white;color:var(--navy);border:1.5px solid var(--navy);border-radius:9px;font-size:0.65rem;font-weight:700;cursor:pointer">← Volver</button>'
     +'</div>'
-    +'<div class="loading"><div class="spinner"></div>Cargando historial...</div>';
+    +'<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getGCDigitales')
     .then(function(r){return r.json();})
     .then(function(d){
@@ -5374,7 +5374,7 @@ function renderSeguimiento(c, seccion){
 function renderSegAntiguas(c){
   c.innerHTML='<div style="font-size:0.88rem;font-weight:800;color:var(--navy);margin-bottom:12px">📞 Seguimiento de Clientas</div>'
     +_segToggleHTML()
-    +'<div class="loading"><div class="spinner"></div>Cargando sistema antiguo...<br><span style="font-size:0.62rem;color:var(--gray)">La primera vez importa el archivo del Drive (±1 min)</span></div>';
+    +'<div class="loading"><div class="spinner"></div><br><span style="font-size:0.62rem;color:var(--gray)">La primera vez importa el archivo del Drive (±1 min)</span></div>';
   fetch(APPS_SCRIPT_URL+'?action=getClientasAntiguas&_t='+Date.now())
     .then(function(r){return r.json();})
     .then(function(d){
@@ -5735,7 +5735,7 @@ function _pdfTarjetaPaquete(x, fondo, cbTP){
 function renderSegPaquetes(c){
   c.innerHTML='<div style="font-size:0.88rem;font-weight:800;color:var(--navy);margin-bottom:12px">📞 Seguimiento de Clientas</div>'
     +_segToggleHTML()
-    +'<div class="loading"><div class="spinner"></div>Cargando paquetes...</div>';
+    +'<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getSeguimientoPaquetes&_t='+Date.now())
   .then(function(r){return r.json();})
   .then(function(d){
@@ -5873,7 +5873,7 @@ function _renderSeguimientoFacial(c){
   if(!esPermitido){toast('Sin acceso','#B86B6B');return;}
   c.innerHTML='<div style="font-size:0.88rem;font-weight:800;color:var(--navy);margin-bottom:12px">📞 Seguimiento de Clientas</div>'
     +_segToggleHTML()
-    +'<div class="loading"><div class="spinner"></div>Cargando seguimiento...</div>';
+    +'<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getSeguimiento')
     .then(function(r){return r.text();})
     .then(function(txt){
@@ -6235,7 +6235,7 @@ function resultadoSeguimiento(tkRow, cedula, nombre, apellido, tipo){
 // ══════ CONTROL COMISIÓN RECEPCIÓN (Alejandra) ══════
 function renderRecepcion(c){
   c.innerHTML='<div style="font-size:0.88rem;font-weight:800;color:var(--navy);margin-bottom:12px">📅 Control de Agenda</div>'
-    +'<div class="loading"><div class="spinner"></div>Cargando control...</div>';
+    +'<div class="loading"><div class="spinner"></div></div>';
   var esc = (typeof _histEsc==='function') ? _histEsc : function(v){ return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); };
   (typeof api==='function' ? api('getComisionRecepcion') : Promise.reject(new Error('API no disponible'))).then(function(d){
       if(!d || d.error){c.innerHTML='<div class="card" style="color:var(--red)">❌ '+esc((d&&d.error)||'No se pudo cargar')+'</div>';return;}
@@ -6285,7 +6285,7 @@ function renderRecepcion(c){
 }
 
 function renderDashCosm(c){
-  c.innerHTML='<div class="loading"><div class="spinner"></div>Cargando tu avance...</div>';
+  c.innerHTML='<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getDashCosm&cosmetologa='+encodeURIComponent(CU.name))
     .then(function(r){return r.json();})
     .then(function(data){
@@ -6701,7 +6701,7 @@ function renderHistorial(c){
   window._tkServer=true;
   var q0={desde:'',hasta:'',cosm:'',q:(window._histBusqueda||'').trim()};
   var pintar=function(){ if(isAdmin) mostrarHistorialAdmin(c,'','',''); else mostrarHistorialStaff(c,'',''); };
-  /* TK156 (Emilia t688u): stale-while-revalidate. Si hay lista guardada se pinta al instante (sin «Cargando historial…»)
+  /* TK156 (Emilia t688u): stale-while-revalidate. Si hay lista guardada se pinta al instante (sin «»)
      y se refresca en segundo plano; solo se vuelve a pintar si cambió algo, conservando el scroll. */
   var firma0=_tkCacheAplicar(q0);
   if(firma0){
@@ -6718,7 +6718,7 @@ function renderHistorial(c){
     _histAutoRefresh();
     return;
   }
-  c.innerHTML='<div class="loading"><div class="spinner"></div>Cargando historial...</div>';
+  c.innerHTML='<div class="loading"><div class="spinner"></div></div>';
   _tkPedir(q0, false).then(function(ok){
     if(!ok){
       c.innerHTML='<div class="card" style="text-align:center;color:var(--red)">⚠️ No se pudo cargar la lista<br><br>'
@@ -6786,7 +6786,7 @@ function _tkPrecalentar(){
   if(typeof api!=='function') return;
   var q={desde:'',hasta:'',cosm:'',q:''}, f=_tkF();
   /* DEV-80: la lista ya trae las líneas de cada ticket: se indexan en cuanto llegan (no solo al abrir la pestaña Tickets)
-     y se precalientan los primeros detalles, así abrir un ticket nunca muestra «Cargando líneas…». */
+     y se precalientan los primeros detalles, así abrir un ticket nunca muestra «». */
   var hit=_tkCacheLeer(q);
   if(hit){ _tkIndexarLineas(hit.items); return; }
   Promise.resolve(api('tk_historial',{desde:'',hasta:'',cosm:'',q:'',est:f.est||'',seg:f.seg||'',offset:0,limit:50})).then(function(r){ if(r&&r.ok){ _tkCacheGuardar(q,r); _tkIndexarLineas(r.items); } }).catch(function(){});
@@ -6859,7 +6859,7 @@ function _tkPedir(q, mas){
     return true;
   }).catch(function(){ window._tkCargandoLista=false; return false; });
 }
-function _tkMas(btn){ if(btn){btn.disabled=true;btn.textContent='Cargando…';} _tkPedir(window._tkQ||{}, true).then(function(){ _histActualizarRes(!!window._histEsStaff, true); }); }
+function _tkMas(btn){ if(btn){btn.disabled=true;btn.style.opacity='.6';} _tkPedir(window._tkQ||{}, true).then(function(){ _histActualizarRes(!!window._histEsStaff, true); }); }
 function _tkReagendadas(items){
   var rows=items.filter(function(it){return it.led&&!it.led.g&&it.tkRow!=null&&it.tkRow!=='';}).map(function(it){return it.tkRow;});
   if(!rows.length) return;
@@ -6899,7 +6899,7 @@ function _histAutoRefresh(){
 }
 function renderBuscar(c){
   if(!_histData){
-    c.innerHTML='<div class="loading"><div class="spinner"></div>Cargando datos...</div>';
+    c.innerHTML='<div class="loading"><div class="spinner"></div></div>';
     fetch(APPS_SCRIPT_URL+'?action=getHistorial')
       .then(function(r){return r.json();})
       .then(function(data){
@@ -7841,7 +7841,7 @@ function _tkEstados(t){
 var _TK_LEDS=[['p','Pagado','Por cobrar'],['r','Reporte enviado','Reporte no enviado'],['g','Reagendada: tiene próxima cita','Sin próxima cita en Acuity']];
 function _tkLedsHTML(t){
   var L=_tkLedOf(t);
-  if(!L) return '<td class="tk-leds" title="Cargando estados…">'+_TK_LEDS.map(function(){return '<span class="tk-led q"></span>';}).join('')+'</td>';
+  if(!L) return '<td class="tk-leds" title="">'+_TK_LEDS.map(function(){return '<span class="tk-led q"></span>';}).join('')+'</td>';
   return '<td class="tk-leds">'+_TK_LEDS.map(function(x){var on=!!L[x[0]];return '<span class="tk-led '+(on?'on':'off')+'" title="'+(on?x[1]:x[2])+(x[0]==='g'&&L.ret?' · regreso '+_histFechaFmt(L.ret):'')+'"></span>';}).join('')+(L.pr?'<span class="tk-reag" title="Por reagendar: regreso '+_histFechaFmt(L.ret)+'">↻</span>':'')+'</td>';
 }
 function _tkCargarLeds(forzar){
@@ -8334,7 +8334,7 @@ function _pmCalcRender(){
     +'</div>';
 }
 function renderPromos(c){
-  c.innerHTML='<div class="loading"><div class="spinner"></div>Cargando promos...</div>';
+  c.innerHTML='<div class="loading"><div class="spinner"></div></div>';
   window._pmV2={mech:'%',cods:[]};
   Promise.all([
     fetch(APPS_SCRIPT_URL+'?action=getPromos&token='+encodeURIComponent(window._token||'')+'&_t='+Date.now()).then(function(r){return r.json();}),
@@ -8566,7 +8566,7 @@ function dashMes(k){
 function dashDetalle(tipo,k,titulo){
   var d=window._dashData||{}, ov=document.createElement('div');
   var cerrar=function(){ ov.remove(); };
-  ov.className='dsh-ov'; ov.innerHTML='<div class="dsh-ovb"><div class="dsh-head"><b style="color:var(--navy-d)">'+_dE(titulo||'Detalle')+'</b><button type="button" class="dsh-x" title="Cerrar">×</button></div><div class="dsh-ovc"><div class="loading"><div class="spinner"></div>Cargando…</div></div></div>';
+  ov.className='dsh-ov'; ov.innerHTML='<div class="dsh-ovb"><div class="dsh-head"><b style="color:var(--navy-d)">'+_dE(titulo||'Detalle')+'</b><button type="button" class="dsh-x" title="Cerrar">×</button></div><div class="dsh-ovc"><div class="loading"><div class="spinner"></div></div></div></div>';
   ov.onclick=function(ev){ if(ev.target===ov||ev.target.closest('.dsh-x')) cerrar(); };
   document.body.appendChild(ov);
   var q='&tipo='+encodeURIComponent(tipo)+'&k='+encodeURIComponent(k||'')+'&desde='+encodeURIComponent(d.desde||'')+'&hasta='+encodeURIComponent(d.hasta||'');
@@ -8828,7 +8828,7 @@ function renderInicioLegacy(c){
   .catch(function(){ c.innerHTML='<div style="padding:20px;color:#B86B6B;font-weight:700">Sin conexión — desliza para recargar</div>'; });
 }
 function renderDashAdmin(c){
-  c.innerHTML='<div class="loading"><div class="spinner"></div>Cargando comisiones...</div>';
+  c.innerHTML='<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getReporteAdmin')
     .then(function(r){return r.text();})
     .then(function(txt){
@@ -8914,7 +8914,7 @@ function _kpiMoney(v){ return '$'+Math.round(v).toLocaleString('en-US'); }
 function renderKPIsHistorico(c){
   c.innerHTML='<div style="font-size:0.88rem;font-weight:800;color:var(--navy);margin-bottom:12px">📈 KPIs y Dashboard</div>'
     +_kpiToggle('hist')
-    +'<div class="loading"><div class="spinner"></div>Cargando histórico...</div>';
+    +'<div class="loading"><div class="spinner"></div></div>';
   if(window._kpiHistData){_pintarKPIsHist(c);return;}
   fetch(APPS_SCRIPT_URL+'?action=getKPIsHistoricos')
     .then(function(r){return r.json();})
@@ -9364,7 +9364,7 @@ function _kpiCard(val,label,bg,fg){
 // ══════ HISTORIAL DE COMISIONES ══════
 function renderHistorialComisiones(c, isAdmin){
   c.innerHTML='<div style="font-size:0.88rem;font-weight:800;color:var(--navy);margin-bottom:12px">📋 Historial de Comisiones</div>'
-    +'<div class="loading"><div class="spinner"></div>Cargando períodos...</div>';
+    +'<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getHistorialComisiones')
     .then(function(r){return r.text();})
     .then(function(txt){
@@ -9398,7 +9398,7 @@ function verPeriodoComision(btn){
   var nombre=btn.getAttribute('data-nombre');
   var isAdmin=btn.getAttribute('data-isadmin')==='true';
   var c=document.getElementById('content');
-  c.innerHTML='<div class="loading"><div class="spinner"></div>Cargando '+nombre+'...</div>';
+  c.innerHTML='<div class="loading"></div>';
   fetch(APPS_SCRIPT_URL+'?action=getPeriodoComision&nombre='+encodeURIComponent(nombre))
     .then(function(r){return r.text();})
     .then(function(txt){
@@ -9461,7 +9461,7 @@ function verPeriodoComision(btn){
 
 // ══════ ADMIN PANEL ══════
 function renderAdmin(c){
-  c.innerHTML='<div class="card"><div class="card-title">⚙ Gestión de usuarios</div><div class="loading"><div class="spinner"></div>Cargando usuarios...</div></div>';
+  c.innerHTML='<div class="card"><div class="card-title">⚙ Gestión de usuarios</div><div class="loading"><div class="spinner"></div></div></div>';
   // Lista COMPLETA desde el servidor (con claves) — solo responde al admin_master
   fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},
     body:JSON.stringify({accion:'usuariosFull', token:window._token||''})})
@@ -10288,7 +10288,7 @@ function verCitas(c,o,forzar){
     +'<div style="font-size:0.7rem;color:var(--gray);text-transform:capitalize">'+dl+'</div>'
     +'<button onclick="verCitas(document.getElementById(\'content\'),'+o+',true)" style="background:var(--blue-l);color:var(--blue);border:1.5px solid var(--blue);padding:4px 10px;border-radius:8px;font-size:0.68rem;font-weight:700;cursor:pointer">🔄 Actualizar</button>'
     +'</div>';
-  c.innerHTML=nav+'<div id="cb" style="padding:0 14px 14px"><div style="text-align:center;padding:30px;color:var(--gray)"><div style="font-size:1.5rem;margin-bottom:8px">⏳</div>Cargando citas...</div></div>';
+  c.innerHTML=nav+'<div id="cb" style="padding:0 14px 14px"><div style="text-align:center;padding:30px;color:var(--gray)"></div></div>';
 
   var body=function(){return document.getElementById('cb');};
 
@@ -10380,7 +10380,7 @@ function renderCabina(c,fresh){
   };
   var cachedCb=fresh?null:_swrLee('cabina');
   if(cachedCb) aplicarCb(cachedCb);
-  else c.innerHTML='<div class="loading"><div class="spinner"></div>Cargando cabina...</div>';
+  else c.innerHTML='<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getCabina&_t='+Date.now())
   .then(function(r){return r.json();})
   .then(function(d){
@@ -12450,7 +12450,7 @@ function _cabActGuardar(row,codigo,btn){
 // Todas ven las fichas; el TELEFONO llega solo si el servidor lo autoriza por rol
 // (cosmetologas: nunca viaja). Editar: solo admins, validado en el servidor.
 function renderRegistroCliente(c){
-  c.innerHTML='<div class="loading"><div class="spinner"></div>Cargando clientas...</div>';
+  c.innerHTML='<div class="loading"><div class="spinner"></div></div>';
   var tok=window._token||'';
   fetch(APPS_SCRIPT_URL+'?action=getRegistroClientes&token='+encodeURIComponent(tok)+'&_t='+Date.now())
   .then(function(r){return r.json();})
@@ -13194,7 +13194,7 @@ function verMovimientosSku(sku, nombre){
 // ══════ HISTORIAL DE INVENTARIOS FÍSICOS (con re-cruce) ══════
 function renderInvFisicoHist(c){
   c.innerHTML='<div style="font-size:0.88rem;font-weight:800;color:var(--navy);margin-bottom:12px">📜 Historial de inventarios físicos</div>'
-    +'<div class="loading"><div class="spinner"></div>Cargando...</div>';
+    +'<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getInvFisicoSesiones')
   .then(function(r){return r.json();})
   .then(function(d){
@@ -13280,7 +13280,7 @@ function renderInvFisicoDetalle(id){
 // ══════ INVENTARIO ══════
 function renderInventario(c){
   c.innerHTML='<div style="font-size:0.88rem;font-weight:800;color:var(--navy);margin-bottom:12px">📊 Inventario</div>'
-    +'<div class="loading"><div class="spinner"></div>Cargando inventario...</div>';
+    +'<div class="loading"><div class="spinner"></div></div>';
   // Fetch both inventory and catalog to filter by activo
   Promise.all([
     fetch(APPS_SCRIPT_URL+'?action=getInventario').then(function(r){return r.text();}),
@@ -13411,7 +13411,7 @@ function renderCatalogoAdmin(c){
   var adminCat=CU&&(CU.role==='admin'||CU.role==='admin_master'||CU.role==='super_admin');
   if(!(adminCat||(ixCat&&ixCat.pide()))){c.innerHTML='<div class="card">Solo administradores</div>';return;}
   c.innerHTML='<div style="font-size:0.88rem;font-weight:800;color:var(--navy);margin-bottom:12px">🏷️ Catálogo</div>'
-    +'<div class="loading"><div class="spinner"></div>Cargando catálogo...</div>';
+    +'<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getCatalogo&_t='+Date.now())
   .then(function(r){return r.json();})
   .then(function(items){
@@ -13925,7 +13925,7 @@ function enviarRegistroCliente(btn, forzar){
 function _verEnviosTarjetas(btn){
   var cont=document.getElementById('tj-envios'); if(!cont) return;
   if(cont.innerHTML){ cont.innerHTML=''; if(btn) btn.textContent='📚 Historial de envíos'; return; }
-  if(btn) btn.textContent='⏳ Cargando...';
+  if(btn) btn.style.opacity='.6';
   fetch(APPS_SCRIPT_URL+'?action=getEnviosTarjetas&_t='+Date.now())
   .then(function(r){return r.json();})
   .then(function(d){
@@ -13987,7 +13987,7 @@ function renderTarjetasPendientes(c){
     +'<div style="font-size:0.88rem;font-weight:800;color:var(--navy)">📤 Tarjetas de tratamiento</div>'
     +'<button onclick="_verEnviosTarjetas(this)" style="background:white;color:var(--navy);border:1.5px solid var(--navy);padding:6px 11px;border-radius:9px;font-size:0.64rem;font-weight:800;cursor:pointer">📚 Historial de envíos</button>'
     +'</div><div id="tj-envios"></div>'
-    +'<div class="loading"><div class="spinner"></div>Cargando tickets...</div>';
+    +'<div class="loading"><div class="spinner"></div></div>';
   // Solo Supabase y solo lo necesario (Emilia 17/11): tickets de hoy/ayer/antier y, de esas clientas,
   // sus fichas y paquetes. Antes bajaba todo el historial, todo el registro y todos los paquetes.
   _tarjCargar().then(function(rr){
@@ -14297,7 +14297,7 @@ function verHistorialEnvios(){
     +'<span style="color:#fff;font-weight:700">🕘 Historial de envíos</span>'
     +'<span onclick="document.getElementById(\'env-modal\').remove()" style="color:#fff;cursor:pointer;font-weight:800;padding:2px 8px">✕</span></div>'
     +'<div style="padding:12px"><input type="text" id="env-q" placeholder="🔍 Filtrar por clienta, cédula o teléfono..." oninput="clearTimeout(window._envQT);window._envQT=setTimeout(_pintarEnvios,250)" style="width:100%;padding:9px;border:1.5px solid #ECEEF4;border-radius:10px;font-size:0.76rem;font-family:inherit;outline:none;box-sizing:border-box"></div>'
-    +'<div id="env-lista" style="overflow-y:auto;flex:1;padding:0 12px 12px"><div class="loading"><div class="spinner"></div>Cargando envíos...</div></div>'
+    +'<div id="env-lista" style="overflow-y:auto;flex:1;padding:0 12px 12px"><div class="loading"><div class="spinner"></div></div></div>'
     +'</div>';
   fetch(APPS_SCRIPT_URL+'?action=getHistorialEnvios&_t='+Date.now())
   .then(function(r){return r.json();})
@@ -14754,7 +14754,7 @@ function renderProveedores(c){
   if (c) c.innerHTML = '<p class="note">Abre Proveedores desde el menú.</p>';
   return;
   c.innerHTML='<div style="font-size:0.88rem;font-weight:800;color:var(--navy);margin-bottom:12px">🏭 Proveedores</div>'
-    +'<div class="loading"><div class="spinner"></div>Cargando...</div>';
+    +'<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getProveedoresApp')
   .then(function(r){return r.json();})
   .then(function(d){
@@ -14838,7 +14838,7 @@ function eliminarProveedor(i){
 // ══════ NUEVA ORDEN DE COMPRA (borrador editable → generar → PDF) ══════
 function renderNuevaOC(c){
   c.innerHTML='<div style="font-size:0.88rem;font-weight:800;color:var(--navy);margin-bottom:12px">🛒 Nueva orden de compra</div>'
-    +'<div class="loading"><div class="spinner"></div>Cargando proveedores...</div>';
+    +'<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getProveedoresApp')
   .then(function(r){return r.json();})
   .then(function(d){
@@ -15358,7 +15358,7 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
 }
 function renderEntradas(c){
   c.innerHTML='<div style="font-size:0.88rem;font-weight:800;color:var(--navy);margin-bottom:12px">📥 Entradas de Productos</div>'
-    +'<div class="loading"><div class="spinner"></div>Cargando órdenes...</div>';
+    +'<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getEntradas')
     .then(function(r){return r.text();})
     .then(function(txt2){
@@ -15820,7 +15820,7 @@ function renderHistorialOC(){
   var isAdmin=CU&&(CU.role==='admin'||CU.role==='admin_master'||CU.role==='super_admin');
   if(!isAdmin){toast('Solo administradores','#B86B6B');return;}
   c.innerHTML='<div style="font-size:0.88rem;font-weight:800;color:var(--navy);margin-bottom:12px">📜 Historial de Órdenes de Compra</div>'
-    +'<div class="loading"><div class="spinner"></div>Cargando historial...</div>';
+    +'<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getEntradasHistorial')
     .then(function(r){return r.text();})
     .then(function(txt){
@@ -16101,7 +16101,7 @@ function cargarTicketsDia(offset){
   if(ayerBtn) ayerBtn.style.color=offset===1?'white':'var(--navy)';
   var cont=document.getElementById('fac-tickets');
   if(!cont) return;
-  cont.innerHTML='<div class="loading"><div class="spinner"></div>Cargando tickets...</div>';
+  cont.innerHTML='<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getTicketsDia&offset='+offset)
     .then(function(r){return r.json();})
     .then(function(d){
@@ -16544,7 +16544,7 @@ function verTodasGC(filtro){
   filtro=filtro||window._gcFiltro||'vig';
   window._gcFiltro=filtro;
   _gcMarcarFiltro(filtro);
-  res.innerHTML='<div class="loading"><div class="spinner"></div>Cargando todas las gift cards...</div>';
+  res.innerHTML='<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=buscarGiftCards&q='+encodeURIComponent('*')+'&_t='+Date.now())
     .then(function(r){return r.json();})
     .then(function(d){
@@ -16837,7 +16837,7 @@ function guardarPaqUso(fila, idx, total){
 function _cargarTodosPaquetes(){
   var cont=document.getElementById('bpq-todos');
   if(!cont) return;
-  cont.innerHTML='<div class="loading"><div class="spinner"></div>Cargando todos los paquetes...</div>';
+  cont.innerHTML='<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getSeguimientoPaquetes&_t='+Date.now())
   .then(function(r){return r.json();})
   .then(function(d){
@@ -16960,7 +16960,7 @@ function paqDesplegar(fila, cedula){
   var box=document.getElementById('paq-exp-'+fila);
   if(!box) return;
   if(box.innerHTML){box.innerHTML='';return;}
-  box.innerHTML='<div class="loading" style="padding:10px"><div class="spinner"></div>Cargando paquete...</div>';
+  box.innerHTML='<div class="loading" style="padding:10px"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=buscarPaquetes&q='+encodeURIComponent(cedula)+'&_t='+Date.now())
   .then(function(r){return r.json();})
   .then(function(d){
@@ -17300,7 +17300,7 @@ function renderCajaChica(c,fresh){
   };
   var cachedCj=fresh?null:_swrLee('cajav2');
   if(cachedCj) aplicarCj(cachedCj);
-  else c.innerHTML='<div class="loading"><div class="spinner"></div>Cargando caja...</div>';
+  else c.innerHTML='<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getCajaV2&_t='+Date.now())
   .then(function(r){return r.json();})
   .then(function(d){
@@ -17320,7 +17320,7 @@ function renderCajaChica(c,fresh){
 function _propPanel(){
   var p=document.getElementById('prop-panel'); if(!p) return;
   if(p.innerHTML){ p.innerHTML=''; return; }
-  p.innerHTML='<div class="card" style="padding:12px;margin-bottom:10px;border:1.5px solid #B0578D"><div class="loading"><div class="spinner"></div>Cargando propinas...</div></div>';
+  p.innerHTML='<div class="card" style="padding:12px;margin-bottom:10px;border:1.5px solid #B0578D"><div class="loading"><div class="spinner"></div></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getPropinas&_t='+Date.now())
   .then(function(r){return r.json();})
   .then(function(d){ _propPintar(d); })
@@ -17542,7 +17542,7 @@ function _pintarCajaV2Movs(){
   cont.innerHTML=html;
 }
 function _renderCajaChicaVieja(c){
-  c.innerHTML='<div style="font-size:0.88rem;font-weight:800;color:var(--navy);margin-bottom:14px">💵 Caja Chica</div>'    +'<div id="caja-saldo-card" class="card" style="margin-bottom:12px;text-align:center;padding:18px">'    +'<div class="spinner" style="margin:0 auto 8px"></div><div style="font-size:0.75rem;color:var(--gray)">Cargando saldo...</div>'    +'</div>'    +'<div id="caja-forms"></div>'    +'<div id="caja-msg"></div>';
+  c.innerHTML='<div style="font-size:0.88rem;font-weight:800;color:var(--navy);margin-bottom:14px">💵 Caja Chica</div>'    +'<div id="caja-saldo-card" class="card" style="margin-bottom:12px;text-align:center;padding:18px">'    +'<div class="spinner" style="margin:0 auto 8px"></div><div style="font-size:0.75rem;color:var(--gray)"></div>'    +'</div>'    +'<div id="caja-forms"></div>'    +'<div id="caja-msg"></div>';
 
   _cajaCargarSaldo();
   _cajaRenderForms();
@@ -17579,7 +17579,7 @@ function _cajaRenderForms(){
     // ── SINCRONIZAR EFECTIVO ──
     +'<div class="card" style="margin-bottom:12px">'    +'<div class="card-title" style="color:var(--green)">🔄 Sincronizar Efectivo</div>'    +'<div style="font-size:0.73rem;color:var(--gray);margin-bottom:12px">Actualiza los ingresos en efectivo del día desde los tickets ya registrados.</div>'    +'<button onclick="_cajaSincronizar()" style="width:100%;padding:12px;background:var(--green);color:white;border:none;border-radius:12px;font-size:0.86rem;font-weight:700;cursor:pointer">🔄 Sincronizar efectivo ahora</button>'    +((CU&&(CU.role==='admin'||CU.role==='admin_master'||CU.role==='super_admin'))?'<button onclick="_cajaAjusteEntrada()" style="width:100%;margin-top:7px;padding:9px;background:white;color:var(--navy);border:1.5px solid var(--cream-d);border-radius:10px;font-size:0.7rem;font-weight:800;cursor:pointer">⚖️ Ajuste de entrada (cuadrar con conteo físico)</button>':'')    +'</div>'
     // ── MOVIMIENTOS HOY ──
-    +'<div class="card" style="margin-bottom:12px">'    +'<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">'    +'<div class="card-title" style="margin-bottom:0">📋 Movimientos de hoy</div>'    +'<button onclick="_cajaCargarMovimientos()" style="background:var(--blue-l);color:var(--blue);border:1.5px solid var(--blue);padding:4px 10px;border-radius:8px;font-size:0.68rem;font-weight:700;cursor:pointer">🔄</button>'    +'</div>'    +'<div id="caja-movs"><div class="loading"><div class="spinner"></div>Cargando...</div></div>'    +'</div>';
+    +'<div class="card" style="margin-bottom:12px">'    +'<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">'    +'<div class="card-title" style="margin-bottom:0">📋 Movimientos de hoy</div>'    +'<button onclick="_cajaCargarMovimientos()" style="background:var(--blue-l);color:var(--blue);border:1.5px solid var(--blue);padding:4px 10px;border-radius:8px;font-size:0.68rem;font-weight:700;cursor:pointer">🔄</button>'    +'</div>'    +'<div id="caja-movs"><div class="loading"><div class="spinner"></div></div></div>'    +'</div>';
 }
 
 function _cajaMsg(txt, ok){
@@ -17686,7 +17686,7 @@ function _cajaSetLoadingBtn(id,on,txt){
 function _cajaCargarMovimientos(){
   var el=document.getElementById('caja-movs');
   if(!el) return;
-  el.innerHTML='<div class="loading"><div class="spinner"></div>Cargando...</div>';
+  el.innerHTML='<div class="loading"><div class="spinner"></div></div>';
   fetch(APPS_SCRIPT_URL+'?action=getCajaMovimientos&_t='+Date.now())
     .then(function(r){return r.json();})
     .then(function(d){
@@ -17734,7 +17734,7 @@ async function renderRoles(c) {
     '<h2 style="font-size:16px;font-weight:600;margin-bottom:16px">📄 Roles de Pago</h2>' +
     '<div id="roles-loading" style="text-align:center;color:#888;padding:40px">' +
       '<div style="font-size:24px;margin-bottom:8px">⏳</div>' +
-      'Cargando historial...' +
+      '' +
     '</div>' +
     '<div id="roles-content" style="display:none"></div>' +
   '</div>';
@@ -18529,7 +18529,7 @@ async function renderPermisos(c) {
       '<h2 style="font-size:16px;font-weight:600;margin:0">🏖️ Permisos</h2>' +
       (!isAdmin ? '<button onclick="abrirSolicitudPermiso()" style="background:#3D5A7A;color:#fff;border:none;border-radius:8px;padding:8px 16px;font-size:13px;cursor:pointer;font-weight:600">+ Solicitar Permiso</button>' : '') +
     '</div>' +
-    '<div id="permisos-loading" style="text-align:center;color:#888;padding:40px">⏳ Cargando...</div>' +
+    '<div id="permisos-loading" style="text-align:center;color:#888;padding:40px"></div>' +
     '<div id="permisos-content" style="display:none"></div>' +
     '</div>';
 
@@ -18861,7 +18861,7 @@ function _beQueryUrl(f){
 function renderBitacora(c){
   if(!window._beFiltro) window._beFiltro={desde:'',hasta:'',usuario:'',item:'',estado:''};
   if(!window._beDraft) _beDraftReset();
-  c.innerHTML='<div class="loading"><div class="spinner"></div>Cargando bitácora...</div>';
+  c.innerHTML='<div class="loading"><div class="spinner"></div></div>';
   window._beData=null;
   _beCargar();
 }
@@ -19558,7 +19558,7 @@ function renderCotizaciones(c){
     +'<div id="cot-vista-lista" style="display:none">'
     +'<div class="card"><div class="card-title">Cotizaciones guardadas</div>'
     +'<div class="field" style="margin-bottom:0"><label>Buscar</label><input id="cot-hist-q" type="text" placeholder="Cliente o número COT-0001" oninput="_cotHistInput(this.value)"></div></div>'
-    +'<div id="cot-hist"><div class="card" style="text-align:center;color:var(--gray)">Cargando...</div></div>'
+    +'<div id="cot-hist"><div class="card" style="text-align:center;color:var(--gray)"></div></div>'
     +'</div></div>';
   _cotVista(S.vista||'nueva');
   _cotPintarCats();

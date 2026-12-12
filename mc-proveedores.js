@@ -180,6 +180,6 @@
     };
   }
   window.MCProveedores = {
-    montar: function (el, p) { if (!el || !p) return; css(); if (!K.p || K.p.fila !== p.fila) { K.tab = "productos"; K.fh = ""; } K.p = p; el.innerHTML = '<p class="note">Cargando ficha…</p>'; cargar(el); },
+    montar: function (el, p) { if (!el || !p) return; css(); if (!K.p || K.p.fila !== p.fila) { K.tab = "productos"; K.fh = ""; } K.p = p; el.innerHTML = '<p class="note"></p>'; cargar(el); },
   };
 })();

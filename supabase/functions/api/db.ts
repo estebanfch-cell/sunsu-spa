@@ -124,21 +124,51 @@ export class SupabaseDb implements Db {
     const rows = await pr;
     return structuredClone(rows);
   }
+  /* DEV-99 (Emilia 12/12/2026, «la app es lenta»): antes las páginas de 1000 filas se pedían UNA DETRÁS DE OTRA (asistencia_marcajes
+     = 9 viajes seguidos, app_archivos = 36). Ahora la primera página trae el total (count=exact) y el resto se pide EN PARALELO. */
   private async allRed(table: string): Promise<Row[]> {
-    const out: Row[] = [];
     const page = 1000;
-    for (let from = 0; ; from += page) {
+    const pedir = async (from: number, contar: boolean) => {
       this.llamadas++;
       const res = await this.fetchImpl(`${this.url}/rest/v1/${encodeURIComponent(table)}?select=*`, {
-        headers: this.headers({ Range: `${from}-${from + page - 1}`, Prefer: "count=none" }),
+        headers: this.headers({ Range: `${from}-${from + page - 1}`, Prefer: contar ? "count=exact" : "count=none" }),
       });
-      if (!res.ok) throw new Error(`${table} ${res.status} ${await res.text()}`);
-      const rows = await res.json();
+      if (!res.ok && res.status !== 416) throw new Error(`${table} ${res.status} ${await res.text()}`);
+      const rows = res.status === 416 ? [] : await res.json();
       if (!Array.isArray(rows)) throw new Error(`${table} no es una lista`);
-      out.push(...rows);
-      if (rows.length < page) break;
+      const cr = (res.headers && typeof res.headers.get === "function" && res.headers.get("content-range")) || "";
+      const tot = Number(String(cr).split("/")[1]);
+      return { rows: rows as Row[], total: Number.isFinite(tot) ? tot : null };
+    };
+    const first = await pedir(0, true);
+    const out: Row[] = [...first.rows];
+    if (first.rows.length < page) return out;
+    if (first.total != null && first.total > page) {
+      const froms: number[] = [];
+      for (let f = page; f < first.total; f += page) froms.push(f);
+      const resto = await Promise.all(froms.map((f) => pedir(f, false)));
+      for (const r of resto) out.push(...r.rows);
+      // Si mientras tanto entraron filas nuevas, se siguen pidiendo en orden (igual que antes).
+      let from = page + froms.length * page, last = resto.length ? resto[resto.length - 1].rows.length : page;
+      while (last === page) { const r = await pedir(from, false); out.push(...r.rows); last = r.rows.length; from += page; }
+      return out;
+    }
+    // Sin total (fakes de tests): igual que antes, página por página.
+    for (let from = page; ; from += page) {
+      const r = await pedir(from, false);
+      out.push(...r.rows);
+      if (r.rows.length < page) break;
     }
     return out;
+  }
+  /** DEV-99: UN archivo por id (antes se bajaba app_archivos ENTERA, 35 000 filas con base64, para buscar uno). */
+  async archivo(id: string): Promise<Row | null> {
+    if (!id) return null;
+    this.llamadas++;
+    const res = await this.fetchImpl(`${this.url}/rest/v1/app_archivos?select=*&id=eq.${encodeURIComponent(id)}&limit=1`, { headers: this.headers({ Prefer: "count=none" }) });
+    if (!res.ok) throw new Error(`app_archivos ${res.status} ${await res.text()}`);
+    const rows = await res.json();
+    return Array.isArray(rows) && rows.length ? rows[0] as Row : null;
   }
   async consultar(table: string, q: Consulta): Promise<Resultado> {
     // Sin límite: PostgREST corta en 1000 filas (max-rows), así que se pide por bloques hasta el final.
@@ -207,4 +237,12 @@ export class SupabaseDb implements Db {
     if (!text) return null;
     return JSON.parse(text);
   }
+}
+
+/** DEV-99: busca un archivo por id sin bajar la tabla completa (los fakes de los tests no tienen archivo(): usan all()). */
+export async function archivoPorId(db: { all(t: string): Promise<Row[]>; archivo?: (id: string) => Promise<Row | null> }, id: string): Promise<Row | null> {
+  const k = String(id ?? "");
+  if (!k) return null;
+  if (typeof db.archivo === "function") { try { return await db.archivo(k); } catch { return null; } }
+  try { return (await db.all("app_archivos")).find((r) => String(r.id ?? "") === k) || null; } catch { return null; }
 }

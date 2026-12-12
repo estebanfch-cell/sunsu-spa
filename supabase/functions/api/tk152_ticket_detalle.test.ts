@@ -63,7 +63,9 @@ describe("TK152 precarga de líneas: tk_historial + cache, sin «Cargando línea
     assert.match(tk, /function cacheLineasLista/);
     assert.match(tk, /function lineasCacheDe/);
     assert.match(tk, /lineas: lineasCacheDe\(clave\) \|\| t\.lineas \|\| \[\]/);
-    assert.match(tk, /if \(!K\.L\.length\) return[\s\S]*?Cargando líneas/);
+    // DEV-99: nunca «Cargando líneas…»; mientras hidrata, bloque vacío
+    assert.match(tk, /if \(!K\.L\.length\) return[\s\S]*?hidratando\) \? "" : "Sin líneas\."/);
+    assert.doesNotMatch(tk, /Cargando líneas…"/);
     // hidratar no tapa con Cargando detalle si ya hay líneas
     assert.match(tk, /hidratando && !\(K\.L && K\.L\.length\) \? '<p class="mctk-load"/);
     // cache se actualiza al guardar la vista

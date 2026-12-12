@@ -1,6 +1,7 @@
 // Personal › Empleados: ficha por persona, afiliación IESS, descuentos manuales, documentos (admin) y OC de servicios.
 // No se consulta el portal del IESS.
 
+import { archivoPorId } from "./db.ts";
 import { extend } from "./handlers.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { actorOf, nextSheet } from "./lib.ts";
@@ -352,8 +353,7 @@ extend("emp_doc_url", "any", async (p, ctx, ses) => {
   const doc = (await ctx.db.all("beta_empleado_docs").catch(() => [] as Row[])).find((d) => s(d.id) === s(p.id));
   if (!doc) return { error: "Documento no encontrado." };
   if (!s(doc.archivo_id)) return { error: "Este documento no tiene archivo." };
-  const rows = await ctx.db.all("app_archivos").catch(() => [] as Row[]);
-  const a = rows.find((x) => s(x.id) === s(doc.archivo_id));
+  const a = await archivoPorId(ctx.db, s(doc.archivo_id));
   if (!a) return { error: "El archivo ya no está." };
   return { ok: true, nombre: s(doc.nombre), mime: s(a.mime) || s(doc.mime) || "application/octet-stream", data_b64: s(a.data_b64), descargar: p.descargar === true || p.descargar === "1" };
 });

@@ -145,7 +145,8 @@ describe("TK156 Tickets instantáneo (stale-while-revalidate)", () => {
   });
   it("renderHistorial pinta la caché sin «Cargando historial…» y refresca en segundo plano", () => {
     const r = screens.slice(screens.indexOf("function renderHistorial(c){"), screens.indexOf("var _TK_CACHE_MEM={};"));
-    assert.ok(r.indexOf("var firma0=_tkCacheAplicar(q0);") < r.indexOf("Cargando historial..."));
+    assert.ok(r.indexOf("var firma0=_tkCacheAplicar(q0);") >= 0);
+    assert.equal(r.indexOf("Cargando historial"), -1); // DEV-99: nunca «Cargando historial…»
     assert.match(r, /if\(_tkFirma\(window\._histData\)===firma0\) return;/);
     assert.match(screens, /if\(!mas&&!off\) _tkCacheGuardar\(q,r\);/);
     assert.match(html, /window\._tkPrecalentar\(\); \} catch \(eP\) \{\} \}, 300\);/);
@@ -156,8 +157,8 @@ describe("TK156 Tickets instantáneo (stale-while-revalidate)", () => {
 
 describe("TK156 versión", () => {
   it("caché y motor en TK156", () => {
-assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-12-DEV99-CUADRE"/);
-    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-12-DEV99-CUADRE"/);
+assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-12-DEV99-SINCARGA"/);
+    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-12-DEV99-SINCARGA"/);
     assert.match(file("supabase/functions/api/sunsu_version.ts"), /sunsu-engine-2026-11-19-TK157/);
   });
 });

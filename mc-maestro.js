@@ -164,7 +164,7 @@
     try { detail = m.renderDetail ? await m.renderDetail(route) : ""; }
     catch (e) { detail = '<p class="err">' + esc((e && e.message) || e) + "</p>"; }
     var has = m.hasItems ? m.hasItems() : !!((m.items && m.items()) || []).length;
-    var list = has ? listRowsHTML(name, sel) : '<div class="ss-md-empty">Cargando lista…</div>';
+    var list = has ? listRowsHTML(name, sel) : '<div class="ss-md-empty"></div>';
     return shellHTML(name, list, detail || "");
   }
 
@@ -188,7 +188,7 @@
     var pane = document.getElementById("ss-md-" + name + "-r");
     if (!m || !pane) return false;
     setTitle(title);
-    pane.innerHTML = '<p class="note">Cargando…</p>';
+    pane.innerHTML = '<p class="note"></p>';
     try { pane.innerHTML = m.renderDetail ? await m.renderDetail(route) : ""; }
     catch (e) { pane.innerHTML = '<p class="err">' + esc((e && e.message) || e) + "</p>"; }
     var main = document.getElementById("main") || pane.closest("#main, .main") || document;

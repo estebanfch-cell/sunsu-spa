@@ -187,7 +187,7 @@
     if (!P.cuenta) { var me = await papi("portal_me"); if (!me.ok) { localStorage.removeItem(TK); paintInicio(me.error === "Inicia sesión" ? "" : me.error); return; } P.cuenta = me.cuenta; }
     var cli = P.cuenta.tipo === "cliente";
     var tabs = cli ? TABS_C : TABS_P;
-    app().innerHTML = '<div class="pt-shell"><div class="pt-hd"><img src="assets/sunsu-logo-celeste.png" alt="Sunsu"><div style="text-align:right"><b>' + e((P.cuenta.nombre || "").split(" ")[0]) + "</b><br><small>" + e(cli ? (P.cuenta.codigo || "Clienta") : ("Proveedor " + (P.cuenta.proveedor || ""))) + '</small></div></div><div id="pt-body"><p class="pt-muted">Cargando…</p></div></div>' +
+    app().innerHTML = '<div class="pt-shell"><div class="pt-hd"><img src="assets/sunsu-logo-celeste.png" alt="Sunsu"><div style="text-align:right"><b>' + e((P.cuenta.nombre || "").split(" ")[0]) + "</b><br><small>" + e(cli ? (P.cuenta.codigo || "Clienta") : ("Proveedor " + (P.cuenta.proveedor || ""))) + '</small></div></div><div id="pt-body"><p class="pt-muted"></p></div></div>' +
       '<nav class="pt-tabs">' + tabs.map(function (t) { return '<button type="button" data-tab="' + t[0] + '" class="' + (P.tab === t[0] ? "on" : "") + '"><span>' + t[1] + "</span>" + t[2] + "</button>"; }).join("") + "</nav>";
     document.querySelectorAll("[data-tab]").forEach(function (b) { b.onclick = function () { P.tab = b.dataset.tab; paint(); }; });
     if (!P.data) { var d = await papi(cli ? "portal_cliente" : "portal_proveedor"); if (!d.ok) { $("pt-body").innerHTML = '<div class="pt-card"><p class="err">' + e(d.error || "No se pudo cargar") + "</p></div>"; if (d.auth_error) paintInicio(); return; } P.data = d; }

@@ -2,6 +2,7 @@
 // recepción que postea stock, ticket = orden de venta. La regla de uso
 // (cabina / venta / ambos) se prueba aquí y la repite el trigger en 0009.
 
+import { archivoPorId } from "./db.ts";
 import { enPrueba, MemoryDb, type Db } from "./db.ts";
 import { ecuadorParts, elegirNumeroOv, facialSku, n, prodCol, round2, s, siguienteTestDoc, skuCode, type Row } from "./domain.ts";
 import { CORTE_ERP } from "./stock_corte.ts";
@@ -513,7 +514,7 @@ export async function runErp(op: string, body: Row, db: Db, actor: string, now =
     let foto_data = "";
     const foto = s(p.foto_url);
     if (foto.startsWith("archivo:")) {
-      const arch = (await db.all("app_archivos")).find((r) => r.id === foto.slice("archivo:".length));
+      const arch = await archivoPorId(db, foto.slice("archivo:".length));
       if (arch && s(arch.data_b64)) foto_data = "data:" + (s(arch.mime) || "image/jpeg") + ";base64," + s(arch.data_b64);
     } else if (foto.startsWith("data:") || foto.startsWith("http")) foto_data = foto;
     return { ok: true, producto: { ...p, foto_data }, stock, kardex, mins };

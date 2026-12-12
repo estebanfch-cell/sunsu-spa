@@ -45,7 +45,7 @@
   }
   function cuerpo() {
     var d = K.d;
-    if (!d) return '<p class="mcfb-sub">Cargando…</p>';
+    if (!d) return '<p class="mcfb-sub"></p>';
     if (d.error) return '<p class="err">' + e(d.error) + "</p>";
     var it = (d.items || []).filter(function (b) {
       if (K.filtro === "pc" && b.listo) return false;
