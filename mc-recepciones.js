@@ -92,8 +92,8 @@
     var o = d.oc, todas = lineas || a.lineas || [];
     return { nombre: (numero || a.numero) + " " + o.numero, paginas: [{
       titulo: "Acta de entrega-recepción", numero: numero || a.numero, subt: "Orden " + o.numero,
-      info: [["Proveedor", o.proveedor || ""], ["Orden", o.numero], ["Fecha", fh(a.fecha)], ["Recibió", a.por || ""]],
-      tabla: { cols: [{ t: "SKU", w: 1.1 }, { t: "Producto", w: 3.4 }, { t: "Pedido", w: 0.9, al: "r" }, { t: "Recibido", w: 0.9, al: "r" }, { t: "No recibido", w: 1, al: "r" }, { t: "Bodega", w: 1.1 }], filas: todas.map(function (l) { return [l.sku, l.nombre, l.pedido, l.recibido, l.no_recibido || "", l.bodega || ""]; }) },
+      info: [["Proveedor", o.proveedor || ""], ["Orden", o.numero], ["Fecha", fh(a.fecha)], ["Recibió", a.por || ""]].concat(a.agrupadas && a.agrupadas.length > 1 ? [["Agrupa", a.agrupadas.join(", ")]] : []),
+      tabla: { cols: [{ t: "SKU", w: 1.1 }, { t: "Producto", w: 3.4 }, { t: "Pedido", w: 0.9, al: "r" }, { t: "Recibido", w: 0.9, al: "r" }, { t: "No recibido", w: 1, al: "r" }, { t: "Bodega", w: 1.1 }, { t: "Fecha / hora", w: 1.4 }, { t: "Recibió", w: 1.3 }], filas: todas.map(function (l) { return [l.sku, l.nombre, l.pedido, l.recibido, l.no_recibido || "", l.bodega || "", l.fecha ? fh(l.fecha) : fh(a.fecha), l.por || a.por || ""]; }) },
       notas: ["Sunsu Spa deja constancia de lo recibido en esta entrega. Lo marcado como «No recibido» no llegó y no se paga."],
       firmas: [{ label: "Recibe · Sunsu Spa", nombre: a.firmadoPor, img: a.firmaSunsu, fecha: a.firmadoAt ? fh(a.firmadoAt) : "" }, { label: "Entrega · " + (o.proveedor || "Proveedor"), nombre: a.firmaProveedorNombre, img: a.firmaProveedor, fecha: a.firmaProveedorAt ? fh(a.firmaProveedorAt) : "" }],
     }] };
@@ -146,8 +146,8 @@
     }).join("");
     var conActas = d.oc.tipo === "restock" && actasDe(d).length > 0;
     var recs = (d.recepciones || []).map(function (r) { return "<li><b>" + e(r.numero) + "</b> · " + e(fh(r.fecha)) + (r.por ? " · " + e(r.por) : "") + (r.anulada ? " · deshecha" : "") +
-      (conActas && Array.isArray(r.lineas) ? ' · <button type="button" class="btn ghost small" data-acta-pdf="' + e(r.id) + '">📄 PDF</button> <button type="button" class="btn ghost small" data-acta-share="' + e(r.id) + '">📤 Enviar</button>' : "") + "</li>"; }).join("");
-    var actaTodo = conActas ? '<div class="mcoc-acts" style="margin-top:8px"><button type="button" class="btn small" id="rc-acta-todo">📄 Acta completa (PDF)</button> <button type="button" class="btn small" id="rc-acta-enviar">📤 Enviar acta</button></div><p class="mcoc-sub" style="margin-top:4px">El acta se genera sola al recibir. Si recibiste producto por producto hay un acta por producto; «Acta completa» las junta en un solo PDF con todos los productos.</p>' : "";
+      (r.agrupadas && r.agrupadas.length > 1 ? ' <span class="mccf-sub">(agrupa ' + e(r.agrupadas.join(", ")) + ')</span>' : "") + (conActas && Array.isArray(r.lineas) ? ' · <button type="button" class="btn ghost small" data-acta-pdf="' + e(r.id) + '">📄 PDF</button> <button type="button" class="btn ghost small" data-acta-share="' + e(r.id) + '">📤 Enviar</button>' : "") + "</li>"; }).join("");
+    var actaTodo = conActas ? '<div class="mcoc-acts" style="margin-top:8px"><button type="button" class="btn small" id="rc-acta-todo">📄 Ver acta (PDF)</button> <button type="button" class="btn small" id="rc-acta-enviar">📤 Enviar acta</button></div><p class="mcoc-sub" style="margin-top:4px">Cada orden tiene una sola acta. Si recibes producto por producto, cada parte se suma a esa misma acta.</p>' : "";
     var marcados = Object.keys(K.sel).filter(function (k) { return K.sel[k].accion; }).length;
     return '<div class="mcoc-bar" style="display:flex;gap:6px;margin-bottom:10px"><button class="btn ghost small" type="button" data-go="#/m/recepciones">← Por recibir</button></div>' +
       '<div class="mccf-card"><div class="mcrc-top"><div><h1>' + e(o.numero) + '</h1><div class="mcrc-prov">' + e(o.proveedor || "—") + '</div><div class="mccf-sub">Fecha ' + e(f(o.fecha)) + (o.fecha_esperada ? " · esperada " + e(f(o.fecha_esperada)) : "") + "</div></div><div>" + pill(o.estado) + "</div></div></div>" +
@@ -274,7 +274,10 @@
     function una(id) { return A_.filter(function (a) { return a.id === id; })[0]; }
     main.querySelectorAll("[data-acta-pdf]").forEach(function (b) { b.onclick = function () { var a = una(b.getAttribute("data-acta-pdf")); if (a && window.MCDocPdf) window.MCDocPdf.ver(a.numero, specActaRst(d, a)); }; });
     main.querySelectorAll("[data-acta-share]").forEach(function (b) { b.onclick = function () { var a = una(b.getAttribute("data-acta-share")); if (a && window.MCDocPdf) compartirPdf(a.numero, specActaRst(d, a)); }; });
-    function completa() { var ult = A_[A_.length - 1]; return specActaRst(d, ult, lineasJuntas(A_), A_.length > 1 ? A_[0].numero + " a " + ult.numero : ult.numero); }
+    // DEV-93: una sola acta por orden. Si el servidor todavía devuelve varias (versión anterior), se muestran juntas con el número de la primera.
+    function completa() { var pri = A_[0]; var nums = []; A_.forEach(function (a) { (a.agrupadas && a.agrupadas.length ? a.agrupadas : [a.numero]).forEach(function (n) { if (nums.indexOf(n) < 0) nums.push(n); }); });
+      var todas = []; A_.forEach(function (a) { (a.lineas || []).forEach(function (l) { todas.push(l); }); });
+      return specActaRst(d, Object.assign({}, pri, { agrupadas: nums }), todas, pri.numero); }
     var bt = main.querySelector("#rc-acta-todo"); if (bt) bt.onclick = function () { if (window.MCDocPdf) window.MCDocPdf.ver("Acta " + d.oc.numero, completa()); };
     var be = main.querySelector("#rc-acta-enviar"); if (be) be.onclick = function () { if (window.MCDocPdf) compartirPdf("Acta " + d.oc.numero, completa()); };
   }

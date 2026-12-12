@@ -20,7 +20,7 @@ describe("DEV-95 · código", () => {
     assert.match(bs, /function leerOrientado\(file\)\{\s*return leerClasico\(file\)\.catch/);
   });
   it("convierte HEIC solo cuando hace falta, con heic2any local", () => {
-    assert.match(bs, /s\.src='vendor-heic2any\.js\?v=20261212fotos'/);
+    assert.match(bs, /s\.src='vendor-heic2any\.js\?v=20261212hfa'/);
     assert.ok(existsSync(new URL("vendor-heic2any.js", root)));
     assert.ok(existsSync(new URL("vendor-heic2any.LICENSE.txt", root)));
     assert.doesNotMatch(readFileSync(new URL("index.html", root), "utf8"), /vendor-heic2any/, "no se carga al abrir la app");
@@ -30,7 +30,7 @@ describe("DEV-95 · código", () => {
   });
   it("caché del sw y ?v= actualizados", () => {
     assert.match(readFileSync(new URL("sw.js", root), "utf8"), /const CACHE = "sunsu-2026-12-12-HIST-FOTOS-ACTA"/);
-    assert.match(readFileSync(new URL("index.html", root), "utf8"), /beta-screens\.js\?v=20261212fotos/);
+    assert.match(readFileSync(new URL("index.html", root), "utf8"), /beta-screens\.js\?v=20261212hfa/);
   });
 });
 

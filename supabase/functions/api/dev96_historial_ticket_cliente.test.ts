@@ -180,7 +180,7 @@ describe("DEV-96 caché PWA", () => {
     assert.match(readFileSync(new URL("sw.js", root), "utf8"), /const CACHE = "sunsu-2026-12-12-HIST-FOTOS-ACTA"/);
     const html = readFileSync(new URL("index.html", root), "utf8");
     assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-12-HIST-FOTOS-ACTA"/);
-    assert.match(html, /mc-tickets\.js\?v=20261212historial/);
-    assert.match(html, /mc-clientes\.js\?v=20261212historial/);
+    assert.match(html, /mc-tickets\.js\?v=20261212hfa/);
+    assert.match(html, /mc-clientes\.js\?v=20261212hfa/);
   });
 });

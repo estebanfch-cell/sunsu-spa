@@ -45,18 +45,16 @@ async function recibirPorProducto(db: MemoryDb) {
 }
 
 describe("DEV-92 enviar acta desde Recepciones", () => {
-  it("recibir producto por producto crea un acta por producto, y rcp_get devuelve las líneas de cada acta para el PDF", async () => {
+  it("recibir producto por producto crea un acta por producto, y rcp_get devuelve las líneas de cada acta para el PDF (DEV-93: una sola acta por orden)", async () => {
     const db = semilla();
     await recibirPorProducto(db);
     const d = await h(db, "rcp_get", { id: ID });
     assert.equal(d.ok, true, JSON.stringify(d));
-    assert.equal(d.recepciones.length, 3);
-    const nums = d.recepciones.map((a: any) => a.numero);
-    assert.deepEqual([...nums].sort(), nums, "ordenadas por fecha");
+    assert.equal(d.recepciones.length, 1, "DEV-93: una sola acta por orden");
     const tot: Record<string, number> = {};
     for (const a of d.recepciones) {
-      assert.equal(a.lineas.length, 1);
-      tot[a.lineas[0].sku] = (tot[a.lineas[0].sku] || 0) + a.lineas[0].recibido;
+      assert.equal(a.lineas.length, 3);
+      for (const l of a.lineas) tot[l.sku] = (tot[l.sku] || 0) + l.recibido;
       assert.ok(a.por);
     }
     assert.deepEqual(tot, { "AS-002": 7, "AS-006": 2, "AS-010": 3 });
@@ -75,7 +73,7 @@ describe("DEV-92 enviar acta desde Recepciones", () => {
     const la = await h(db, "rcp_lista", {}, "adm");
     assert.ok(la.recibidas.some((o: any) => o.id === ID));
     const d = await h(db, "rcp_get", { id: ID });
-    assert.equal(d.oc.estado, "Recibida"); assert.equal(d.recepciones.length, 3);
+    assert.equal(d.oc.estado, "Recibida"); assert.equal(d.recepciones.length, 1);
     await h(db, "rcp_get", { id: ID }); await h(db, "rcp_lista");
     assert.equal((db.tables.get("erp_movimientos") || []).length, movs);
     assert.equal((db.tables.get("beta_actas") || []).length, actas);

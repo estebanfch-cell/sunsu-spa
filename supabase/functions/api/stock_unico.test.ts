@@ -71,6 +71,6 @@ describe("Recepciones: lo que se recibe siempre entra", () => {
     const sw = (file("sw.js").match(/const CACHE = "([^"]+)"/) || [])[1];
     const html = (file("index.html").match(/window\.SUNSU_CACHE = "([^"]+)"/) || [])[1];
     assert.equal(html, sw);
-    assert.match(file("index.html"), /mc-recepciones\.js\?v=20261212dev92/);
+    assert.match(file("index.html"), /mc-recepciones\.js\?v=20261212hfa/);
   });
 });

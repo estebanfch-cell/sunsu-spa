@@ -108,7 +108,7 @@ describe("bodega CONSIGNACION (TK27)", () => {
     assert.ok(!(await h(db, "rcp_lista")).items.some((i: Record<string, unknown>) => i.id === "rst:" + r.id));
     // la OC de consignación del periodo, creada después, muestra el acta del restock
     const oc = await h(db, "cns_crear_oc", { proveedor_id: "p1", anio: 2026, mes: 11, quincena: 1 });
-    assert.equal((await h(db, "cmpb_get", { id: oc.id })).oc.actas.length, 2);
+    assert.equal((await h(db, "cmpb_get", { id: oc.id })).oc.actas.length, 1); // DEV-93: una sola acta por orden (antes eran 2: recibido + no recibido)
   });
   it("una OC normal de un producto en consignación entra a Venta con dueño consignación (DEV-74b)", async () => {
     const db = semilla27();

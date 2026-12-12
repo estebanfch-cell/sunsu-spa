@@ -21855,7 +21855,7 @@ window._tkPintarDiffEdicion=_tkPintarDiffEdicion;
     if(heicPromesa) return heicPromesa;
     heicPromesa=new Promise(function(res,rej){
       var s=document.createElement('script');
-      s.src='vendor-heic2any.js?v=20261212fotos'; s.async=true;
+      s.src='vendor-heic2any.js?v=20261212hfa'; s.async=true;
       s.onload=function(){ if(typeof window.heic2any==='function') res(window.heic2any); else { heicPromesa=null; rej(new Error('heic2any no cargó')); } };
       s.onerror=function(){ heicPromesa=null; rej(new Error('No se pudo cargar el conversor HEIC')); };
       document.head.appendChild(s);
