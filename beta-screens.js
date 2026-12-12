@@ -21770,8 +21770,15 @@ window._tkPintarDiffEdicion=_tkPintarDiffEdicion;
   }
   function aviso(msg,color){ try{ if(typeof toast==='function') toast(msg,color); }catch(e){} }
 
-  // Lee un File/Blob respetando la orientación EXIF (createImageBitmap from-image; respaldo: <img>).
-  function leerOrientado(file){
+  /* DEV-95 (Emi 12-dic-2026): Evelyn (Samsung) no podía subir fotos de la galería («❌ No se pudo leer una imagen»),
+     pero las capturas de pantalla sí. Chrome/Samsung Internet en Android no abren HEIC/HEIF («Fotos de alta eficiencia»).
+     Ahora: 1) el mismo camino de siempre (createImageBitmap from-image → <img>), así lo que ya funcionaba queda igual,
+     con la MISMA orientación (las fotos antes/después siguen boca abajo como salen de la cámara);
+     2) solo si ese camino falla: createImageBitmap sin opciones / <img> con FileReader (MIME vacío o raro);
+     3) si el archivo es HEIC/HEIF (por tipo, nombre o firma «ftyp»), se convierte a JPEG con heic2any, que se carga
+        solo cuando hace falta, y se lee igual que siempre; 4) si es una foto enorme que no cupo en memoria, se
+        reintenta decodificando ya reducida. Si nada funciona, el aviso dice por qué. */
+  function leerClasico(file){
     return new Promise(function(res,rej){
       var clasico=function(){
         var u=URL.createObjectURL(file), im=new Image();
@@ -21783,6 +21790,115 @@ window._tkPintarDiffEdicion=_tkPintarDiffEdicion;
         try{ createImageBitmap(file,{imageOrientation:'from-image'}).then(function(b){res(b);}).catch(clasico); }
         catch(e){ clasico(); }
       } else clasico();
+    });
+  }
+  function leerSinOpciones(file){
+    return new Promise(function(res,rej){
+      var porLector=function(){
+        try{
+          var fr=new FileReader();
+          fr.onload=function(){
+            var im=new Image();
+            im.onload=function(){ res(im); };
+            im.onerror=function(){ rej(new Error('No se pudo leer la imagen')); };
+            im.src=String(fr.result||'');
+          };
+          fr.onerror=function(){ rej(new Error('No se pudo leer el archivo')); };
+          fr.readAsDataURL(file);
+        }catch(e){ rej(e); }
+      };
+      if(window.createImageBitmap){
+        try{ createImageBitmap(file).then(function(b){res(b);}).catch(porLector); }
+        catch(e){ porLector(); }
+      } else porLector();
+    });
+  }
+  function leerReducido(file){
+    if(!window.createImageBitmap) return Promise.reject(new Error('sin createImageBitmap'));
+    var intentar=function(lado){
+      return createImageBitmap(file,{imageOrientation:'from-image',resizeWidth:lado,resizeQuality:'high'}).catch(function(){
+        return createImageBitmap(file,{resizeWidth:lado,resizeQuality:'high'});
+      });
+    };
+    return intentar(2200).catch(function(){ return intentar(1200); });
+  }
+  function cabecera(file){
+    try{
+      var trozo=file.slice(0,64);
+      if(trozo.arrayBuffer) return trozo.arrayBuffer().then(function(b){ return new Uint8Array(b); });
+      return new Promise(function(res){
+        var fr=new FileReader();
+        fr.onload=function(){ res(new Uint8Array(fr.result)); };
+        fr.onerror=function(){ res(new Uint8Array(0)); };
+        fr.readAsArrayBuffer(trozo);
+      });
+    }catch(e){ return Promise.resolve(new Uint8Array(0)); }
+  }
+  function tipoPorFirma(u){
+    var txt=function(a,b){ var s=''; for(var i=a;i<b&&i<u.length;i++) s+=String.fromCharCode(u[i]); return s; };
+    if(u.length>=3&&u[0]===0xFF&&u[1]===0xD8&&u[2]===0xFF) return 'jpeg';
+    if(u.length>=4&&u[0]===0x89&&u[1]===0x50&&u[2]===0x4E&&u[3]===0x47) return 'png';
+    if(txt(0,4)==='GIF8') return 'gif';
+    if(txt(0,4)==='RIFF'&&txt(8,12)==='WEBP') return 'webp';
+    if(txt(0,2)==='BM') return 'bmp';
+    if(txt(4,8)==='ftyp'){
+      var marcas=txt(8,12)+' '+txt(16,Math.min(u.length,64));
+      if(/avif|avis/.test(marcas)) return 'avif';
+      if(/heic|heix|hevc|hevx|heim|heis|hevm|hevs|mif1|msf1|miaf/.test(marcas)) return 'heic';
+      return 'otro';
+    }
+    return '';
+  }
+  var heicPromesa=null;
+  function cargarHeic2any(){
+    if(typeof window.heic2any==='function') return Promise.resolve(window.heic2any);
+    if(heicPromesa) return heicPromesa;
+    heicPromesa=new Promise(function(res,rej){
+      var s=document.createElement('script');
+      s.src='vendor-heic2any.js?v=20261212fotos'; s.async=true;
+      s.onload=function(){ if(typeof window.heic2any==='function') res(window.heic2any); else { heicPromesa=null; rej(new Error('heic2any no cargó')); } };
+      s.onerror=function(){ heicPromesa=null; rej(new Error('No se pudo cargar el conversor HEIC')); };
+      document.head.appendChild(s);
+    });
+    return heicPromesa;
+  }
+  function convertirHeic(file){
+    return cargarHeic2any().then(function(h){
+      return h({blob:file, toType:'image/jpeg', quality:0.92});
+    }).then(function(out){
+      var b=Array.isArray(out)?out[0]:out;
+      if(!b||!b.size) throw new Error('HEIC vacío');
+      return b;
+    });
+  }
+  function errorFoto(motivo,msg){ var e=new Error(msg); e.motivoFoto=motivo; e.mensajeFoto=msg; return e; }
+  // Lee un File/Blob respetando la orientación EXIF (createImageBitmap from-image; respaldo: <img>).
+  function leerOrientado(file){
+    return leerClasico(file).catch(function(){
+      if(!file||!file.size) throw errorFoto('vacio','❌ La foto llegó vacía. Si está solo en la nube (Google Fotos), descárgala primero al teléfono y vuelve a elegirla.');
+      return cabecera(file).then(function(u){
+        var firma=tipoPorFirma(u);
+        var tipo=String(file.type||'').toLowerCase(), nombre=String(file.name||'').toLowerCase();
+        var esHeic=firma==='heic'||/hei[cf]/.test(tipo)||/\.(heic|heif|hif)$/.test(nombre);
+        if(esHeic){
+          aviso('⏳ Convirtiendo foto HEIC…','var(--blue)');
+          return convertirHeic(file).then(function(jpg){
+            // El JPEG convertido ya trae aplicada la misma orientación que aplica el navegador al leer (from-image).
+            return leerClasico(jpg).catch(function(){ return leerSinOpciones(jpg); });
+          }).catch(function(e){
+            if(e&&e.motivoFoto) throw e;
+            throw errorFoto('heic','❌ Esta foto está en formato HEIC y no se pudo convertir. En el Samsung: Cámara → ⚙ → Formatos de imagen → desactiva «Fotos de alta eficiencia», o súbela como captura de pantalla.');
+          });
+        }
+        return leerSinOpciones(file).catch(function(){
+          return leerReducido(file).catch(function(){
+            if(firma==='avif') throw errorFoto('formato','❌ Este formato de imagen (AVIF) no se pudo abrir. Prueba con una captura de pantalla o guárdala como JPG.');
+            if(tipo && tipo.indexOf('image/')!==0 && !firma) throw errorFoto('formato','❌ El archivo elegido no es una imagen.');
+            if((file.size||0)>12*1024*1024) throw errorFoto('grande','❌ La foto es demasiado grande o pesada para abrirla en este teléfono. Prueba con una captura de pantalla o una versión más liviana.');
+            throw errorFoto('ilegible','❌ No se pudo leer una imagen'+(tipo?' ('+tipo+')':'')+'. Prueba de nuevo o súbela como captura de pantalla.');
+          });
+        });
+      });
     });
   }
   function cargarImg(src){
@@ -21867,7 +21983,7 @@ window._tkPintarDiffEdicion=_tkPintarDiffEdicion;
     for(var i=0;i<files.length;i++){
       var d;
       try{ d=await archivoADataUrl(files[i], (opts&&opts.max)||1100, (opts&&opts.calidad)||0.74); }
-      catch(e){ aviso('❌ No se pudo leer una imagen','#B86B6B'); continue; }
+      catch(e){ aviso((e&&e.mensajeFoto)||'❌ No se pudo leer una imagen','#B86B6B'); continue; }
       var o=Object.assign({},opts||{});
       if(files.length>1) o.titulo=(opts&&opts.titulo||'Revisa la foto')+' ('+(i+1)+'/'+files.length+')';
       var r=await preview(d,o);
