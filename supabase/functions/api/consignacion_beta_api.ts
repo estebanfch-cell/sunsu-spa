@@ -16,7 +16,7 @@ import { crearOc } from "./compras_beta_api.ts";
 import { siguienteAnual } from "./compras_beta.ts";
 import { BODEGA_CABINA, BODEGA_CASA, BODEGA_CONSIGNACION, BODEGA_VENTA, applyPlan, runErp, type Step } from "./erp.ts";
 import { PROP_CONSIG } from "./inventario_modelo.ts";
-import { crearActa } from "./actas_api.ts";
+import { agruparActasPorOrden, crearActa } from "./actas_api.ts";
 import { listaProductos } from "./productos_api.ts";
 import { consigEfectiva, duenoConsig, famsConsig } from "./consig_config.ts";
 import { cargarPreciosConsig, ocLegacyDelPeriodo } from "./consig_precios.ts";
@@ -346,9 +346,9 @@ export async function restockParaRecibir(ctx: Ctx, id: string, admin = false): P
       return { producto_id: s(l.producto_id), sku: skuCode(s(l.sku) || s(p?.sku)), codigoSunsu: codigoSunsuDe(s(p?.sku) || s(l.sku), s(p?.codigo_sunsu)), nombre: s(l.nombre) || s(p?.nombre), pedido: n(l.cantidad), recibido: n(l.recibido), no_recibido: n(l.no_recibido), pendiente: pendienteRst(l), lineas: [s(l.producto_id)], uso: "vendible", origen: "consignacion", deshacer: 0, bodega_id: BODEGA_VENTA, barras: barrasFabrica(p) };
     }),
     bodegas: cons ? [{ id: s(cons.id), codigo: s(cons.codigo), nombre: s(cons.nombre), tipo: s(cons.tipo) }] : [],
-    recepciones: actas.filter((a) => s(a.restock_id) === s(x.id)).sort((p1, p2) => s(p1.created_at).localeCompare(s(p2.created_at))).map((a) => ({ id: s(a.id), numero: s(a.numero), fecha: s(a.created_at), por: s(a.creado_por),
+    recepciones: agruparActasPorOrden(actas.filter((a) => s(a.restock_id) === s(x.id))).sort((p1, p2) => s(p1.created_at).localeCompare(s(p2.created_at))).map((a) => ({ id: s(a.id), numero: s(a.numero), fecha: s(a.created_at), por: s(a.creado_por),
       // DEV-92: datos para ver / compartir el acta desde Recepciones (el RST sin OC no tiene ficha de OC donde estaban los botones).
-      lineas: Array.isArray(a.lineas) ? a.lineas : [], firmaSunsu: s(a.firma_sunsu), firmadoPor: s(a.firmado_por), firmadoAt: s(a.firmado_at), firmaProveedor: s(a.firma_proveedor), firmaProveedorNombre: s(a.firma_proveedor_nombre), firmaProveedorAt: s(a.firma_proveedor_at) })),
+      lineas: Array.isArray(a.lineas) ? a.lineas : [], firmaSunsu: s(a.firma_sunsu), firmadoPor: s(a.firmado_por), firmadoAt: s(a.firmado_at), firmaProveedor: s(a.firma_proveedor), firmaProveedorNombre: s(a.firma_proveedor_nombre), firmaProveedorAt: s(a.firma_proveedor_at), agrupadas: Array.isArray(a.agrupadas) ? a.agrupadas : [] })),
   };
 }
 
