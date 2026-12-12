@@ -378,7 +378,7 @@ async function datosProveedor(ctx: Ctx, c: Row): Promise<Row> {
   const esBorr = (o: Row) => /borrador|pre-?orden|pre-?pedido/i.test(s(o.flujo) + " " + s(o.estado));
   const ordenes = ocs.filter((o) => !esBorr(o) && !/cancel/i.test(s(o.estado) + s(o.flujo))).map(vistaOc).sort((a, b) => b.fecha.localeCompare(a.fecha));
   const prepedidos = ocs.filter(esBorr).map(vistaOc).sort((a, b) => b.fecha.localeCompare(a.fecha));
-  const rst = (await todas(ctx, "beta_consig_restock")).filter((x) => s(x.proveedor_id) === pid && s(x.estado) !== "anulada").sort((a, b) => s(b.created_at).localeCompare(s(a.created_at)));
+  const rst = (await todas(ctx, "beta_consig_restock")).filter((x) => s(x.proveedor_id) === pid && s(x.estado) !== "anulada" && !(s(x.desde) && s(x.desde).slice(0, 10) === s(x.hasta).slice(0, 10) && !s(x.oc_id))).sort((a, b) => s(b.created_at).localeCompare(s(a.created_at)));
   const restock = rst[0] ? { numero: s(rst[0].numero), desde: s(rst[0].desde), hasta: s(rst[0].hasta), estado: s(rst[0].estado), fecha: s(rst[0].created_at).slice(0, 10),
     lineas: (Array.isArray(rst[0].lineas) ? rst[0].lineas as Row[] : []).map((l) => ({ sku: skuCode(s(l.sku)), nombre: s(l.nombre) || nomSku.get(skuCode(s(l.sku))) || s(l.sku), cantidad: n(l.cantidad ?? l.pedir ?? l.qty) })).filter((l) => l.cantidad > 0) } : null;
   const actas = (await todas(ctx, "beta_actas")).filter((a) => s(a.proveedor_id) === pid || ocIds.has(s(a.oc_id))).map((a) => ({ id: s(a.id), numero: s(a.numero), fecha: s(a.created_at).slice(0, 10), firmada: !!s(a.firmado_at), firmadaProveedor: !!s(a.firma_proveedor_at), pdf: !!s(a.storage_path), oc: ocs.find((o) => s(o.id) === s(a.oc_id))?.numero || "" }))

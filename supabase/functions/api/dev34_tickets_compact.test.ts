@@ -14,7 +14,7 @@ describe("DEV-34 lista de Tickets compacta (opción 1)", () => {
     const enSw = (sw.match(/const CACHE = "([^"]+)"/) || [])[1];
     const enHtml = (html.match(/window\.SUNSU_CACHE = "([^"]+)"/) || [])[1];
     assert.equal(enSw, enHtml);
-assert.equal(enSw, "sunsu-2026-12-11-DEV89-MOTIVO");
+assert.equal(enSw, "sunsu-2026-12-12-DEV90-ACTA");
     assert.match(html, /beta-screens\.js\?v=20261211dev89/);
     assert.match(html, /mc-tickets\.js\?v=20261126tk226/);
   });

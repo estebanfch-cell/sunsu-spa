@@ -9,7 +9,7 @@
   function f(ymd) { var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(ymd || ""); return m ? m[3] + "/" + m[2] + "/" + m[1] : (ymd || ""); }
   function num(v) { var x = Number(String(v == null ? "" : v).replace(",", ".")); return isFinite(x) ? x : 0; }
   function toast2(msg, bad) { if (typeof toast === "function") toast(msg, bad ? "var(--red, #c0392b)" : "var(--green)"); }
-  var K = { meta: null, prov: "", per: "", c: null, rq: {}, ci: null };
+  var K = { meta: null, prov: "", per: "", c: null, rq: {}, ci: null, ac: null };
   async function A(act, p) { var r = await api(act, p || {}); if (!r || r.error) throw new Error((r && r.error) || "No se pudo completar"); return r; }
   function per() { return (K.meta.periodos || []).find(function (x) { return x.clave === K.per; }) || {}; }
   function sel() {
@@ -90,7 +90,91 @@
       '<p class="mcoc-sub" style="margin-top:6px">La propuesta trae todo lo que hay en cada bodega; corrige o borra lo que no sea de consignación (por ejemplo lo que está abierto en cabina). Las ventas toman primero de Consignación y, si ahí no hay, de Venta.</p>' +
       '<p class="err" id="cn-ci-err"></p><div class="mcoc-acts"><button class="btn ghost small" type="button" id="cn-ci-cerrar">Cerrar</button><button class="btn small" type="button" id="cn-ci-ok">Pasar a Consignación</button></div></div>';
   }
-  function html() { return sel() + '<div id="cn-res">' + calcHtml() + "</div>"; }
+
+  // DEV-90 (Emilia 12/12/2026): acta de recepción SIN orden de pago. Crea un RST que aparece en 📥 Recepciones como cualquier otro
+  // (contar, confirmar, etiquetas); no crea OC ni pago. El stock sube solo cuando recepción confirma lo contado.
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+  function actaPdfSpec(prov, numero, fecha, nota, lineas) {
+    return { nombre: "Acta de recepción " + numero, paginas: [{ titulo: "Acta de recepción", numero: numero, subt: "Productos en consignación · sin orden de pago",
+      info: [["Proveedor", prov.nombre], ["RUC", prov.ruc || ""], ["Email", prov.email || ""], ["Teléfono", prov.telefono || ""], ["Fecha", f(fecha)], ["Referencia", nota || ""]],
+      tabla: { cols: [{ t: "#", w: 0.4 }, { t: "SKU", w: 1.2 }, { t: "Producto", w: 4 }, { t: "Cantidad", w: 1, al: "r" }], filas: (lineas || []).map(function (l, i) { return [i + 1, l.sku, l.nombre, l.cantidad]; }), vacio: "Sin productos" },
+      notas: ["Productos entregados en modalidad de consignación. Esta acta no genera orden de compra ni pago: solo registra lo recibido en bodega."],
+      firmas: [{ label: "Entrega" }, { label: "Recibe (Sunsu)" }] }] };
+  }
+  function actaHtml() {
+    var a = K.ac; if (!a) return '<div class="mccf-card"><div class="mcoc-top"><div><b>📥 Acta de recepción sin orden de pago</b><div class="mccf-sub">Para registrar productos que llegaron y que no van en una orden de pago de consignación (por ejemplo, un pedido anterior que llegó tarde).</div></div><div class="mcoc-pills"><button class="btn small" type="button" id="cn-acta-abrir">Nueva acta de recepción (sin orden de pago)</button></div></div></div>';
+    var M = K.meta, F = a.form;
+    var h = '<div class="mccf-card" id="cn-acta-box"><div class="mcoc-top"><div><b>📥 Nueva acta de recepción (sin orden de pago)</b><div class="mccf-sub">No crea orden de compra ni pago. Aparece en 📥 Recepciones para que recepción cuente, confirme e imprima las etiquetas; el stock sube cuando recepción confirma.</div></div><div class="mcoc-pills"><button class="btn ghost small" type="button" id="cn-acta-cerrar">Cerrar</button></div></div>' +
+      '<div class="mcoc-form" style="margin-top:8px"><div><label>Proveedor en consignación</label><select class="mcoc-in" id="cn-acta-prov"><option value="">Elige…</option>' + M.proveedores.map(function (p) { return '<option value="' + e(p.id) + '"' + (p.id === a.prov ? " selected" : "") + ">" + e(p.nombre) + " (" + e(p.familia) + "-)</option>"; }).join("") + "</select></div>" +
+      '<div><label>Referencia / nota (opcional)</label><input class="mcoc-in" id="cn-acta-nota" type="text" maxlength="300" placeholder="Ej.: pedido de OC-079 que llegó tarde" value="' + e(a.nota || "") + '"></div></div>';
+    if (a.res) {
+      h += '<div class="mccf-card" style="background:#eef8f0;margin-top:10px"><b>✅ ' + e(a.res.numero) + ' creada</b><div class="mccf-sub">Ya aparece en 📥 Recepciones. Recepción debe contar y confirmar; ahí mismo imprime las etiquetas.</div>' +
+        '<div class="mcoc-acts"><button class="btn small" type="button" id="cn-acta-pdf">📄 PDF / compartir</button> <a class="btn ghost small" href="#/m/recepciones">Ir a Recepciones →</a> <button class="btn ghost small" type="button" id="cn-acta-otra">Crear otra</button></div></div>';
+    } else if (!a.prov) h += '<p class="mccf-sub" style="margin-top:8px">Elige el proveedor para ver sus productos.</p>';
+    else if (!F) h += '<p class="mccf-sub" style="margin-top:8px">Cargando productos…</p>';
+    else {
+      h += '<div style="margin-top:8px"><input class="mcoc-in" id="cn-acta-filtro" type="text" placeholder="Buscar por código (AS-002, SUNSU-AS-002) o nombre" value="' + e(a.filtro || "") + '"></div>' +
+        '<div class="sheet-scroll" style="margin-top:8px;max-height:340px;overflow:auto"><table class="mcoc-t"><thead><tr><th>Código Sunsu</th><th>Producto</th><th class="num">Cantidad</th></tr></thead><tbody>' +
+        (F.productos.map(function (p) { var q = a.q[p.producto_id] != null ? a.q[p.producto_id] : ""; return '<tr data-bus="' + e((p.codigoSunsu + " " + p.sku + " " + p.nombre).toLowerCase()) + '"><td>' + e(p.codigoSunsu || p.sku) + "</td><td>" + e(p.nombre) + (p.activo ? "" : ' <span class="mccf-sub">(inactivo)</span>') + '</td><td class="num"><input class="mcoc-in q" data-aq="' + e(p.producto_id) + '" type="text" inputmode="decimal" value="' + e(q) + '" style="max-width:80px;text-align:right"></td></tr>'; }).join("") || '<tr><td colspan="3" class="mccf-sub">Este proveedor no tiene productos</td></tr>') + "</tbody></table></div>" +
+        '<p class="err" id="cn-acta-err"></p><div class="mcoc-acts"><button class="btn small" type="button" id="cn-acta-ok">Crear acta de recepción</button></div>';
+    }
+    if (F && F.actas && F.actas.length) {
+      h += '<details style="margin-top:10px"' + (a.res ? "" : "") + '><summary class="mccf-sub" style="cursor:pointer;font-weight:700">Actas anteriores sin orden de pago (' + F.actas.length + ')</summary><ul class="mcoc-log">' + F.actas.map(function (x) {
+        var tot = x.lineas.reduce(function (s0, l) { return s0 + Number(l.cantidad || 0); }, 0), rec = x.lineas.reduce(function (s0, l) { return s0 + Number(l.recibido || 0); }, 0);
+        return "<li><b>" + e(x.numero) + "</b> · " + e(f(x.fecha)) + " · " + e(x.estado) + " · recibido " + e(rec) + " de " + e(tot) + (x.nota ? " · " + e(x.nota) : "") +
+          ' <button class="btn ghost small" type="button" data-acta-pdf="' + e(x.id) + '">📄</button>' + (x.estado === "abierta" && rec === 0 ? ' <button class="btn ghost small" type="button" data-acta-anular="' + e(x.id) + '">Anular</button>' : "") + "</li>";
+      }).join("") + "</ul></details>";
+    }
+    return h + "</div>";
+  }
+  async function cargarActaForm(main) {
+    var a = K.ac; if (!a || !a.prov) return;
+    var mine = a.prov;
+    try { var r = await A("cns_acta_form", { proveedor_id: mine }); if (!K.ac || K.ac.prov !== mine) return; a.form = r; } catch (x) { a.form = { productos: [], actas: [] }; toast2(x.message || x, true); }
+    pintarActa(main);
+  }
+  function pintarActa(main) { var box = main.querySelector("#cn-acta"); if (box) { box.innerHTML = actaHtml(); wireActa(main); } }
+  function wireActa(main) {
+    var a = K.ac;
+    var ab = main.querySelector("#cn-acta-abrir"); if (ab) ab.onclick = function () { K.ac = { prov: K.prov || "", form: null, q: {}, nota: "", filtro: "", res: null, idem: uid() }; pintarActa(main); cargarActaForm(main); };
+    if (!a) return;
+    var ce = main.querySelector("#cn-acta-cerrar"); if (ce) ce.onclick = function () { K.ac = null; pintarActa(main); };
+    var sp = main.querySelector("#cn-acta-prov"); if (sp) sp.onchange = function () { a.prov = sp.value; a.form = null; a.q = {}; a.res = null; pintarActa(main); cargarActaForm(main); };
+    var no = main.querySelector("#cn-acta-nota"); if (no) no.oninput = function () { a.nota = no.value; };
+    var fi = main.querySelector("#cn-acta-filtro"); if (fi) fi.oninput = function () {
+      a.filtro = fi.value; var q = fi.value.trim().toLowerCase();
+      main.querySelectorAll("#cn-acta-box tr[data-bus]").forEach(function (tr) { tr.style.display = !q || tr.getAttribute("data-bus").indexOf(q) >= 0 ? "" : "none"; });
+    };
+    if (fi && a.filtro) fi.oninput();
+    main.querySelectorAll("[data-aq]").forEach(function (i) { i.addEventListener("input", function () { a.q[i.getAttribute("data-aq")] = i.value; }); });
+    var ok = main.querySelector("#cn-acta-ok"); if (ok) ok.onclick = async function () {
+      var er = main.querySelector("#cn-acta-err"), L = [];
+      Object.keys(a.q).forEach(function (k) { var q = num(a.q[k]); if (q > 0) L.push({ producto_id: k, cantidad: q }); });
+      if (!L.length) { er.textContent = "Pon la cantidad de al menos un producto"; return; }
+      var nombre = a.form.proveedor.nombre, u = L.reduce(function (s0, x) { return s0 + x.cantidad; }, 0);
+      if (!confirm("¿Crear el acta de recepción de " + nombre + " con " + u + " unidad(es) en " + L.length + " producto(s)? No crea orden de pago.")) return;
+      ok.disabled = true; er.textContent = "";
+      try {
+        var r = await A("cns_acta_crear", { proveedor_id: a.prov, lineas: L, nota: a.nota || "", idem: a.idem });
+        var det = (await A("cns_acta_form", { proveedor_id: a.prov }));
+        a.form = det; a.res = { numero: r.numero, id: r.id, fecha: r.fecha || "", nota: r.nota || a.nota || "", lineas: r.lineas || [] };
+        var ac = (det.actas || []).find(function (x) { return x.id === r.id; });
+        if (ac) { a.res.fecha = ac.fecha; a.res.lineas = ac.lineas; }
+        toast2(r.numero + " creada"); pintarActa(main);
+      } catch (x) { ok.disabled = false; er.textContent = x.message || x; }
+    };
+    var pdf = main.querySelector("#cn-acta-pdf"); if (pdf) pdf.onclick = function () { window.MCDocPdf.ver(a.res.numero, actaPdfSpec(a.form.proveedor, a.res.numero, a.res.fecha, a.res.nota, a.res.lineas)); };
+    var ot = main.querySelector("#cn-acta-otra"); if (ot) ot.onclick = function () { a.res = null; a.q = {}; a.nota = ""; a.filtro = ""; a.idem = uid(); pintarActa(main); };
+    main.querySelectorAll("[data-acta-pdf]").forEach(function (b) { b.onclick = function () {
+      var x = (a.form.actas || []).find(function (z) { return z.id === b.getAttribute("data-acta-pdf"); }); if (!x) return;
+      window.MCDocPdf.ver(x.numero, actaPdfSpec(a.form.proveedor, x.numero, x.fecha, x.nota, x.lineas));
+    }; });
+    main.querySelectorAll("[data-acta-anular]").forEach(function (b) { b.onclick = async function () {
+      var x = (a.form.actas || []).find(function (z) { return z.id === b.getAttribute("data-acta-anular"); }); if (!x || !confirm("¿Anular " + x.numero + "?")) return;
+      try { await A("cns_restock_anular", { id: x.id }); toast2(x.numero + " anulada"); a.form = await A("cns_acta_form", { proveedor_id: a.prov }); pintarActa(main); } catch (e2) { toast2(e2.message || e2, true); }
+    }; });
+  }
+  function html() { return sel() + '<div id="cn-acta">' + actaHtml() + "</div>" + '<div id="cn-res">' + calcHtml() + "</div>"; }
   function repintar(main) { var box = main.querySelector("#cn-res"); if (box) { box.innerHTML = calcHtml(); wireRes(main); } }
   async function calcular(main) {
     K.c = null; K.rq = {}; K.ci = null; var box = main.querySelector("#cn-res"); if (box) box.innerHTML = calcHtml();
@@ -182,6 +266,7 @@
     var sp = main.querySelector("#cn-prov"), pp = main.querySelector("#cn-per");
     if (sp) sp.onchange = function () { K.prov = sp.value; calcular(main); };
     if (pp) pp.onchange = function () { K.per = pp.value; calcular(main); };
+    wireActa(main);
     if (K.prov) calcular(main);
   }
   window.MCConsignacion = { render: render, wire: wire, _k: K, _spec: pdfSpec };

@@ -197,6 +197,7 @@ extend("cns_restock_guardar", "any", async (p, ctx, ses) => {
   const prev = todos.find((x) => s(x.id) === s(p.id)) || todos.find((x) => s(x.proveedor_id) === prov.id && s(x.desde) === desde && s(x.hasta) === hasta && s(x.estado) === "abierta");
   const oc = (await todas(ctx, "erp_oc")).find((o) => o.proveedor_id === prov.id && s(o.tipo) === "consignacion" && s(o.estado) !== "cancelada" && periodoDe(o).desde === desde && periodoDe(o).hasta === hasta);
   if (prev) {
+    if (esActaSola(prev)) return { error: "Esa es un acta de recepción sin orden de pago: no se edita desde el pedido de restock" };
     if (s(prev.estado) !== "abierta") return { error: "Ese pedido ya no está abierto" };
     await ctx.db.write(actor, "beta_consig_restock", "update", { id: prev.id }, { lineas: L, nota: s(p.nota).slice(0, 500), oc_id: oc ? oc.id : prev.oc_id || null, updated_at: ctx.now.toISOString() });
     await logAccion(ctx.db, actor, "RESTOCK GUARDAR", `${s(prev.numero)} · ${prov.nombre}`);
@@ -214,9 +215,69 @@ extend("cns_restock_anular", "any", async (p, ctx, ses) => {
   const x = (await todas(ctx, "beta_consig_restock")).find((r) => s(r.id) === s(p.id));
   if (!x) return { error: "Pedido no encontrado" };
   if (s(x.estado) !== "abierta") return { error: "Ya no está abierto" };
+  if (esActaSola(x) && (Array.isArray(x.lineas) ? x.lineas as Row[] : []).some((l) => n(l.recibido) > 0)) return { error: "Esta acta ya tiene productos recibidos en Recepciones: no se puede anular" };
   await ctx.db.write(actorOf(ses), "beta_consig_restock", "update", { id: x.id }, { estado: "anulada", updated_at: ctx.now.toISOString() });
   await logAccion(ctx.db, actorOf(ses), "RESTOCK ANULAR", s(x.numero));
   return { ok: true };
+});
+
+/** DEV-90 (Emilia 12/12/2026): «Acta de recepción sin orden de pago». Es un RST normal (misma tabla, misma numeración, mismo
+ *  flujo en 📥 Recepciones y mismas etiquetas), pero no pertenece a ningún periodo de consignación ni crea OC / pago:
+ *  desde = hasta = el día de creación (una quincena nunca dura un solo día) y sin oc_id. Así no se confunde con el pedido
+ *  de restock del periodo, no cuenta como «pendiente de pedidos anteriores» ni aparece en el portal del proveedor.
+ *  Lo recibido entra al stock UNA sola vez al confirmar en Recepciones (kardex «recepcion»), y ese mismo kardex es lo que
+ *  cuenta como «recibido» para el tope de la OC de consignación (consig_tope.ts). */
+export const esActaSola = (x: Row): boolean => !!s(x.desde) && s(x.desde).slice(0, 10) === s(x.hasta).slice(0, 10) && !s(x.oc_id);
+const fechaEc = (d: Date) => { const e = ec(d); return e.y + "-" + String(e.m).padStart(2, "0") + "-" + String(e.d).padStart(2, "0"); };
+
+/** Formulario: productos de la familia del proveedor (por código Sunsu) + últimas actas sin orden de ese proveedor. */
+extend("cns_acta_form", "any", async (p, ctx, ses) => {
+  const no = soloAdmin(ses); if (no) return no;
+  const prov = (await provsConsig(ctx)).find((x) => x.id === s(p.proveedor_id));
+  if (!prov) return { error: "Elige un proveedor en consignación" };
+  const [prods, rst] = await Promise.all([todas(ctx, "erp_productos"), todas(ctx, "beta_consig_restock")]);
+  const productos = prods.filter((x) => skuCode(s(x.sku)).startsWith(s(prov.familia) + "-") && !s(x.beta_eliminado_at))
+    .map((x) => ({ producto_id: s(x.id), sku: skuCode(s(x.sku)), codigoSunsu: codigoSunsuDe(s(x.sku), s(x.codigo_sunsu)), nombre: s(x.nombre), activo: x.activo !== false }))
+    .sort((a, b) => a.sku.localeCompare(b.sku));
+  const actas = rst.filter((x) => s(x.proveedor_id) === prov.id && esActaSola(x)).sort((a, b) => s(b.created_at).localeCompare(s(a.created_at))).slice(0, 15)
+    .map((x) => ({ id: s(x.id), numero: s(x.numero), fecha: s(x.created_at).slice(0, 10), estado: s(x.estado), nota: s(x.nota), lineas: (Array.isArray(x.lineas) ? x.lineas as Row[] : []).map((l) => ({ sku: s(l.sku), nombre: s(l.nombre), cantidad: n(l.cantidad), recibido: n(l.recibido), no_recibido: n(l.no_recibido) })) }));
+  return { ok: true, proveedor: { id: prov.id, nombre: prov.nombre, ruc: prov.ruc, email: prov.email, telefono: prov.telefono, familia: prov.familia }, productos, actas };
+});
+
+/** Crea el RST sin tocar stock, sin OC y sin pago. El stock sube solo cuando recepción confirma lo contado en 📥 Recepciones. */
+extend("cns_acta_crear", "any", async (p, ctx, ses) => {
+  const no = soloAdmin(ses); if (no) return no;
+  const actor = actorOf(ses);
+  const prov = (await provsConsig(ctx)).find((x) => x.id === s(p.proveedor_id));
+  if (!prov) return { error: "Elige un proveedor en consignación" };
+  const idem = s(p.idem).replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 48);
+  const id = idem ? "rsa-" + idem : crypto.randomUUID();
+  const todos = await todas(ctx, "beta_consig_restock");
+  // Reintento (doble toque / red caída tras guardar): devuelve la misma acta, no crea otra.
+  const ya = idem ? todos.find((x) => s(x.id) === id) : undefined;
+  if (ya) return { ok: true, id: s(ya.id), numero: s(ya.numero), duplicado: true };
+  const prods = await todas(ctx, "erp_productos");
+  const porId = new Map(prods.map((x) => [s(x.id), x]));
+  const porSku = new Map(prods.map((x) => [skuCode(s(x.sku)), x]));
+  const acum = new Map<string, Row>();
+  for (const l of (Array.isArray(p.lineas) ? p.lineas : []) as Row[]) {
+    const q = round2(n(l.cantidad)); if (!(q > 0)) continue;
+    if (q > 5000) return { error: "Cantidad demasiado grande: revisa " + s(l.sku || l.producto_id) };
+    const pr = s(l.producto_id) ? porId.get(s(l.producto_id)) : porSku.get(skuCode(s(l.sku)));
+    if (!pr || s(pr.beta_eliminado_at)) return { error: "Producto no está en el catálogo" };
+    const sku = skuCode(s(pr.sku));
+    if (!sku.startsWith(s(prov.familia) + "-")) return { error: sku + " no es de " + s(prov.nombre) + ": cada proveedor tiene sus propios códigos y stock" };
+    const k = s(pr.id), prev = acum.get(k);
+    acum.set(k, { producto_id: k, sku, nombre: s(pr.nombre), cantidad: round2(q + n(prev?.cantidad)), recibido: 0 });
+  }
+  const L = [...acum.values()];
+  if (!L.length) return { error: "Pon la cantidad de al menos un producto" };
+  const hoy = fechaEc(ctx.now);
+  const numero = siguienteAnual(todos, "RST", ec(ctx.now).y);
+  const nota = s(p.nota).trim().slice(0, 500);
+  await ctx.db.write(actor, "beta_consig_restock", "insert", {}, { id, numero, proveedor_id: prov.id, oc_id: null, familia: prov.familia, desde: hoy, hasta: hoy, lineas: L, estado: "abierta", nota: nota || "Acta de recepción sin orden de pago", creado_por: actor, created_at: ctx.now.toISOString() });
+  await logAccion(ctx.db, actor, "ACTA RECEPCION SIN OC", numero + " · " + s(prov.nombre) + " · " + L.map((l) => s(l.sku) + "×" + n(l.cantidad)).join(", ") + (nota ? " · " + nota : ""));
+  return { ok: true, id, numero, lineas: L, proveedor: { nombre: prov.nombre, ruc: prov.ruc, email: prov.email, telefono: prov.telefono }, fecha: hoy, nota };
 });
 
 /** Pedidos de restock abiertos para 📥 Recepciones (TK27: se reciben a la bodega CONSIGNACION). */
@@ -233,7 +294,7 @@ export async function restocksAbiertos(ctx: Ctx, admin = false): Promise<Row[]> 
 export function pendientesRestock(rst: Row[], antesDe: string): Row[] {
   const out: Row[] = [];
   for (const x of rst) {
-    if (s(x.estado) !== "abierta" || !(s(x.hasta) < antesDe)) continue;
+    if (s(x.estado) !== "abierta" || !(s(x.hasta) < antesDe) || esActaSola(x)) continue; // DEV-90: un acta sin orden no es un pedido al proveedor
     for (const l of (Array.isArray(x.lineas) ? x.lineas as Row[] : [])) {
       const pend = pendienteRst(l);
       if (pend > 0) out.push({ rst: s(x.numero), rst_id: s(x.id), desde: s(x.desde), hasta: s(x.hasta), fecha: s(x.created_at).slice(0, 10), producto_id: s(l.producto_id), sku: s(l.sku), nombre: s(l.nombre), pedido: n(l.cantidad), recibido: n(l.recibido), pendiente: pend });

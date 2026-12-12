@@ -8,7 +8,7 @@ import "./clientes_beta_api.ts";
 import type { Row } from "./domain.ts";
 
 const CONTACTO_RE = /0998887777|monica@test|Quito Norte/i;
-const CACHE = "sunsu-2026-12-11-DEV89-MOTIVO";
+const CACHE = "sunsu-2026-12-12-DEV90-ACTA";
 
 function sesion() {
   const db = new MemoryDb();
