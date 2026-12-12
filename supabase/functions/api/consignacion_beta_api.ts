@@ -227,6 +227,10 @@ extend("cns_restock_anular", "any", async (p, ctx, ses) => {
  *  de restock del periodo, no cuenta como «pendiente de pedidos anteriores» ni aparece en el portal del proveedor.
  *  Lo recibido entra al stock UNA sola vez al confirmar en Recepciones (kardex «recepcion»), y ese mismo kardex es lo que
  *  cuenta como «recibido» para el tope de la OC de consignación (consig_tope.ts). */
+/** DEV-91: erp_movimientos.doc_id es uuid (erp_tx hace ::uuid). Los RST normales tienen id uuid; el acta sin orden
+ *  creada con clave anti doble toque tiene id «rsa-…», que la base rechaza («invalid input syntax for type uuid») y
+ *  la recepción falla. Si el id no es uuid, el movimiento va sin doc_id; el RST sigue identificado por legacy_ref y nota. */
+const docIdRst = (id: string): string | null => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? id : null;
 export const esActaSola = (x: Row): boolean => !!s(x.desde) && s(x.desde).slice(0, 10) === s(x.hasta).slice(0, 10) && !s(x.oc_id);
 const fechaEc = (d: Date) => { const e = ec(d); return e.y + "-" + String(e.m).padStart(2, "0") + "-" + String(e.d).padStart(2, "0"); };
 
@@ -365,7 +369,7 @@ export async function recibirRestock(ctx: Ctx, ses: Ses, id: string, ins: Row[],
     // Con erp_tx (0071) stock + pedido van en una transacción. Sin ella, si el stock entró y falló guardar
     // el pedido, el reintento salta el movimiento (misma clave) y solo completa el pedido: nunca duplica.
     const ref = idem ? `rst:${s(x.id)}:${idem}:${s(l.producto_id)}` : `rst:${s(x.id)}:${s(l.producto_id)}:r${antes}+${q}`;
-    steps.push({ op: "move", producto_id: s(l.producto_id), bodega_id: BODEGA_VENTA, delta: q, tipo: "recepcion", doc_tipo: "restock", doc_id: s(x.id), nota: "restock " + s(x.numero), legacy_ref: ref, propietario: PROP_CONSIG, aprobar_negativo: true });
+    steps.push({ op: "move", producto_id: s(l.producto_id), bodega_id: BODEGA_VENTA, delta: q, tipo: "recepcion", doc_tipo: "restock", doc_id: docIdRst(s(x.id)), nota: "restock " + s(x.numero), legacy_ref: ref, propietario: PROP_CONSIG, aprobar_negativo: true });
     filas.push({ sku: s(l.sku), nombre: s(l.nombre), pedido: n(l.cantidad), recibido: q, no_recibido: 0, bodega: "Venta (consignación)" });
     log.push(`${s(l.sku)} +${q} → Venta (consignación)`);
   }
