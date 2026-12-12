@@ -163,3 +163,21 @@ describe("DEV-98 el teléfono no se queda con un stock viejo", () => {
     assert.match(html, /beta-screens\.js\?v=20261212dev98/);
   });
 });
+
+import "./aperturas_api.ts";
+describe("DEV-98 Abrir producto (cabina) lee el mismo stock", () => {
+  it("el stock por destino sale de erp_stock, no de la suma del kardex (que ya no coincide)", async () => {
+    const db = new MemoryDb();
+    db.tables.set("sesiones", [{ token: "adm", uid: "admin", rol: "admin", name: "Emilia", exp: "2099-01-01T00:00:00.000Z" }]);
+    db.tables.set("usuarios", [{ id: "admin", nombre: "Emilia", rol: "admin" }]);
+    db.tables.set("erp_productos", [{ id: "p1", sku: "SUNSU-HT-002", nombre: "Serum 30ml", clase: "producto", uso: "cabina", activo: true, beta_contenido: 30, beta_contenido_unidad: "ml" }]);
+    db.tables.set("erp_bodegas", [{ id: "b1", codigo: "CABINA", nombre: "Cabina 1", tipo: "cabina" }]);
+    db.tables.set("erp_stock", [{ producto_id: "p1", bodega_id: "b1", cantidad: 7 }]);
+    db.tables.set("erp_movimientos", [{ id: "m0", producto_id: "p1", bodega_id: "b1", delta: -2, tipo: "ajuste" }]);
+    for (const t of ["beta_aperturas", "log_acciones", "tickets", "catalogo"]) db.tables.set(t, []);
+    const c = { db, now: new Date("2026-12-12T23:00:00Z"), env: {} as Record<string, string | undefined>, fetchImpl: fetch, legacyLogin: async () => ({}), token: "adm" };
+    const r = await handle("ap_producto", { token: "adm", producto_id: "p1" }, c) as Row;
+    assert.equal(((r.destinos as Row[])[0]).stock, 7);
+  });
+});
+

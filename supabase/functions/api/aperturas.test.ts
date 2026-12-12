@@ -20,6 +20,7 @@ function semilla() {
   db.tables.set("erp_productos", [{ id: "p1", sku: "SUNSU-HT-002", nombre: "Serum 30ml", clase: "producto", uso: "cabina", activo: true, codigo_barras: "7701234", costo_promedio: 12, beta_contenido: 30, beta_contenido_unidad: "ml" }, { id: "p2", sku: "SUNSU-ML-001", nombre: "Ampolla", clase: "producto", uso: "venta", activo: true, costo_promedio: 20 }]);
   db.tables.set("erp_bodegas", [{ id: "b1", codigo: "CABINA", nombre: "Cabina 1", tipo: "cabina" }, { id: "b2", codigo: "CAB2", nombre: "Cabina 2", tipo: "cabina" }, { id: "bv", codigo: "VENTA", nombre: "Venta", tipo: "venta" }]);
   db.tables.set("erp_movimientos", [{ id: "m0", producto_id: "p1", bodega_id: "b1", delta: 5, tipo: "recepcion" }]);
+  db.tables.set("erp_stock", [{ producto_id: "p1", bodega_id: "b1", cantidad: 5 }]); // DEV-98: el stock vive en erp_stock (igual que el kardex de arriba)
   for (const t of ["beta_aperturas", "log_acciones", "tickets"]) db.tables.set(t, []);
   let now = new Date("2026-11-01T14:00:00Z");
   const h = (a: string, tok: string, p: Row = {}) => handle(a, { token: tok, ...p }, { db, now, env: {}, fetchImpl: fetch, legacyLogin: async () => ({}), token: tok } as never) as Promise<Row>;

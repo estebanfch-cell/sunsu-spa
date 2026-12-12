@@ -77,6 +77,15 @@ function codigosBase(p: Row): string[] {
 }
 async function stockDe(ctx: Ctx, pid: string): Promise<Map<string, number>> {
   const m = new Map<string, number>();
+  // DEV-98 (12/12/2026): UNA sola fuente de stock = erp_stock (igual que Inventario, tickets y Recepciones). La suma del kardex
+  // (erp_movimientos) ya no coincide con erp_stock en muchos productos, así que solo se usa si no hay erp_stock.
+  try {
+    const todo = await ctx.db.all("erp_stock");
+    if (todo.length) {
+      for (const x of todo) if (s(x.producto_id) === pid) m.set(s(x.bodega_id), (m.get(s(x.bodega_id)) || 0) + n(x.cantidad));
+      return m;
+    }
+  } catch { /* sin erp_stock: cae al kardex */ }
   try { for (const x of (await consultar(ctx.db, "erp_movimientos", { cols: ["bodega_id", "delta"], filtros: [{ col: "producto_id", op: "eq", val: pid }] })).rows) m.set(s(x.bodega_id), (m.get(s(x.bodega_id)) || 0) + n(x.delta)); } catch { /* sin kardex */ }
   return m;
 }
