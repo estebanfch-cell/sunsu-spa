@@ -7874,6 +7874,8 @@ function _tkFiltrar(tickets){
   });
 }
 function _tkResumenLinea(tickets, conPrecio){
+  /* Subtotal: Emi 12-dic-2026: el staff (cosmetólogas y recepción) ve solo «N tickets»; el subtotal solo para admins. */
+  conPrecio=!!conPrecio&&!!(typeof CU!=='undefined'&&CU&&(CU.role==='admin'||CU.role==='admin_master'||CU.role==='super_admin'));
   var T0=window._tkServer&&window._tkTot, fl=_tkF();
   var sub=T0?(Number(T0.suma)||0)/1.15:tickets.reduce(function(s,t){return s+(_histMontos(t).sub||0);},0);
   var n=T0?T0.total:tickets.length, pend=window._tkCargandoLista?' <span style="color:var(--gray)">· actualizando…</span>':'';
@@ -7898,7 +7900,7 @@ function _histResStaffHTML(tickets, busq){
   tickets=_tkFiltrar(tickets);
   var html=(busq?'<div style="font-size:0.62rem;color:#C9A227;font-weight:700;margin-bottom:8px">🔍 Mostrando TODO el historial de "'+busq+'"</div>':'');
   html+='';
-  html+=_tkResumenLinea(tickets, true);
+  html+=_tkResumenLinea(tickets, false);
   if(tickets.length===0){
     html+='<div class="card" style="text-align:center;color:var(--gray);font-size:0.82rem;padding:24px">Sin tickets'+(busq?' de "'+busq+'"':' en este rango')+'</div>';
   } else {
