@@ -4,7 +4,7 @@
 // Las horas se muestran en formato 12 h con AM/PM. La vista queda en localStorage.
 (function () {
   var LS = "sunsu.agenda.vista";
-  var K = { meta: null, vista: "lista", fecha: "", cal: "", col: "", citas: [], porDia: {}, err: "", aviso: "" };
+  var K = { meta: null, vista: "lista", fecha: "", cal: "", col: "", citas: [], porDia: {}, err: "", aviso: "", cargando: false, seq: 0, main: null };
   var COL = { green: "#2E8B57", yellow: "#C9A227", pink: "#C2577E", blue: "#3E7CB1", black: "#333", orange: "#D2603A", purple: "#7C6BB0", red: "#C0392B" };
   function e(v) { return typeof esc === "function" ? esc(v) : String(v == null ? "" : v); }
   function toast2(m, mal) { if (typeof toast === "function") { try { toast(m, mal ? "#B86B6B" : undefined); return; } catch (x) {} } alert(m); }
@@ -104,6 +104,7 @@
       ".mcag-wk{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;overflow-x:auto;max-width:100%}.mcag-wd{background:#fff;border:1px solid var(--cream-d);border-radius:10px;padding:6px;min-height:120px}.mcag-wd h4{margin:0 0 6px;font-size:.74rem;color:var(--navy-d);cursor:pointer;display:flex;justify-content:space-between}.mcag-wi{font-size:.7rem;padding:4px 5px;border-radius:7px;background:var(--cream);margin-bottom:4px;cursor:pointer;border-left:3px solid var(--navy)}.mcag-wi.ok{opacity:.55}",
       ".mcag-dlg{position:fixed;inset:0;background:rgba(20,30,50,.35);display:flex;align-items:center;justify-content:center;z-index:9999}.mcag-box{background:#fff;border-radius:14px;padding:16px;width:min(560px,94vw);max-height:90vh;overflow:auto}.mcag-box label{display:block;font-size:.78rem;color:var(--gray);margin:8px 0 3px}.mcag-box input,.mcag-box select,.mcag-box textarea{width:100%;box-sizing:border-box;padding:7px 9px;border:1.5px solid var(--cream-d);border-radius:9px;font:inherit;font-size:.84rem}",
       ".mcag-hrs{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.mcag-hrs button{border:1.5px solid var(--cream-d);background:#fff;border-radius:8px;padding:5px 9px;font:inherit;font-size:.78rem;cursor:pointer}.mcag-hrs button.on{background:var(--navy);color:#fff;border-color:var(--navy)}.mcag-kv{display:grid;grid-template-columns:140px 1fr;gap:4px 10px;font-size:.82rem;margin:8px 0}.mcag-kv dt{color:var(--gray)}.mcag-kv dd{margin:0}",
+      ".mcag-wait{height:3px;border-radius:3px;margin:6px 0;background:linear-gradient(90deg,#EDE6D8 0%,#cfe0ef 50%,#EDE6D8 100%);background-size:200% 100%;animation:sk-shimmer 1.2s ease-in-out infinite}",
       "#mcag-root{max-width:100%;overflow-x:hidden}.mcag-seg{flex-wrap:wrap}.mcag-csel{display:flex;gap:6px;overflow-x:auto;max-width:100%;padding:0 0 8px;-webkit-overflow-scrolling:touch}.mcag-csel button{flex:0 0 auto;border:1.5px solid var(--cream-d);background:#fff;border-radius:999px;padding:5px 10px;font:inherit;font-size:.74rem;cursor:pointer;color:var(--navy-d)}.mcag-csel button.on{background:var(--navy);color:#fff;border-color:var(--navy)}",
       ".mcag-tg{display:flex;max-width:100%;overflow-x:auto;overflow-y:auto;border:1px solid var(--cream-d);border-radius:12px;background:#fff;-webkit-overflow-scrolling:touch}.mcag-gutter{flex:0 0 44px;min-width:44px;background:var(--blue-ll,#f4f1ea)}.mcag-gutter .mcag-ch{height:28px;border-bottom:1px solid var(--cream-d)}.mcag-hh{box-sizing:border-box;border-bottom:1px solid var(--cream-d);font-size:.64rem;font-weight:700;color:var(--gray);padding:2px 4px;line-height:1.2}",
       ".mcag-col{flex:1 1 0;min-width:96px;border-left:1px solid var(--cream-d);position:relative}.mcag-ch{height:28px;display:flex;align-items:center;justify-content:center;padding:0 4px;font-size:.68rem;font-weight:700;color:var(--navy-d);border-bottom:1px solid var(--cream-d);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mcag-track{position:relative;background:repeating-linear-gradient(to bottom,#fff 0,#fff calc(var(--mcag-px,52px) - 1px),var(--cream-d) calc(var(--mcag-px,52px) - 1px),var(--cream-d) var(--mcag-px,52px))}",
@@ -113,19 +114,144 @@
     ].join("");
     document.head.appendChild(s);
   }
-  async function cargar() {
-    var r = rango();
-    var d = await api("ag_citas", { desde: r[0], hasta: r[1], calendarID: K.cal || "" });
-    K.err = d && d.error ? d.error : ""; K.aviso = (d && d.aviso) || "";
-    K.citas = (d && d.citas) || []; K.porDia = (d && d.porDia) || {};
+  /* DEV-96 (Emilia 12/12/2026, «Agenda con esqueleto gris»): la Agenda abre al instante con los últimos datos conocidos
+     (memoria + localStorage, UNA caché por usuario) y se actualiza por detrás sin parpadeo (stale-while-revalidate).
+     La caché la borra index.html al cerrar sesión o cambiar de usuario (sunsuCacheLimpiar) y además la clave lleva la cuenta. */
+  var LSP = "sunsu.rc.agenda.", MAX_EDAD = 24 * 3600 * 1000, MAX_ENT = 12, MAX_CHARS = 450000;
+  var MEM = { c: "", meta: null, ent: {}, cargado: false }, PRE = { t: 0, p: null }, tPersist = 0;
+  function cuenta() { try { return typeof window.sunsuCuentaCache === "function" ? String(window.sunsuCuentaCache() || "") : ""; } catch (x) { return ""; } }
+  function limpiarMem() {
+    MEM = { c: "", meta: null, ent: {}, cargado: false };
+    K.meta = null; K.citas = []; K.porDia = {}; K.err = ""; K.aviso = ""; K.cal = ""; K.col = ""; K.fecha = ""; K.cargando = false; K.seq++;
+  }
+  function ensureCuenta() {
+    var c = cuenta();
+    if (MEM.c !== c) { limpiarMem(); MEM.c = c; }
+    if (c && !MEM.cargado) {
+      MEM.cargado = true;
+      try {
+        var j = JSON.parse(localStorage.getItem(LSP + c) || "null");
+        if (j && typeof j === "object") { MEM.meta = j.meta || null; MEM.ent = j.ent || {}; }
+      } catch (x) {}
+    }
+    return c;
+  }
+  function persistir() {
+    if (!MEM.c || tPersist) return;
+    tPersist = setTimeout(function () {
+      tPersist = 0;
+      if (!MEM.c) return;
+      try {
+        var ks = Object.keys(MEM.ent).sort(function (a, b) { return MEM.ent[b].t - MEM.ent[a].t; }).slice(0, MAX_ENT), ent = {}, n = 0;
+        ks.forEach(function (k) { var sz = JSON.stringify(MEM.ent[k]).length; if (n + sz <= MAX_CHARS) { ent[k] = MEM.ent[k]; n += sz; } });
+        localStorage.setItem(LSP + MEM.c, JSON.stringify({ meta: MEM.meta, ent: ent }));
+      } catch (x) {}
+    }, 250);
+  }
+  function kEnt(cal, d, h) { return String(cal || "") + "|" + d + "|" + h; }
+  function guardarEnt(cal, d, h, resp) {
+    if (!MEM.c || !resp || resp.error) return;
+    MEM.ent[kEnt(cal, d, h)] = { t: Date.now(), d: { citas: resp.citas || [], porDia: resp.porDia || {}, aviso: resp.aviso || "" } };
+    persistir();
+  }
+  function leerEnt(cal, d, h) {
+    var x = MEM.c ? MEM.ent[kEnt(cal, d, h)] : null;
+    return x && x.d && Date.now() - x.t < MAX_EDAD ? x : null;
+  }
+  function guardarMeta(m) { if (!MEM.c || !m || m.error) return; m._t = Date.now(); MEM.meta = m; persistir(); }
+  function invalidar() { MEM.ent = {}; persistir(); }
+  function metaVigente(m) {
+    // El «hoy» de una meta guardada ayer ya no sirve: si no es de este día, se usa el de este dispositivo hasta que llegue la fresca.
+    if (!m) return null;
+    var h = ymd(new Date());
+    if (m._t && ymd(new Date(m._t)) !== h) m = Object.assign({}, m, { hoy: h });
+    return m;
+  }
+  function firma(o) { try { return JSON.stringify([o.citas || [], o.porDia || {}, o.aviso || ""]); } catch (x) { return String(Math.random()); } }
+  function aplicarResp(d) { K.err = d && d.error ? d.error : ""; K.aviso = (d && d.aviso) || ""; K.citas = (d && d.citas) || []; K.porDia = (d && d.porDia) || {}; }
+  async function traer() {
+    var r = rango(), cal = K.cal || "";
+    var d = await api("ag_citas", { desde: r[0], hasta: r[1], calendarID: cal });
+    if (d && !d.error) guardarEnt(cal, r[0], r[1], d);
+    return d;
+  }
+  async function cargar() { aplicarResp(await traer()); K.cargando = false; }
+  function repintar() {
+    var root = document.getElementById("mcag-root"); if (!root) return;
+    var m = K.main && K.main.contains && K.main.contains(root) ? K.main : root.parentNode;
+    root.outerHTML = html(); wire(m);
+  }
+  // Pide los datos por detrás y repinta SOLO si cambiaron (sin parpadeo). seq: si la persona ya cambió de día/vista, la respuesta vieja se ignora.
+  function revalidar() {
+    var seq = ++K.seq;
+    return traer().then(function (d) {
+      if (seq !== K.seq) return;
+      var tenia = !K.cargando;
+      if (!d || d.error) { if (K.cargando) { aplicarResp(d); K.cargando = false; repintar(); } return; }
+      var igual = tenia && firma(d) === firma({ citas: K.citas, porDia: K.porDia, aviso: K.aviso }) && !K.err;
+      K.cargando = false;
+      if (igual) return;
+      aplicarResp(d); repintar();
+    }).catch(function () {});
+  }
+  function revalidarMeta() {
+    return api("ag_meta", {}).then(function (m) {
+      if (!m || m.error || cuenta() !== MEM.c) return;
+      var antes = JSON.stringify(K.meta && Object.assign({}, K.meta, { _t: 0, hoy: 0 })), ahora = Object.assign({}, m, { _t: 0, hoy: 0 });
+      guardarMeta(m);
+      if (K.meta && JSON.stringify(ahora) !== antes) { var hoyAnt = K.meta.hoy; K.meta = m; if (hoyAnt !== m.hoy && K.fecha === hoyAnt) K.fecha = m.hoy; repintar(); }
+      else if (K.meta) K.meta._t = m._t;
+    }).catch(function () {});
   }
   async function render(route) {
     css();
+    var c = ensureCuenta();
     if (!K.fecha) K.fecha = ymd(new Date());
     if (!K._vistaIni) { K.vista = leerVista(); K._vistaIni = true; }
-    if (!K.meta) { var m = await api("ag_meta", {}); if (!m || m.error) return '<p class="err">' + e((m && m.error) || "No se pudo cargar la Agenda") + "</p>"; K.meta = m; K.fecha = m.hoy || K.fecha; }
-    await cargar();
+    if (!K.meta && MEM.meta) { K.meta = metaVigente(MEM.meta); K.fecha = K.meta.hoy || K.fecha; }
+    if (!K.meta) {
+      // Primera vez sin caché: meta y citas EN PARALELO (antes iban una detrás de la otra).
+      var rg0 = rango(), cal0 = K.cal || "";
+      var pm = api("ag_meta", {}), pc = api("ag_citas", { desde: rg0[0], hasta: rg0[1], calendarID: cal0 });
+      var m = await pm;
+      if (!m || m.error) { pc.catch(function () {}); return '<p class="err">' + e((m && m.error) || "No se pudo cargar la Agenda") + "</p>"; }
+      guardarMeta(m); K.meta = m; K.fecha = m.hoy || K.fecha;
+      var rg1 = rango(), d0 = (rg1[0] === rg0[0] && rg1[1] === rg0[1]) ? await pc : null;
+      if (!d0) { pc.catch(function () {}); d0 = await traer(); } else if (!d0.error) guardarEnt(cal0, rg0[0], rg0[1], d0);
+      aplicarResp(d0); K.cargando = false;
+      return html();
+    }
+    var r = rango(), hit = leerEnt(K.cal || "", r[0], r[1]);
+    if (hit) { aplicarResp(hit.d); K.cargando = false; }
+    else { aplicarResp(null); K.cargando = true; }
+    revalidar();
+    if (!K.meta._t || Date.now() - K.meta._t > 600000) revalidarMeta();
     return html();
+  }
+  // Precarga en segundo plano (al abrir la app y al volver al foco): meta + hoy / mañana / pasado mañana en UNA llamada.
+  function precargar() {
+    var c = ensureCuenta(); if (!c) return Promise.resolve();
+    if (PRE.p) return PRE.p;
+    if (Date.now() - PRE.t < 30000) return Promise.resolve();
+    PRE.t = Date.now();
+    var mv = metaVigente(MEM.meta);
+    var hoy = (mv && mv.hoy) || ymd(new Date());
+    var necesitaMeta = !MEM.meta || !MEM.meta._t || Date.now() - MEM.meta._t > 600000;
+    PRE.p = Promise.all([
+      necesitaMeta ? api("ag_meta", {}) : null,
+      api("ag_citas", { desde: hoy, hasta: add(hoy, 2), calendarID: "" })
+    ]).then(function (res) {
+      if (cuenta() !== c) return;
+      if (res[0] && !res[0].error) guardarMeta(res[0]);
+      var d = res[1];
+      if (!d || d.error) return;
+      for (var i = 0; i < 3; i++) {
+        var dia = add(hoy, i), pd = {};
+        if (d.porDia && d.porDia[dia]) pd[dia] = d.porDia[dia];
+        guardarEnt("", dia, dia, { citas: (d.citas || []).filter(function (x) { return x.fecha === dia; }), porDia: pd, aviso: d.aviso || "" });
+      }
+    }).catch(function () {}).then(function () { PRE.p = null; });
+    return PRE.p;
   }
   function citaCard(c) {
     var M = K.meta, hoy = M.hoy, puedeTk = !c.ticket && !c.atendida && c.fecha <= hoy && c.fecha >= add(hoy, -2);
@@ -149,6 +275,7 @@
       '<div class="mcag-acts">' + acts.join("") + "</div></div>";
   }
   function vistaLista() {
+    if (K.cargando) return '<div class="mcag-wait" aria-hidden="true"></div>';
     if (!K.citas.length) return '<div class="mccf-card mccf-sub" style="text-align:center;padding:24px">Sin citas para ' + e(titulo().replace(/^(Hoy|Mañana|Pasado mañana) · /, "")) + '.</div>';
     return '<div class="mcag-list">' + K.citas.map(citaCard).join("") + "</div>";
   }
@@ -294,7 +421,7 @@
     return '<div id="mcag-root"><div class="mcag-bar"><h2>Agenda</h2>' +
       '<div class="mcag-seg">' + [["lista", "Lista"], ["dia", "Día"], ["semana", "Semana"], ["mes", "Mes"]].map(function (v) { return '<button type="button" data-vista="' + v[0] + '" class="' + (K.vista === v[0] ? "on" : "") + '">' + v[1] + "</button>"; }).join("") + "</div>" +
       (K.vista === "lista" || K.vista === "dia" ? "" : '<button class="btn ghost small" type="button" data-mov="-1">‹</button><button class="btn ghost small" type="button" data-mov="0">Hoy</button><button class="btn ghost small" type="button" data-mov="1">›</button><span class="mcag-tit">' + e(titulo()) + "</span>") +
-      '<span class="mccf-sub">' + tot + " cita" + (tot !== 1 ? "s" : "") + "</span><span style=\"flex:1\"></span>" +
+      '<span class="mccf-sub">' + (K.cargando ? "" : tot + " cita" + (tot !== 1 ? "s" : "")) + "</span><span style=\"flex:1\"></span>" +
       (todos && (M.calendarios || []).length > 1 ? '<select id="mcag-cal" style="padding:6px 8px;border:1.5px solid var(--cream-d);border-radius:9px;font:inherit;font-size:.8rem"><option value="">Todas las cosmetólogas</option>' + M.calendarios.map(function (c) { return '<option value="' + e(c.id) + '"' + (String(K.cal) === String(c.id) ? " selected" : "") + ">" + e(c.persona || c.nombre) + (c.activo ? "" : " (inactivo)") + "</option>"; }).join("") + "</select>" : "") +
       (M.puede.agendar ? '<button class="btn small" type="button" id="mcag-nueva">+ Agendar</button>' : "") +
       (M.admin ? '<button class="btn ghost small" type="button" id="mcag-ing" title="Pone INGRESADO Y COMP en las citas de tickets conciliados (como la conciliación vieja)">Marcar ingresados</button><button class="btn ghost small" type="button" id="mcag-cals">Calendarios</button>' : "") + "</div>" +
@@ -303,13 +430,24 @@
       (K.vista === "mes" ? vistaMes() : K.vista === "semana" ? vistaSemana() : K.vista === "dia" ? vistaDia() : vistaLista()) + "</div>";
   }
   function dlg(inner) { var b = document.createElement("div"); b.className = "mcag-dlg"; b.innerHTML = '<div class="mcag-box">' + inner + "</div>"; document.body.appendChild(b); b.addEventListener("click", function (ev) { if (ev.target === b || ev.target.closest("[data-x]")) b.remove(); }); return b; }
-  async function refrescar(main) { await cargar(); var r = main.querySelector("#mcag-root"); if (r) { r.outerHTML = html(); wire(main); } }
+  // fresco=true tras guardar algo (mover, cancelar, etiquetar...): se piden datos nuevos y se invalida la caché.
+  // fresco=false al navegar (día, vista, cosmetóloga): se pinta YA con la caché y se actualiza por detrás.
+  async function refrescar(main, fresco) {
+    K.main = main;
+    if (fresco) { invalidar(); K.seq++; await cargar(); repintar(); return; }
+    var r = rango(), hit = leerEnt(K.cal || "", r[0], r[1]);
+    if (hit) { aplicarResp(hit.d); K.cargando = false; } else { aplicarResp(null); K.cargando = true; }
+    repintar();
+    revalidar();
+  }
   function crearTicket(c, ficha) {
     sessionStorage.setItem("ag.tk", JSON.stringify({ id: c.id, nombre: c.nombre, apellido: c.apellido, cedula: (ficha && ficha.cedula) || "", fecha: String(c.datetime || "").slice(0, 10) }));
     go("#/doc/ov");
   }
   async function verCita(main, id) {
-    var b = dlg('<p class="mccf-sub">Cargando…</p>');
+    // DEV-96: el diálogo abre YA con lo que la lista ya trae; el detalle (teléfono, ficha) entra por detrás.
+    var base0 = (K.citas || []).find(function (x) { return String(x.id) === String(id); });
+    var b = dlg(base0 ? '<p class="mccf-sub">' + e(((base0.nombre || "") + " " + (base0.apellido || "")).trim()) + " · " + e(hora(base0.datetime)) + "</p>" : '<p class="mccf-sub"></p>');
     var r = await api("ag_cita", { id: id });
     if (!r || r.error) { b.querySelector(".mcag-box").innerHTML = '<p class="err">' + e((r && r.error) || "No se pudo") + '</p><button class="btn ghost small" data-x>Cerrar</button>'; return; }
     var c = r.cita, f = c.ficha;
@@ -359,7 +497,7 @@
       if (editar) r = await api("ag_reagendar", { id: base.id, datetime: when, calendarID: box.querySelector("#ag-calsel").value, avisar: box.querySelector("#ag-avisar").checked });
       else r = await api("ag_crear", { tipoID: box.querySelector("#ag-tipo").value, calendarID: box.querySelector("#ag-calsel").value, datetime: when, nombre: box.querySelector("#ag-nom").value, apellido: box.querySelector("#ag-ape").value, telefono: box.querySelector("#ag-tel").value, email: box.querySelector("#ag-mail").value, notas: box.querySelector("#ag-notas").value, avisar: box.querySelector("#ag-avisar").checked, addonIDs: [].slice.call(box.querySelectorAll("input[type=checkbox][value]")).filter(function (x) { return x.checked; }).map(function (x) { return x.value; }) });
       if (!r || r.error) { err.textContent = (r && r.error) || "No se pudo"; return; }
-      b.remove(); toast2(editar ? "Cita movida" : "Cita agendada"); K.fecha = box.querySelector("#ag-fecha").value || K.fecha; refrescar(main);
+      b.remove(); toast2(editar ? "Cita movida" : "Cita agendada"); K.fecha = box.querySelector("#ag-fecha").value || K.fecha; refrescar(main, true);
     };
   }
   function dlgCalendarios(main) {
@@ -373,11 +511,12 @@
         var x = cards[i], r = await api("ag_calendario_guardar", { calendarID: x.getAttribute("data-cal"), nombre: (M.calendarios.find(function (c) { return String(c.id) === x.getAttribute("data-cal"); }) || {}).nombre, persona: x.querySelector('[data-f="persona"]').value, activo: x.querySelector('[data-f="activo"]').checked });
         if (!r || r.error) { b.querySelector("#ag-cerr").textContent = (r && r.error) || "No se pudo"; return; }
       }
-      b.remove(); K.meta = null; toast2("Calendarios guardados"); draw();
+      b.remove(); K.meta = null; MEM.meta = null; invalidar(); toast2("Calendarios guardados"); draw();
     };
   }
   function wire(main) {
     var root = main.querySelector("#mcag-root"); if (!root) return;
+    K.main = main;
     root.querySelectorAll("[data-vista]").forEach(function (x) { x.onclick = function () { K.vista = x.getAttribute("data-vista"); guardarVista(); refrescar(main); }; });
     root.querySelectorAll("[data-col]").forEach(function (x) { x.onclick = function () { K.col = x.getAttribute("data-col"); var r = main.querySelector("#mcag-root"); if (r) { r.outerHTML = html(); wire(main); } }; });
     root.querySelectorAll("[data-mov]").forEach(function (x) {
@@ -398,7 +537,7 @@
       if (!confirm("Últimos 30 días: " + s.revisados + " tickets conciliados.\n" + s.marcadas + " citas por marcar INGRESADO Y COMP, " + s.yaTenian + " ya lo tenían, " + s.sinCita + " sin cita encontrada.\n\n¿Marcar ahora?")) return;
       var r = await api("ag_ingresado", { desde: desde, hasta: hasta });
       if (!r || r.error) { toast2((r && r.error) || "No se pudo", true); return; }
-      toast2(r.marcadas + " citas marcadas INGRESADO Y COMP" + (r.errores && r.errores.length ? " · errores: " + r.errores.join("; ") : "")); refrescar(main);
+      toast2(r.marcadas + " citas marcadas INGRESADO Y COMP" + (r.errores && r.errores.length ? " · errores: " + r.errores.join("; ") : "")); refrescar(main, true);
     };
     root.onclick = async function (ev) {
       var t;
@@ -425,12 +564,12 @@
       if ((t = ev.target.closest("[data-cancel]"))) {
         var c1 = cita(t.getAttribute("data-cancel")), mot = prompt("¿Cancelar la cita de " + c1.nombre + " (" + hora(c1.datetime) + ")? Se libera el horario.\nMotivo:"); if (mot === null) return;
         var r = await api("ag_cancelar", { id: c1.id, motivo: mot }); if (!r || r.error) { toast2((r && r.error) || "No se pudo", true); return; }
-        toast2("Cita cancelada"); refrescar(main); return;
+        toast2("Cita cancelada"); refrescar(main, true); return;
       }
       if ((t = ev.target.closest("[data-etq]"))) {
         var r2 = await api("ag_etiqueta", { id: t.getAttribute("data-id"), etiqueta: t.getAttribute("data-etq") });
         if (!r2 || r2.error) { toast2((r2 && r2.error) || "No se pudo", true); return; }
-        toast2("Marcada: " + r2.etiqueta); refrescar(main);
+        toast2("Marcada: " + r2.etiqueta); refrescar(main, true);
       }
     };
   }
@@ -459,5 +598,5 @@
   };
   window.addEventListener("hashchange", function () { setTimeout(precargarTicket, 50); });
   setTimeout(precargarTicket, 300);
-  window.MCAgenda = { render: render, wire: wire, hora: hora, hora12: hora12, horaEje: horaEje, hm24: hm24, _k: K };
+  window.MCAgenda = { render: render, wire: wire, precargar: precargar, limpiar: limpiarMem, _mem: function () { return MEM; }, hora: hora, hora12: hora12, horaEje: horaEje, hm24: hm24, _k: K };
 })();

@@ -1,4 +1,4 @@
-const CACHE = "sunsu-2026-12-12-HIST-FOTOS-ACTA";
+const CACHE = "sunsu-2026-12-12-INSTANT";
 const FILES = ["/", "/index.html", "/descuento_justif.js", "/beta-screens.js", "/mc-rol.js", "/beta-inline.js", "/mc-productos.js",
   "/mc-nav.js", "/mc-movil.js", "/mc-promociones.js", "/mc-proveedores.js", "/mc-permisos.js", "/mc-protocolos.js", "/mc-buscar.js", "/mc-conteo.js", "/mc-transferencias.js", "/mc-ajustes.js", "/mc-wa.js", "/mc-tickets.js", "/mc-maestro.js", "/mc-empleados.js", "/mc-edit.js", "/mc-paquetes.js", "/mc-aperturas.js", "/mc-acceso.js", "/mc-barras.js", "/mc-caja.js", "/mc-giftcards.js", "/mc-multas.js", "/mc-clientes.js", "/mc-clientes-dup.js", "/mc-docpdf.js", "/mc-compras.js", "/mc-recepciones.js", "/mc-etiquetas.js", "/mc-consignacion.js", "/mc-agenda.js", "/mc-staff-home.js", "/mc-aviso-tarde.js", "/mc-borradores.js", "/mc-portal.js", "/mc-portal-admin.js", "/mc-scan.js", "/vendor-zxing.js", "/vendor-qrcode.js", "/manifest.webmanifest", "/icon-beta.png", "/icon-beta.svg", "/icon-sunsu-64.png", "/icon-sunsu-180.png", "/icon-sunsu-192.png", "/icon-sunsu-512.png", "/assets/sunsu-logo-celeste.png"];
 
@@ -56,6 +56,17 @@ self.addEventListener("fetch", (event) => {
   const esApp = url.pathname === "/" || url.pathname === "/index.html";
   const betaAsset = esApp || url.pathname.startsWith("/beta/") || FILES.includes(url.pathname);
   if (!betaAsset) return;
+  /* DEV-96 (Emilia 12/12/2026, «la app tiene que ser más rápida»): los .js/.css que index.html pide con ?v=... cambian de URL cada vez que cambia su
+     contenido, así que se sirven DIRECTO del caché del teléfono (antes cada arranque hacía ~40 viajes de revalidación a la red). index.html sigue
+     revalidándose siempre y cada despliegue cambia el nombre del caché, por lo que una versión nueva se baja sola. */
+  const versionado = !esApp && event.request.mode !== "navigate" && url.searchParams.has("v") && /\.(js|css)$/.test(url.pathname);
+  if (versionado) {
+    event.respondWith(caches.match(event.request).then((hit) => hit || fetch(event.request, { cache: "no-cache" }).then((res) => {
+      if (res && res.ok) { const copy = res.clone(); caches.open(CACHE).then((cache) => cache.put(event.request, copy)); }
+      return res;
+    })));
+    return;
+  }
   const pedir = esApp && event.request.mode === "navigate"
     ? fetch(url.href, { cache: "no-cache", credentials: "same-origin" })
     : fetch(event.request, { cache: "no-cache" }); /* DEV-64b: siempre revalidar (ETag/304): GitHub Pages manda max-age=600 y un JS nuevo con la misma URL quedaba 10 min viejo */

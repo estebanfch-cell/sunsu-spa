@@ -43,6 +43,7 @@
         localStorage.removeItem("sunsu.beta.token");
         localStorage.removeItem("sunsu.beta.sesion");
         sessionStorage.clear();
+        for (var i = localStorage.length - 1; i >= 0; i--) { var kk = localStorage.key(i); if (kk && (kk.indexOf("sunsu.swr.") === 0 || kk.indexOf("sunsu.rc.") === 0)) localStorage.removeItem(kk); }
       } catch (e1) {}
       location.reload();
     };
@@ -680,6 +681,7 @@
   .sk-kpis { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 6px; margin: 10px 0; }
   .sk-kpi { height: 58px; }
   .sk-card { height: 52px; margin: 6px 0; }
+  .rc-stale { pointer-events: none; }
   @keyframes sk-shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
 
   .tab-emo { font-size: 1.25rem; line-height: 1; display: block; }
@@ -2565,7 +2567,10 @@ window.MCFmt = (function () {
   return { id: id, tel: tel, resp: resp };
 })();
 const API_LIMITE_MS = { crearTicket: 25000, registrarGC: 20000 };
+/* DEV-96: cualquier guardado/cambio de esta sesión invalida las pantallas guardadas más viejas (así nunca se ve «un ticket que falta» recién creado). */
+const API_ESCRIBE = /(crear|guardar|nuev|edit|actualiz|cancel|anula|aprob|rechaz|registr|enviar|^set|save|update|delete|borrar|elimin|marcar|confirm|recib|ajust|transfer|vincul|ligar|quitar|asocia|cerrar|abrir|cobr|pagar|import|subir|upload|reagend|etiqueta|solicitud|imprim|login|logout)/i;
 async function api(accion, body = {}) {
+  if (API_ESCRIBE.test(String(accion))) window.__escrituraT = Date.now();
   const solPrueba = !!state.vista && accion === "solicitud_crear" && !!state.vistaPrueba;
   if (state.vista && accion !== "ver_como" && !lecturaEnVista(accion) && !solPrueba) {
     if (accion === "solicitud_crear") return { error: "Estás viendo como " + (state.vista.name || "otra persona") + ". Es una vista de solo lectura. Activa «Simular solicitudes» en la barra de arriba para enviar solicitudes que no cambian nada." };
@@ -2633,21 +2638,97 @@ async function api(accion, body = {}) {
 }
 
 const SWR_ACCIONES = new Set(["staff_home", "lugares_list", "bootstrap", "tk_historial", "tk_get", "mcprod_list", "prod_list", "getDashCosm", "asis_hoy", "asis_calendario", "whoami", "getDashboard", "getDashboardHoy"]);
+/* DEV-96 (Emilia 12/12/2026): TODA caché de datos/pantallas es POR USUARIO. La clave lleva la cuenta (y «Ver como»); al cerrar sesión o
+   entrar otra persona se borra todo (sunsuCacheLimpiar). Nunca se muestran datos de otra persona. */
+function cuentaCache() {
+  try {
+    if (previewOn()) return "";
+    const real = state.userReal || state.user;
+    const id = real && (real.id || real.email || real.name);
+    if (!id) return "";
+    return String(id) + (state.vista && state.vista.uid ? "~" + state.vista.uid : "");
+  } catch { return ""; }
+}
+window.sunsuCuentaCache = cuentaCache;
+const CACHE_PREFIJOS = ["sunsu.swr.", "sunsu.rc."];
+const rcMem = new Map();
+function sunsuCacheLimpiar() {
+  rcMem.clear();
+  try {
+    const ks = [];
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && CACHE_PREFIJOS.some((p) => k.indexOf(p) === 0)) ks.push(k); }
+    ks.forEach((k) => localStorage.removeItem(k));
+    localStorage.removeItem("sunsu.cache.cuenta");
+  } catch {}
+  try { if (window.MCAgenda && window.MCAgenda.limpiar) window.MCAgenda.limpiar(); } catch {}
+}
+window.sunsuCacheLimpiar = sunsuCacheLimpiar;
 function swrKey(accion, body) {
+  const c = cuentaCache();
+  if (!c) return "";
   const b = { ...(body || {}) };
   delete b.token;
-  return "sunsu.swr." + accion + ":" + JSON.stringify(b);
+  return "sunsu.swr." + c + "|" + accion + ":" + JSON.stringify(b);
 }
 function swrGet(accion, body) {
+  const k = swrKey(accion, body);
+  if (!k) return null;
   try {
-    const j = JSON.parse(localStorage.getItem(swrKey(accion, body)) || "");
+    const j = JSON.parse(localStorage.getItem(k) || "");
     if (j && j.d && typeof j.d === "object") return j;
   } catch {}
   return null;
 }
 function swrSet(accion, body, d) {
   if (!d || d.error) return;
-  try { localStorage.setItem(swrKey(accion, body), JSON.stringify({ t: Date.now(), d })); } catch {}
+  const k = swrKey(accion, body);
+  if (!k) return;
+  try { localStorage.setItem(k, JSON.stringify({ t: Date.now(), d })); } catch {}
+}
+/* DEV-96: caché de la ÚLTIMA pantalla pintada por ruta (HTML). Al volver a una pantalla se ve al instante (sin esqueleto ni «Cargando…»)
+   y la versión fresca la reemplaza por detrás; si es idéntica no se repinta (sin parpadeo). Memoria siempre; localStorage solo para
+   pantallas de operación diaria (nunca nómina, accesos, usuarios, costos). Abrir un ticket NO pasa por aquí. */
+const RC_MAX_ENTRADA = 300000;
+const RC_MAX_TOTAL = 1500000;
+const RC_PERSISTE = new Set(["tickets", "clientes", "productos", "inventario", "recepciones", "compras", "borradores", "gift", "paquetes", "gift_cards", "caja", "kardex", "lugares", "transferencias", "ajustes", "conteos", "proveedores", "solicitudes"]);
+const RC_NUNCA = new Set(["inicio", "citas", "agenda", "usuarios", "permisos", "acceso", "configuracion", "rol_pagos", "personal", "comisiones", "asistencia", "portal", "aprobaciones", "reportes", "mc"]);
+function rcCacheable(route) {
+  if (!route || route.kind !== "mod") return false;
+  if (RC_NUNCA.has(route.mod)) return false;
+  if (route.mod === "tickets" && route.sub === "t") return false;
+  if (route.mod === "conteos" && route.sub === "hacer") return false;
+  if (route.mod === "clientes" && route.sub === "nuevo") return false;
+  return true;
+}
+function rcClave(route) {
+  const c = cuentaCache();
+  if (!c || !rcCacheable(route)) return "";
+  return "sunsu.rc.p|" + c + "|" + (window.innerWidth <= 860 ? "m" : "d") + "|" + location.hash;
+}
+function rcGet(k) {
+  if (!k) return null;
+  if (rcMem.has(k)) { const x = rcMem.get(k); return x.t < (window.__escrituraT || 0) ? null : x.h; }
+  try {
+    const j = JSON.parse(localStorage.getItem(k) || "null");
+    if (j && typeof j.h === "string" && Date.now() - j.t < 7 * 24 * 3600 * 1000) { rcMem.set(k, { h: j.h, t: j.t }); if (j.t < (window.__escrituraT || 0)) return null; return j.h; }
+  } catch {}
+  return null;
+}
+function rcSet(k, route, h) {
+  if (!k || typeof h !== "string" || h.length > RC_MAX_ENTRADA || /^\s*<p class="err"/.test(h)) return;
+  const t = Date.now();
+  rcMem.set(k, { h, t });
+  if (!RC_PERSISTE.has(route.mod)) return;
+  try {
+    const ks = [];
+    let tot = 0;
+    for (let i = 0; i < localStorage.length; i++) {
+      const kk = localStorage.key(i);
+      if (kk && kk.indexOf("sunsu.rc.p|") === 0 && kk !== k) { const v = localStorage.getItem(kk) || ""; tot += v.length; let tt = 0; try { tt = (JSON.parse(v) || {}).t || 0; } catch {} ks.push([kk, v.length, tt]); }
+    }
+    if (tot + h.length > RC_MAX_TOTAL) { ks.sort((a, b) => a[2] - b[2]); for (const x of ks) { localStorage.removeItem(x[0]); tot -= x[1]; if (tot + h.length <= RC_MAX_TOTAL) break; } }
+    localStorage.setItem(k, JSON.stringify({ t, h }));
+  } catch {}
 }
 async function apiSWR(accion, body = {}, opts = {}) {
   const hit = swrGet(accion, body);
@@ -2673,6 +2754,14 @@ function htmlEsqueleto() {
 function applySession(data) {
   state.user = data.user || null;
   if (state.user && data.usuario) state.user.usuario = data.usuario;
+  try {
+    // DEV-96: otra persona en el mismo teléfono => se borra toda la caché de la anterior.
+    const idReal = !state.vista && state.user && (state.user.id || state.user.email || state.user.name);
+    if (idReal) {
+      const prev = localStorage.getItem("sunsu.cache.cuenta");
+      if (prev !== String(idReal)) { sunsuCacheLimpiar(); localStorage.setItem("sunsu.cache.cuenta", String(idReal)); }
+    }
+  } catch {}
   state.debe_cambiar = !!data.debe_cambiar;
   if (Object.prototype.hasOwnProperty.call(data, "debe_cambiar")) state.passOk = !data.debe_cambiar;
   state.acceso = {};
@@ -3530,6 +3619,7 @@ function paintShell(title) {
       state.tiene_usuarioReal = false;
       state._whoFresh = false;
       state.vista = null;
+      sunsuCacheLimpiar();
       grupoAbierto = "";
       localStorage.removeItem("sunsu.beta.token");
       localStorage.removeItem("sunsu.beta.sesion");
@@ -3841,6 +3931,111 @@ async function montarSunsu(tab) {
     c.appendChild(extra);
   }
 }
+/* DEV-96: precarga en segundo plano en cuanto abre la app y cada vez que vuelve al foco (máx. 1 vez cada 30 s): la Agenda de hoy / mañana /
+   pasado mañana queda lista antes de que la persona toque la pantalla. Además el generador de QR (solo para etiquetas) se baja cuando la
+   app está ociosa en vez de bloquear el arranque (el lector ZXing ya se cargaba solo al abrir la cámara). */
+function precargarApp() {
+  if (!state.token || !state.user || previewOn() || state.vista) return;
+  const idle = window.requestIdleCallback ? (f) => window.requestIdleCallback(f, { timeout: 4000 }) : (f) => setTimeout(f, 800);
+  idle(() => {
+    try {
+      if (acceso("agenda") !== "no" && window.MCAgenda && window.MCAgenda.precargar) void window.MCAgenda.precargar();
+    } catch {}
+    if (!window._qrLazy && typeof window.qrcode !== "function") {
+      window._qrLazy = true;
+      const sc = document.createElement("script");
+      sc.src = "vendor-qrcode.js?v=20261120tk179";
+      sc.async = true;
+      document.head.appendChild(sc);
+    }
+  });
+}
+if (!window._precargaFoco) {
+  window._precargaFoco = true;
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") precargarApp(); });
+  window.addEventListener("focus", () => precargarApp());
+}
+/* DEV-96: «Cargando…» en cualquier pantalla, lista o selector. Cuando algo del DOM pinta un bloque de carga (spinner o «Cargando…») dentro de
+   un contenedor, se cambia ya mismo por la ÚLTIMA versión terminada de ese mismo contenedor (misma cuenta, misma ruta, mismo texto de carga)
+   y queda sin clics hasta que llega la fresca, que la reemplaza sola. No toca nada si no hay versión guardada (primera vez), ni la ruta de abrir
+   tickets. La caché es por usuario (cuentaCache) y se borra al cerrar sesión. */
+(function () {
+  if (window._rcCargando || typeof MutationObserver !== "function") return;
+  window._rcCargando = true;
+  const pend = new Map();
+  const stale = new Map();
+  let tRev = 0;
+  const RX = /cargando|⏳/i;
+  const excluida = () => /tickets\/t\/|\/doc\/(tk|ov)|conteos\/hacer/.test(location.hash);
+  function esCarga(n) {
+    if (!n || n.nodeType !== 1) return "";
+    if (n.id === "main" || n.id === "app") return "";
+    const t = (n.textContent || "");
+    if (t.length > 400 || !RX.test(t)) return "";
+    if (n.classList && n.classList.contains("loading")) return t.trim().slice(0, 60);
+    if (n.querySelector && n.querySelector(".loading")) return t.trim().slice(0, 60);
+    if (t.length <= 90 && /^\s*(⏳\s*)?cargando/i.test(t)) return t.trim().slice(0, 60);
+    return "";
+  }
+  function contenedor(nodo) {
+    let c = nodo.parentElement;
+    while (c && !c.id) c = c.parentElement;
+    return c && c.id !== "app" ? c : null;
+  }
+  function clave(c, txt) {
+    const cu = cuentaCache();
+    if (!cu) return "";
+    return "sunsu.rc.p|" + cu + "|" + (window.innerWidth <= 860 ? "m" : "d") + "|" + location.hash + "|#" + c.id + "|" + txt;
+  }
+  function tieneCarga(c) {
+    if (c.querySelector(".loading")) return true;
+    const x = c.querySelectorAll("p,span,td,div");
+    for (let i = 0; i < x.length && i < 400; i++) { const e = x[i]; if (!e.children.length && /^\s*(⏳\s*)?cargando/i.test(e.textContent || "") && (e.textContent || "").length <= 90) return true; }
+    return false;
+  }
+  function revisar() {
+    tRev = 0;
+    pend.forEach((info, c) => {
+      if (!c.isConnected) { pend.delete(c); return; }
+      if (stale.has(c)) {
+        if (c.innerHTML !== stale.get(c).snap) { stale.delete(c); c.classList.remove("rc-stale"); } else return;
+      }
+      if (tieneCarga(c)) return;
+      pend.delete(c);
+      if (info.hash !== location.hash || !info.k) return;
+      const h = c.innerHTML;
+      if (h.length > 200000) return;
+      try { rcSet(info.k, parseRoute(), h); } catch {}
+    });
+    if (pend.size || stale.size) tRev = setTimeout(revisar, 300);
+  }
+  const ob = new MutationObserver((recs) => {
+    if (!state.token || previewOn() || excluida()) return;
+    for (const r of recs) {
+      for (const n of r.addedNodes) {
+        const txt = esCarga(n);
+        if (!txt) continue;
+        const c = r.target.nodeType === 1 ? (r.target.id && r.target.id !== "app" ? r.target : contenedor(n)) : null;
+        if (!c || c.closest('[class*="mctk"],.mcag-dlg,#mcag-root')) continue;
+        const k = clave(c, txt);
+        if (!k) continue;
+        const prev = pend.get(c);
+        if (!prev) pend.set(c, { k, hash: location.hash });
+        if (stale.has(c)) continue;
+        const hit = rcGet(k);
+        if (hit && hit !== c.innerHTML) {
+          c.innerHTML = hit;
+          c.classList.add("rc-stale");
+          stale.set(c, { snap: c.innerHTML });
+          setTimeout(() => { if (stale.has(c)) { stale.delete(c); c.classList.remove("rc-stale"); } }, 8000);
+        }
+      }
+    }
+    if (!tRev && (pend.size || stale.size)) tRev = setTimeout(revisar, 300);
+  });
+  const arrancar = () => { try { ob.observe(document.body, { childList: true, subtree: true }); } catch {} };
+  if (document.body) arrancar(); else document.addEventListener("DOMContentLoaded", arrancar);
+})();
 function keepApiWarm() {
   if (window._apiWarm || !state.token || previewOn()) return;
   window._apiWarm = setInterval(() => { if (state.token && !previewOn()) void api("ping"); }, 120000);
@@ -3868,6 +4063,32 @@ async function draw() {
       if (cached.tiene_usuario) state.tiene_usuarioReal = true;
     }
   }
+  /* DEV-96: con una sesión guardada en el teléfono NO se espera el whoami para pintar (era un viaje completo al servidor antes de ver
+     nada). Se pinta ya con lo guardado y whoami corre por detrás; si cambió el rol o los módulos, se vuelve a pintar. */
+  if (state.user && !state._whoFresh && !state.vista && !previewOn() && state.passOk === true && !state.debe_cambiar && state.acceso && Object.keys(state.acceso).length) {
+    if (!state._whoPend) {
+      state._whoPend = true;
+      const antes = JSON.stringify([state.user.role, state.acceso]);
+      api("whoami").then((who) => {
+        state._whoPend = false;
+        if (who && who.ok) {
+          applySession(who);
+          state._whoFresh = true;
+          if (JSON.stringify([state.user && state.user.role, state.acceso]) !== antes) void draw();
+        } else if (esAuthError(who)) {
+          state.token = "";
+          state.user = null;
+          state.userReal = null;
+          state.tiene_usuarioReal = false;
+          state._whoFresh = false;
+          sunsuCacheLimpiar();
+          localStorage.removeItem("sunsu.beta.token");
+          localStorage.removeItem("sunsu.beta.sesion");
+          paintLogin(who && who.error);
+        }
+      }).catch(() => { state._whoPend = false; });
+    }
+  } else
   if (!state.user || !state._whoFresh) {
     let who = await api("whoami");
     if (!who.ok && state.vista) {
@@ -3884,6 +4105,7 @@ async function draw() {
       state.userReal = null;
       state.tiene_usuarioReal = false;
       state._whoFresh = false;
+      sunsuCacheLimpiar();
       localStorage.removeItem("sunsu.beta.token");
       localStorage.removeItem("sunsu.beta.sesion");
       paintLogin(who && who.error); return;
@@ -3923,6 +4145,7 @@ async function draw() {
   const main = document.getElementById("main");
   const listo = () => {
     void keepApiWarm();
+    precargarApp();
     void cargarReloj();
     void pintarAviso();
     if (!window._avisoT) window._avisoT = setInterval(() => { if (state.user) void pintarAviso(); }, 60000);
@@ -3963,16 +4186,26 @@ async function draw() {
     listo();
     return;
   }
+  const rcKey = rcClave(route);
+  const rcHit = rcKey ? rcGet(rcKey) : null;
+  let pintado = "";
   const cachedMod = (route.kind === "mod" && route.mod === "inicio" && !state.admin) ? (typeof sunsuSwrGet === "function" ? sunsuSwrGet("staff_home", { periodo: "hoy" }) : null) : null;
   if (cachedMod && cachedMod.d && cachedMod.d.ok && window.MCStaffHome && !esVisorRol()) {
     main.innerHTML = banner() + (window.MCStaffHome.html ? window.MCStaffHome.html(cachedMod.d) : htmlEsqueleto());
+  } else if (rcHit !== null) {
+    pintado = banner() + rcHit;
+    main.innerHTML = pintado;
+    main.classList.add("rc-stale");
   } else {
     main.innerHTML = banner() + htmlEsqueleto();
   }
 
   try {
     const html = route.kind === "doc" ? await renderDoc(route) : await renderMod(route);
-    main.innerHTML = banner() + html;
+    const nuevo = banner() + html;
+    if (nuevo !== pintado) main.innerHTML = nuevo;
+    main.classList.remove("rc-stale");
+    if (rcKey) rcSet(rcKey, route, html);
     bind(main, route);
     const mdName = window.MCMaestro && window.MCMaestro.which ? window.MCMaestro.which(route) : "";
     const mdOn = !!(mdName && document.getElementById("ss-md-" + mdName));
@@ -4017,6 +4250,7 @@ async function draw() {
     if (route.kind === "mod" && route.mod === "proveedores" && route.sub === "nuevo") { const b = main.querySelector('[data-ix-mas="proveedores"]'); if (b) b.click(); }
     autosize(main);
   } catch (e) {
+    main.classList.remove("rc-stale");
     main.innerHTML = banner() + `<p class="err">${esc(e.message || e)}</p>`;
   }
   listo();
@@ -9308,7 +9542,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-12-HIST-FOTOS-ACTA"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-12-INSTANT"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -9503,7 +9737,6 @@ function mostrarNuevaVersion() { if (window.SunsuUpdate) window.SunsuUpdate.pint
 function revisarVersionServidor() { if (window.SunsuUpdate) window.SunsuUpdate.revisarVersionServidor(); }
 window.SunsuUpdate.init();
 </script>
-<script src="vendor-zxing.js?v=20261120tk179"></script>
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261204etq"></script>
 <script src="descuento_justif.js?v=20261211dev89"></script>
@@ -9518,7 +9751,6 @@ window.SunsuUpdate.init();
 <script src="mc-conteo.js?v=20261207bod1"></script>
 <script src="mc-transferencias.js?v=20261120tk179"></script>
 <script src="mc-ajustes.js?v=20261120tk179"></script>
-<script src="vendor-qrcode.js?v=20261120tk179"></script>
 <script src="mc-wa.js?v=20261124tk217"></script>
 <script src="mc-tickets.js?v=20261212hfa"></script>
 <script src="mc-maestro.js?v=20261120tk186"></script>
@@ -9540,7 +9772,7 @@ window.SunsuUpdate.init();
 <script src="mc-recepciones.js?v=20261212hfa"></script>
 <script src="mc-movil.js?v=20261120tk179"></script>
 <script src="mc-promociones.js?v=20261120tk179"></script>
-<script src="mc-agenda.js?v=20261124tk217"></script>
+<script src="mc-agenda.js?v=20261212instant"></script>
 <script src="mc-staff-home.js?v=20261126tk226"></script>
 <script src="mc-aviso-tarde.js?v=20261126tk226"></script>
 <script src="mc-borradores.js?v=20261120tk179"></script>
