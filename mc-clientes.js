@@ -460,16 +460,43 @@
     Promise.resolve().then(hacer).then(function (x) { if (!x || !x.doc) { box.querySelector(".mcpv-b").innerHTML = '<p class="err">No se pudo generar el PDF</p>'; return; } mostrarPdf(box, x.doc, x.nom || "Documento.pdf"); })
       .catch(function (x) { box.querySelector(".mcpv-b").innerHTML = '<p class="err">' + e((x && x.message) || "No se pudo generar el PDF") + "</p>"; });
   }
-  var VACIA = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+  /* DEV-95: el marcador anterior era un GIF incompleto (base64 cortado): el navegador lo dibuja como imagen rota «?» mientras
+     la foto llega y, si la carga fallaba, se quedaba así para siempre. Ahora es un cuadro gris válido, y las fotos van por lote. */
+  var VACIA = "data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='72' height='72'><rect width='72' height='72' fill='#EFE9DF'/></svg>");
   var MINIS = {};
-  /** Miniaturas por el servidor (Drive no deja leerlas directo desde la beta). */
+  function miniGuardada(id) {
+    if (MINIS[id]) return MINIS[id];
+    try { if (typeof _fotoThumbGet === "function") { var c = _fotoThumbGet(id); if (c) return (MINIS[id] = c); } } catch (x) {}
+    return "";
+  }
+  function miniPonerEn(ims, src) { (ims || []).forEach(function (im) { im.onerror = function () { im.onerror = null; im.src = VACIA; }; im.src = src; }); }
+  /** Miniaturas: las del sistema (archivo:) en UN lote (fotos_batch, sin tope de 12); las de Drive por el servidor; ninguna se queda «?». */
   function cargarMinis(root) {
-    [].slice.call(root.querySelectorAll("img[data-mini]")).slice(0, 12).forEach(function (im) {
+    var porId = {}, ids = [], drive = [];
+    [].slice.call(root.querySelectorAll("img[data-mini]")).forEach(function (im) {
       var u = im.getAttribute("data-mini"), id = driveId(u) || (/^archivo:/.test(u) ? u.slice(8) : "");
-      if (!id) { im.src = u; return; }
-      if (MINIS[id]) { im.src = MINIS[id]; return; }
-      api("fotoB64", { id: id, sz: 240 }).then(function (r) { if (r && r.ok) { MINIS[id] = "data:" + (r.mime || "image/jpeg") + ";base64," + r.b64; im.src = MINIS[id]; } });
+      if (!id) { im.onerror = function () { im.onerror = null; im.src = VACIA; }; im.src = u || VACIA; return; }
+      var ya = miniGuardada(id);
+      if (ya) { miniPonerEn([im], ya); return; }
+      if (!porId[id]) { porId[id] = []; (/^archivo:/.test(u) ? ids : drive).push(id); }
+      porId[id].push(im);
     });
+    function listo(id, mime, b64) { var src = "data:" + (mime || "image/jpeg") + ";base64," + b64; MINIS[id] = src; try { if (typeof _fotoThumbPut === "function") _fotoThumbPut(id, src); } catch (x) {} miniPonerEn(porId[id], src); }
+    function uno(id) {
+      return Promise.resolve(api("fotoB64", { id: id, sz: 240 })).then(function (r) { if (r && r.ok && r.b64) listo(id, r.mime, r.b64); else miniPonerEn(porId[id], VACIA); }).catch(function () { miniPonerEn(porId[id], VACIA); });
+    }
+    function lote(L) {
+      if (!L.length) return;
+      Promise.resolve(api("fotos_batch", { ids: L.slice(0, 60) })).then(function (r) {
+        if (!r || !r.ok || !r.items) { L.forEach(uno); return; }
+        var falt = (r.faltan || []);
+        L.slice(0, 60).forEach(function (id) { var x = r.items[id]; if (x && x.b64) listo(id, x.mime, x.b64); else if (falt.indexOf(id) < 0) uno(id); });
+        var resto = falt.concat(L.slice(60));
+        if (resto.length) lote(resto);
+      }).catch(function () { L.forEach(uno); });
+    }
+    lote(ids);
+    drive.forEach(uno);
   }
   window.MCPrevia = { abrir: previa, tarjeta: previaTarjeta, pdf: previaPdf, miniatura: miniatura };
 
@@ -682,9 +709,16 @@
       var dz = ev.target.closest("[data-dzip]"); if (dz) { descargarDoc(dz.getAttribute("data-dzip")); return; }
       var pd = ev.target.closest("[data-pvd]"); if (pd) { previaBucket(pd.getAttribute("data-pvd"), pd.getAttribute("data-pvn")); return; }
       var pt = ev.target.closest("[data-pvt]"); if (pt) { previaTarjeta(pt.getAttribute("data-pvt"), pt.getAttribute("data-pvn")); return; }
-      var hx = ev.target.closest("tr[data-hx]"); if (hx) { var i = +hx.getAttribute("data-hx"); K.abiertos[i] = !K.abiertos[i]; main.querySelector("#mccl-tab").innerHTML = tabHtml(); cargarMinis(main.querySelector("#mccl-tab")); return; }
+      var hx = ev.target.closest("tr[data-hx]"); if (hx) { var i = +hx.getAttribute("data-hx"); K.abiertos[i] = !K.abiertos[i]; main.querySelector("#mccl-tab").innerHTML = tabHtml(); cargarMinis(main.querySelector("#mccl-tab")); var hxi = (d.historial || [])[i]; if (K.abiertos[i] && hxi && hxi.clave && window.MCTickets && window.MCTickets.precargar) { try { window.MCTickets.precargar(hxi.clave, d.key); } catch (x) {} } return; }
       var tr = ev.target.closest("[data-tk]"); if (!tr || ev.target.closest("a")) return;
-      sessionStorage.setItem("mctk.volver", location.hash); go("#/m/tickets/t/" + encodeURIComponent(tr.getAttribute("data-tk")));
+      // DEV-95: el ticket abre AL INSTANTE con lo que el historial ya trae; el detalle completo llega en segundo plano.
+      var ck = tr.getAttribute("data-tk");
+      try {
+        sessionStorage.setItem("mctk.volver", location.hash); sessionStorage.setItem("mctk.cliente", d.key || "");
+        var hh = (d.historial || []).filter(function (x) { return x && x.clave === ck; })[0];
+        if (hh && window.MCTickets && window.MCTickets.previaHistorial) window.MCTickets.previaHistorial(hh, { key: d.key, nombres: (d.datos && d.datos.nombres) || "", apellido: (d.datos && d.datos.apellido) || "", cedula: (d.datos && d.datos.cedula) || "", codigo: d.codigo || "" });
+      } catch (x) {}
+      go("#/m/tickets/t/" + encodeURIComponent(ck));
     };
     wireReg(main); wireAcciones(main);
     if (K.tab === "docs") cargarMinis(main.querySelector("#mccl-tab") || main);
