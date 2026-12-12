@@ -11,7 +11,7 @@ const MOD: Record<string, string> = {
   prod_list: "productos", prod_get: "productos", prod_save: "productos",
   prov_list: "proveedores", prov_save: "proveedores",
   cli_list: "clientes", cli_save: "clientes",
-  stk_saldo: "inventario", stk_kardex: "kardex",
+  stk_saldo: "inventario", stk_kardex: "kardex", stk_invariante: "kardex",
   rfq_list: "compras", rfq_save: "compras", rfq_respuesta: "compras", rfq_adjudicar: "compras",
   oc_list: "compras", oc_get: "compras", oc_save: "compras", oc_cancel: "compras",
   oc_recibir: "compras", oc_recibir_undo: "compras", oc_devolver: "compras", pago_save: "compras",
@@ -33,6 +33,7 @@ function permitido(op: string, rol: string, matriz: Record<string, Partial<Recor
   if (op === "prod_save" && !esAdmin(rol)) return false;
   if ((op === "conteo_aplicar" || op === "ajuste_save") && !esAdmin(rol) && acceso(rol, "inventario", matriz) !== "todos" && acceso(rol, "conteos", matriz) !== "todos") return false;
   if (op === "lugar_guardar" && !esAdmin(rol)) return false;
+  if (op === "stk_invariante" && !esAdmin(rol)) return false;
   return true;
 }
 

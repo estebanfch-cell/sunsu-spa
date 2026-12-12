@@ -3882,7 +3882,7 @@ function refrescarStockTicket(force) {
 }
 window.refrescarStockTicket = refrescarStockTicket;
 var STOCK_SWR = ["getInventario", "getCatalogoTabla", "stk_saldo", "mcprod_list", "prod_list"];
-var STOCK_MUEVE = new Set(["rcp_recibir", "rcp_no_recibido_undo", "compras_recibir", "oc_recibir", "oc_devolver", "oc_cancel", "cns_acta_crear", "cns_restock_guardar", "cns_restock_anular", "cns_conteo_inicial", "cns_conteo_transferir", "conteo_aplicar", "conteo_aprobar", "ajuste_save", "trf_enviar", "trfb_save", "trfb_estado", "crearTicket", "editarTicket", "ticket_editar", "eliminarTicket", "tk_guardar", "tk_cancelar", "tk_envio"]);
+var STOCK_MUEVE = new Set(["rcp_recibir", "rcp_no_recibido_undo", "compras_recibir", "oc_recibir", "oc_devolver", "oc_cancel", "cns_acta_crear", "cns_restock_guardar", "cns_restock_anular", "cns_conteo_inicial", "cns_conteo_transferir", "conteo_aplicar", "conteo_aprobar", "ajuste_save", "trf_enviar", "trfb_save", "trfb_estado", "crearTicket", "editarTicket", "ticket_editar", "eliminarTicket", "tk_guardar", "tk_cancelar", "tk_envio", "trf_save", "trf_recibir", "oc_recibir_undo", "stock_delta", "rst_recibir", "ap_abrir", "ap_anular", "migo_importar", "migo_borrador_aprobar", "migo_borrador_asignar", "migo_borrador_vincular", "migo_borradores_reasignar"]); /* DEV-99: toda acción que mueve stock invalida y refresca */
 function invalidarStock() {
   _stockTkT = 0;
   /* DEV-96: las pantallas guardadas (Inventario, Productos, Recepciones…) más viejas que esta marca se descartan. */
@@ -9579,7 +9579,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-12-DEV98-STOCK"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-12-DEV99-CUADRE"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -9777,7 +9777,7 @@ window.SunsuUpdate.init();
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261204etq"></script>
 <script src="descuento_justif.js?v=20261211dev89"></script>
-<script src="beta-screens.js?v=20261212dev98"></script>
+<script src="beta-screens.js?v=20261212dev99"></script>
 <script src="mc-rol.js?v=20261126rolmod"></script>
 <script src="beta-inline.js?v=20261202soldet"></script>
 <script src="mc-productos.js?v=20261207bod1"></script>

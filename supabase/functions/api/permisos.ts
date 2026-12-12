@@ -87,7 +87,7 @@ const ACCION_MODULO: Record<string, Modulo> = {
   getCatalogo: "productos", getCatalogoTabla: "productos", crearProductoApp: "productos", editarProductoCatalogo: "productos",
   toggleActivoCatalogo: "productos", eliminarProductoApp: "productos", prod_list: "productos",
   prod_get: "productos", prod_save: "productos", prod_foto: "productos",
-  getInventario: "inventario", stk_saldo: "inventario", stk_kardex: "kardex",
+  getInventario: "inventario", stk_saldo: "inventario", stk_kardex: "kardex", stk_invariante: "kardex",
   getEntradas: "compras", registrarEntrada: "compras", getProveedoresApp: "proveedores", getProveedoresTabla: "proveedores",
   guardarProveedorApp: "proveedores", eliminarProveedorApp: "proveedores",
   getOCDataApp: "compras", crearOCApp: "compras", editarOCApp: "compras", ocEliminar: "compras",

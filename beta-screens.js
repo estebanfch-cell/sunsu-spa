@@ -8689,6 +8689,7 @@ function _pintaDashboard(c,d,st){
       +'<div class="dsh-sub">'+_dN(inv.skus)+' SKU con stock · '+(inv.bodegas||[]).map(function(b){return _dE(b.nombre)+' '+_dM(b.valor);}).join(' · ')+'</div>'
       +'<div class="dsh-sub">Stock bajo mínimo: <b>'+_dN(inv.bajos)+'</b> SKU</div>'
       +(raros.length?'<div class="dsh-sub" style="color:#C9761F;margin-top:3px">⚠ Fuera del total, revisar en el conteo (100+ envases en una bodega, ¿ml cargados como unidades?): '+raros.map(function(r){return _dE(r.sku)+' '+_dN(r.cantidad)+' en '+_dE(r.bodega);}).join(' · ')+'</div>':'')
+      +((inv.descuadres||[]).length?'<div class="dsh-sub" style="color:#B04A4A;margin-top:3px">⚠ Kardex ≠ stock (avisar a soporte): '+(inv.descuadres||[]).map(function(r){return _dE(String(r.sku||'').replace(/^SUNSU-/,''))+' stock '+_dN(r.erp_stock)+' / kardex '+_dN(r.kardex);}).join(' · ')+'</div>':'')
       +(inv.error?'<div class="dsh-sub" style="color:#B04A4A">'+_dE(inv.error)+'</div>':'')+'</div>';
     var trCard='<div class="card dsh-card"><div class="dsh-t" style="margin-bottom:4px">Tendencia del margen de productos % <span class="dsh-sub" style="text-transform:none">'+(d.historiaMensual?'por mes':'por día')+'</span></div>'+_dTrend(hist.map(function(x){return {label:x.label,venta:x.valProd,margen:x.margenProd};}),d.metaMargen)+'</div>';
     c.innerHTML='<div class="dsh-wrap">'+head+kVenta+kUtil

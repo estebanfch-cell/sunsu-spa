@@ -513,10 +513,13 @@ export async function calcularDashboard(db: Db, now: Date, p: Row): Promise<Row>
       const b = porBod.get(s(it.bodega)) || { nombre: s(it.bodega), valor: 0, unidades: 0 };
       b.valor += v; b.unidades += q; porBod.set(s(it.bodega), b);
     }
+    // DEV-99: alerta si algún producto de Venta tiene kardex ≠ erp_stock (no debería pasar nunca).
+    let descuadres: Row[] = [];
+    try { const inv = await runErp("stk_invariante", { _rol: "admin" }, db, "dashboard", now); descuadres = ((inv.descuadres as Row[]) || []).slice(0, 30); } catch { descuadres = []; }
     let bajos = 0;
     try { const home = await runErp("home", { _rol: "admin" }, db, "dashboard", now); bajos = ((home.bajos as Row[]) || []).length; } catch { bajos = 0; }
     inventario = {
-      valor: round2(valor), unidades: round2(unidades), skus: new Set(((sal.items as Row[]) || []).filter((it) => n(it.cantidad) > 0).map((it) => skuCode(s(it.sku)))).size, bajos, raros,
+      valor: round2(valor), unidades: round2(unidades), skus: new Set(((sal.items as Row[]) || []).filter((it) => n(it.cantidad) > 0).map((it) => skuCode(s(it.sku)))).size, bajos, raros, descuadres,
       bodegas: [...porBod.values()].filter((b) => b.valor > 0 || b.unidades > 0).sort((a, b) => b.valor - a.valor).map((b) => ({ nombre: b.nombre, valor: round2(b.valor), unidades: round2(b.unidades) })),
       error: "",
     };

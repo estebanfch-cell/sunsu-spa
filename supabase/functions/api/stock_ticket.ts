@@ -62,6 +62,17 @@ export function qtyProductos(L: LineaQty[]): Map<string, number> {
   }
   return m;
 }
+/** DEV-99: productos guardados del ticket. Si tiene líneas beta, esas; si no, las columnas/orig de la fila. */
+export async function qtyGuardada(db: Db, r: Row, refs: string[]): Promise<Map<string, number>> {
+  if (refs.length) {
+    let lin: Row[] = [];
+    try { lin = (await consultar(db, "beta_ticket_lineas", { cols: ["ticket_clave", "tipo", "sku", "cantidad"], filtros: [{ col: "ticket_clave", op: "in", val: refs }], limite: 500 })).rows; }
+    catch { try { lin = (await db.all("beta_ticket_lineas")).filter((l) => refs.includes(s(l.ticket_clave))); } catch { lin = []; } }
+    if (lin.length) return qtyProductos(lin.map((l) => ({ tipo: s(l.tipo), sku: s(l.sku), cantidad: n(l.cantidad) || 1 })));
+  }
+  return qtyDeFila(r);
+}
+
 /** Productos del ticket según sus columnas/orig (tickets sin líneas beta). */
 export function qtyDeFila(r: Row): Map<string, number> {
   return qtyProductos(productQtys(r).map((x) => ({ tipo: "producto", sku: x.sku, cantidad: x.qty })));
@@ -165,7 +176,10 @@ export async function sincronizarStockTicket(db: Db, actor: string, r: Row, now:
   if (!ref) return [];
   const o = r.orig && typeof r.orig === "object" ? r.orig as Row : {};
   const anulado = o.anulado === true || o.cancelado === true;
-  const quiere = anulado ? new Map<string, number>() : (opts.despues ? qtyProductos(opts.despues) : qtyDeFila(r));
+  // DEV-99 (12/12/2026): sin «despues», las líneas guardadas del ticket (beta_ticket_lineas) mandan sobre las columnas de la fila.
+  // TK-SO-2108/2109: los productos venían de la factura Migo y solo vivían en las líneas; con qtyDeFila un re-guardado o
+  // una anulación habría devuelto al stock unidades que sí se vendieron.
+  const quiere = anulado ? new Map<string, number>() : (opts.despues ? qtyProductos(opts.despues) : await qtyGuardada(db, r, refs));
   const post = despuesDelCorte(r);
   const base: PlanIn["base"] = post ? "kardex" : qtyProductos(opts.antes || []);
   let movs: Row[] = [];

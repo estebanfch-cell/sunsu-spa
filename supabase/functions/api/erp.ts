@@ -4,7 +4,7 @@
 
 import { enPrueba, MemoryDb, type Db } from "./db.ts";
 import { ecuadorParts, elegirNumeroOv, facialSku, n, prodCol, round2, s, siguienteTestDoc, skuCode, type Row } from "./domain.ts";
-import { CORTE_ERP, aperturaVenta, aplicarTrasCorte, despuesDeErp } from "./stock_corte.ts";
+import { CORTE_ERP } from "./stock_corte.ts";
 import { asignarTicketBeta } from "./lib.ts";
 import { backfillSO, tomarNumero } from "./series.ts";
 import { famDe, famsConsigDb, consigEfectiva } from "./consig_config.ts";
@@ -195,24 +195,6 @@ function bodegaVentaDe(bodegas: Row[]): Row | undefined {
   return bodegas.find((b) => s(b.codigo) === "VENTA") || bodegas.find((b) => s(b.tipo) === "venta");
 }
 
-async function cortesVenta(db: Db): Promise<Map<string, number> | null> {
-  let rows: Row[] = [];
-  try { rows = await db.all("inventario_corte"); } catch { return null; }
-  const deHoja = rows.filter((r) => s(r.lugar).toUpperCase() === "VENTA" && s(r.fecha).slice(0, 10) === "2026-10-24");
-  if (!deHoja.length) return null;
-  return new Map(deHoja.map((r) => [skuCode(s(r.sku)), n(r.cantidad)]));
-}
-
-function saldoTrasCorte(code: string, pid: string, ventaId: string, movs: Row[], dbMap: Map<string, number> | null) {
-  const ap = dbMap ? (dbMap.get(code) ?? 0) : aperturaVenta(code);
-  const posteriores = movs
-    .filter((m) => String(m.producto_id) === pid && String(m.bodega_id) === ventaId && despuesDeErp(m.fecha))
-    .sort((a, b) => s(a.fecha).localeCompare(s(b.fecha)));
-  return aplicarTrasCorte(ap, posteriores.map((m) => ({
-    delta: n(m.delta), tipo: s(m.tipo), aprobado: !!s(m.aprobado_negativo_por),
-  })));
-}
-
 // 04/12/2026 (Emilia t1087): stock_delta y rst_recibir también en una sola transacción (0071_erp_tx_stock_delta.sql).
 const ATOMIC = new Set(["ov_save", "ticket_aplicar", "ov_anular", "oc_recibir", "pago_save", "stock_delta", "rst_recibir"]);
 
@@ -282,6 +264,27 @@ async function commitErpTx(db: Db, actor: string, op: string, steps: Step[], now
   }
 }
 
+/** DEV-99: por producto+bodega, suma del kardex vs erp_stock. Puro (se prueba sin base). */
+export function invarianteStock(stock: Row[], movs: Row[], productos: Row[], bodegas: Row[]): { revisados: number; descuadres: Row[] } {
+  const ids = new Set(bodegas.map((b) => String(b.id)));
+  const nomB = new Map(bodegas.map((b) => [String(b.id), s(b.nombre) || s(b.codigo)]));
+  const prod = new Map(productos.map((p) => [String(p.id), p]));
+  const st = new Map<string, number>(); const kx = new Map<string, number>();
+  for (const r of stock) { const b = String(r.bodega_id); if (!ids.has(b)) continue; const k = String(r.producto_id) + "|" + b; st.set(k, (st.get(k) || 0) + n(r.cantidad)); }
+  for (const m of movs) { const b = String(m.bodega_id); if (!ids.has(b)) continue; const k = String(m.producto_id) + "|" + b; kx.set(k, (kx.get(k) || 0) + n(m.delta)); }
+  const descuadres: Row[] = [];
+  const keys = new Set([...st.keys(), ...kx.keys()]);
+  for (const k of keys) {
+    const a = round4(st.get(k) || 0), b = round4(kx.get(k) || 0);
+    if (Math.abs(a - b) > 1e-6) {
+      const [pid, bid] = k.split("|"); const p = prod.get(pid);
+      descuadres.push({ producto_id: pid, sku: s(p?.sku), nombre: s(p?.nombre), bodega_id: bid, bodega: nomB.get(bid) || bid, erp_stock: a, kardex: b, diferencia: round4(a - b) });
+    }
+  }
+  descuadres.sort((x, y) => Math.abs(n(y.diferencia)) - Math.abs(n(x.diferencia)) || s(x.sku).localeCompare(s(y.sku)));
+  return { revisados: keys.size, descuadres };
+}
+
 export async function applyPlan(db: Db, actor: string, steps: Step[], now = new Date().toISOString(), op = ""): Promise<Row> {
   steps = unaBodegaVenta(steps as never[]) as Step[];
   const productos = await db.all("erp_productos");
@@ -296,30 +299,9 @@ export async function applyPlan(db: Db, actor: string, steps: Step[], now = new 
     const k = keyOf(String(r.producto_id), String(r.bodega_id), s(r.sububicacion), s(r.lote));
     saldo.set(k, (saldo.get(k) || 0) + n(r.cantidad));
   }
-  // 04/12/2026: stock_delta / rst_recibir parten de erp_stock tal cual (igual que erp_tx en la base),
-  // sin recalcular Venta desde el corte: erp_stock es la única fuente.
-  if (Date.parse(now) >= Date.parse(CORTE_ERP) && op !== "stock_delta" && op !== "rst_recibir") {
-    const ventaB = bodegaVentaDe(bodegas);
-    const dbMap = await cortesVenta(db);
-    if (ventaB) {
-      const vid = String(ventaB.id);
-      for (const p of productos) {
-        const pid = String(p.id);
-        const applied = saldoTrasCorte(skuCode(s(p.sku)), pid, vid, movs, dbMap);
-        let cur = 0;
-        for (const [k, q] of saldo) if (k.startsWith(pid + "|" + vid + "|")) cur += q;
-        if (dbMap || cur < applied.saldo - 1e-9) {
-          const lotKeys = [...saldo.keys()].filter((k) => k.startsWith(pid + "|" + vid + "|"));
-          // TK127: lotes con dueño o revisión (SUNSU, CONSIG, REV:…) son la fuente de verdad; no se aplastan con el corte.
-          const conNombre = lotKeys.some((k) => k.slice((pid + "|" + vid + "|").length).split("|").slice(1).join("|"));
-          if (!conNombre) {
-            for (const k of lotKeys) saldo.delete(k);
-            saldo.set(keyOf(pid, vid), applied.saldo);
-          }
-        }
-      }
-    }
-  }
+  // DEV-99 (12/12/2026): todas las operaciones parten de erp_stock tal cual. Se quitó el recálculo de Venta desde la hoja
+  // del 24/10 (cortesVenta/saldoTrasCorte): pisaba el saldo con un cálculo viejo y, en los caminos no atómicos, escribía ese
+  // número en erp_stock. erp_stock es la única fuente y el kardex suma lo mismo.
   const onHand = (pid: string) => {
     let t = 0;
     for (const [k, q] of saldo) if (k.startsWith(pid + "|")) t += q;
@@ -363,6 +345,23 @@ export async function applyPlan(db: Db, actor: string, steps: Step[], now = new 
   if (op && ATOMIC.has(op)) {
     const committed = await commitErpTx(db, actor, op, steps, now);
     if (committed) return committed;
+  } else if (op && steps.some((x) => x.op === "move")) {
+    // DEV-99: traslados, conteos, ajustes, devoluciones y deshacer recepción también mueven stock en UNA transacción
+    // (erp_tx stock_delta: bloqueo, fila de erp_stock + fila del kardex). Antes se escribía una cantidad absoluta calculada
+    // en memoria y luego el kardex aparte: dos escrituras sueltas que podían descuadrarse.
+    const moves = steps.filter((x) => x.op === "move" && !(x.legacy_ref && legacy.has(x.legacy_ref)));
+    const docs = steps.filter((x) => x.op !== "move");
+    const committed = moves.length ? await commitErpTx(db, actor, "stock_delta", moves, now) : null;
+    if (committed) {
+      for (const step of docs) {
+        if (step.op === "delete") { await db.write(actor, step.table, "delete", step.match, null); continue; }
+        const rows = await db.all(step.table);
+        const hit = rows.find((r) => Object.entries(step.match).every(([k, v]) => r[k] === v || String(r[k]) === String(v)));
+        if (hit) await db.write(actor, step.table, "update", step.match, step.row);
+        else await db.write(actor, step.table, "insert", {}, { ...step.match, ...step.row });
+      }
+      return { ok: true };
+    }
   }
 
   const mem = db instanceof MemoryDb ? db : null;
@@ -473,7 +472,6 @@ export async function runErp(op: string, body: Row, db: Db, actor: string, now =
   if (op === "home" || op === "erp_home") {
     const stock = await db.all("erp_stock");
     const movs = await db.all("erp_movimientos");
-    const dbMap = now.toISOString() >= CORTE_ERP ? await cortesVenta(db) : null;
     const ventaB = bodegaVentaDe(bodegas);
     const mins = await db.all("erp_producto_bodega");
     const bajos = [];
@@ -639,11 +637,20 @@ export async function runErp(op: string, body: Row, db: Db, actor: string, now =
     return { ok: true, local_id: lid, nombre: s(loc.nombre) };
   }
 
+  // DEV-99 (12/12/2026): invariante del stock. Por producto y bodega, la suma del kardex (erp_movimientos) tiene que ser
+  // igual a erp_stock. Solo Venta (y la Consignación vieja, ya vacía) salvo body.todas. Devuelve los que no cuadran.
+  if (op === "stk_invariante") {
+    const stock = await db.all("erp_stock");
+    const movs = await db.all("erp_movimientos");
+    const objetivo = body.todas ? bodegas : bodegas.filter((b) => s(b.codigo) === "VENTA" || s(b.codigo) === "CONSIGNACION" || s(b.tipo) === "venta");
+    const ids = new Set(objetivo.map((b) => String(b.id)));
+    return { ok: true, ...invarianteStock(stock, movs, productos, objetivo.filter((b) => ids.has(String(b.id)))) };
+  }
+
   if (op === "stk_saldo") {
     const stock = await db.all("erp_stock");
     const movs = await db.all("erp_movimientos");
     const corteOn = now.toISOString() >= CORTE_ERP;
-    const dbMap = corteOn ? await cortesVenta(db) : null;
     const ventaB = bodegaVentaDe(bodegas);
     const bid = s(body.bodega_id);
     const items = [];
@@ -904,7 +911,7 @@ export async function runErp(op: string, body: Row, db: Db, actor: string, now =
       if (ol) steps.push({ op: "upsert", table: "erp_oc_lineas", match: { id: ol.id }, row: { recibido: round4(Math.max(0, n(ol.recibido) - n(ln.cantidad))) } });
     }
     steps.push({ op: "upsert", table: "erp_recepciones", match: { id: rec.id }, row: { anulada: true } });
-    await applyPlan(db, actor, steps, now.toISOString());
+    await applyPlan(db, actor, steps, now.toISOString(), op);
     const o = (await db.all("erp_oc")).find((r) => r.id === rec.oc_id);
     if (o) {
       const nuevas = (await db.all("erp_oc_lineas")).filter((r) => r.oc_id === o.id);
@@ -953,7 +960,7 @@ export async function runErp(op: string, body: Row, db: Db, actor: string, now =
     }
     const onC = await famsConsigDb(db);
     if (inmediata && bd) steps.push(...pasosConsumoCabina(bd, paraConsumo, tid, numero, actor, now, porId, onC));
-    await applyPlan(db, actor, steps, now.toISOString());
+    await applyPlan(db, actor, steps, now.toISOString(), op);
     const consumo = inmediata && bd && s(bd.tipo) === "cabina" && paraConsumo.some((ln) => {
       const p = porId.get(String(ln.producto_id));
       return !vendeDesdeCabina(p, s(ln.sku)) && esConsumoConsig(p, s(ln.sku), onC);
@@ -974,7 +981,7 @@ export async function runErp(op: string, body: Row, db: Db, actor: string, now =
       paraConsumo.push({ producto_id: ln.producto_id, sku: s(p?.sku), cantidad: n(ln.cantidad), costo: p?.costo_promedio });
     }
     if (bd) steps.push(...pasosConsumoCabina(bd, paraConsumo, String(t.id), s(t.numero), actor, now, porId, await famsConsigDb(db)));
-    await applyPlan(db, actor, steps, now.toISOString());
+    await applyPlan(db, actor, steps, now.toISOString(), op);
     return { ok: true };
   }
 
@@ -1033,7 +1040,7 @@ export async function runErp(op: string, body: Row, db: Db, actor: string, now =
       steps.push({ op: "move", producto_id: String(ln.producto_id), bodega_id: String(c.bodega_id), delta, tipo: "conteo", doc_tipo: "conteo", doc_id: String(c.id), lote: s(ln.lote), aprobar_negativo: !!body.aprobar_negativo, nota: numero });
     }
     steps.push({ op: "upsert", table: "erp_conteos", match: { id: c.id }, row: { estado: "aplicado" } });
-    await applyPlan(db, actor, steps, now.toISOString());
+    await applyPlan(db, actor, steps, now.toISOString(), op);
     return { ok: true, numero };
   }
 
@@ -1049,7 +1056,7 @@ export async function runErp(op: string, body: Row, db: Db, actor: string, now =
     await applyPlan(db, actor, [
       { op: "upsert", table: "erp_ajustes", match: { id: aj }, row: { numero, bodega_id: s(body.bodega_id), motivo: s(body.motivo), nota: s(body.nota), creado_por: actor, fecha: now.toISOString() } },
       { op: "move", producto_id: String(p.id), bodega_id: s(body.bodega_id), delta, tipo: "ajuste", doc_tipo: "ajuste", doc_id: aj, aprobar_negativo: !!body.aprobar_negativo, nota: s(body.nota) || numero },
-    ], now.toISOString());
+    ], now.toISOString(), op);
     await alertarMinimos(db, actor);
     return { ok: true, numero };
   }
@@ -1057,7 +1064,6 @@ export async function runErp(op: string, body: Row, db: Db, actor: string, now =
   if (op === "reorden_sugerir") {
     const stock = await db.all("erp_stock");
     const movs = await db.all("erp_movimientos");
-    const dbMap = now.toISOString() >= CORTE_ERP ? await cortesVenta(db) : null;
     const ventaB = bodegaVentaDe(bodegas);
     const mins = await db.all("erp_producto_bodega");
     const ocs = await db.all("erp_oc");
@@ -1154,7 +1160,7 @@ export async function runErp(op: string, body: Row, db: Db, actor: string, now =
       const rec = Math.max(0, n(ol.recibido) - (restar.get(String(ol.id)) || 0));
       steps.push({ op: "upsert", table: "erp_oc_lineas", match: { id: ol.id }, row: { recibido: round4(rec) } });
     }
-    await applyPlan(db, actor, steps, now.toISOString());
+    await applyPlan(db, actor, steps, now.toISOString(), op);
     const nuevas = (await db.all("erp_oc_lineas")).filter((r) => r.oc_id === o.id);
     const alguna = nuevas.some((r) => n(r.recibido) > 0);
     const todas = nuevas.every((r) => n(r.recibido) + 1e-9 >= n(r.cantidad)) && alguna;
