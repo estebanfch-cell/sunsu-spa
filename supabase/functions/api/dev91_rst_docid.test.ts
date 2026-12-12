@@ -38,8 +38,10 @@ const stock = (db: MemoryDb, pid: string) => (db.tables.get("erp_stock") || []).
 describe("DEV-91 recibir acta sin orden con id no uuid", () => {
   it("el movimiento de kardex no lleva un doc_id que no sea uuid, y el stock sube desde negativo", async () => {
     const db = semilla();
-    const r = await h(db, "cns_acta_crear", { proveedor_id: "pas", idem: "dev90-allskin-20261212", lineas: [{ producto_id: "a2", cantidad: 7 }, { producto_id: "a6", cantidad: 2 }, { producto_id: "a10", cantidad: 3 }] });
-    assert.equal(r.id, "rsa-dev90-allskin-20261212");
+    // acta antigua con id «rsa-…» (como RST-2026-0009), insertada tal cual
+    db.tables.get("beta_consig_restock")!.push({ id: "rsa-dev90-allskin-20261212", numero: "RST-2026-0009", proveedor_id: "pas", oc_id: null, familia: "AS", desde: "2026-12-12", hasta: "2026-12-12", estado: "abierta", nota: "x",
+      lineas: [{ producto_id: "a2", sku: "AS-002", nombre: "Jabón", cantidad: 7, recibido: 0 }, { producto_id: "a6", sku: "AS-006", nombre: "Parches", cantidad: 2, recibido: 0 }, { producto_id: "a10", sku: "AS-010", nombre: "Crema", cantidad: 3, recibido: 0 }] });
+    const r = { id: "rsa-dev90-allskin-20261212" };
     const c = await h(db, "rcp_recibir", { oc_id: "rst:" + r.id, idem: "p1", grupos: [{ producto_id: "a2", accion: "recibido", cantidad: 7 }, { producto_id: "a6", accion: "recibido", cantidad: 2 }, { producto_id: "a10", accion: "recibido", cantidad: 3 }] });
     assert.equal(c.ok, true, JSON.stringify(c));
     const movs = db.tables.get("erp_movimientos") || [];
@@ -55,5 +57,34 @@ describe("DEV-91 recibir acta sin orden con id no uuid", () => {
     assert.ok(UUID.test(r.id));
     await h(db, "rcp_recibir", { oc_id: "rst:" + r.id, idem: "n1", grupos: [{ producto_id: "a2", accion: "recibido", cantidad: 2 }] });
     assert.equal((db.tables.get("erp_movimientos") || [])[0].doc_id, r.id);
+  });
+});
+
+describe("DEV-91 ids uuid en actas nuevas", () => {
+  it("cns_acta_crear genera id uuid aunque venga clave anti doble toque, y el reintento devuelve la misma", async () => {
+    const db = semilla();
+    const a = await h(db, "cns_acta_crear", { proveedor_id: "pas", idem: "clave-nueva", lineas: [{ producto_id: "a2", cantidad: 1 }] });
+    assert.ok(UUID.test(a.id), "id uuid: " + a.id);
+    const b = await h(db, "cns_acta_crear", { proveedor_id: "pas", idem: "clave-nueva", lineas: [{ producto_id: "a2", cantidad: 1 }] });
+    assert.equal(b.duplicado, true); assert.equal(b.id, a.id);
+    const c = await h(db, "cns_acta_crear", { proveedor_id: "pas", lineas: [{ producto_id: "a6", cantidad: 1 }] });
+    assert.ok(UUID.test(c.id));
+    assert.equal((db.tables.get("beta_consig_restock") || []).length, 2);
+    const r = await h(db, "rcp_recibir", { oc_id: "rst:" + a.id, idem: "u1", grupos: [{ producto_id: "a2", accion: "recibido", cantidad: 1 }] });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.equal((db.tables.get("erp_movimientos") || [])[0].doc_id, a.id);
+  });
+  it("RST-2026-0009 (id rsa-…) sigue igual: el reintento con su clave no crea otra y se recibe sin doc_id inválido", async () => {
+    const db = semilla();
+    db.tables.get("beta_consig_restock")!.push({ id: "rsa-dev90-allskin-20261212", numero: "RST-2026-0009", proveedor_id: "pas", oc_id: null, familia: "AS", desde: "2026-12-12", hasta: "2026-12-12", estado: "abierta", nota: "x",
+      lineas: [{ producto_id: "a2", sku: "AS-002", nombre: "Jabón", cantidad: 7, recibido: 0 }, { producto_id: "a6", sku: "AS-006", nombre: "Parches", cantidad: 2, recibido: 0 }, { producto_id: "a10", sku: "AS-010", nombre: "Crema", cantidad: 3, recibido: 0 }] });
+    const again = await h(db, "cns_acta_crear", { proveedor_id: "pas", idem: "dev90-allskin-20261212", lineas: [{ producto_id: "a2", cantidad: 7 }] });
+    assert.equal(again.duplicado, true); assert.equal(again.id, "rsa-dev90-allskin-20261212"); assert.equal(again.numero, "RST-2026-0009");
+    assert.equal((db.tables.get("beta_consig_restock") || []).length, 1);
+    const r = await h(db, "rcp_recibir", { oc_id: "rst:rsa-dev90-allskin-20261212", idem: "v1", grupos: [{ producto_id: "a2", accion: "recibido", cantidad: 7 }, { producto_id: "a6", accion: "recibido", cantidad: 2 }, { producto_id: "a10", accion: "recibido", cantidad: 3 }] });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.ok((db.tables.get("erp_movimientos") || []).every((m) => m.doc_id == null || UUID.test(String(m.doc_id))));
+    assert.equal(stock(db, "a2"), 6); assert.equal(stock(db, "a6"), 2); assert.equal(stock(db, "a10"), 2);
+    assert.equal((db.tables.get("beta_consig_restock") || [])[0].id, "rsa-dev90-allskin-20261212");
   });
 });

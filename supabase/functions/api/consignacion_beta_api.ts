@@ -230,6 +230,12 @@ extend("cns_restock_anular", "any", async (p, ctx, ses) => {
 /** DEV-91: erp_movimientos.doc_id es uuid (erp_tx hace ::uuid). Los RST normales tienen id uuid; el acta sin orden
  *  creada con clave anti doble toque tiene id «rsa-…», que la base rechaza («invalid input syntax for type uuid») y
  *  la recepción falla. Si el id no es uuid, el movimiento va sin doc_id; el RST sigue identificado por legacy_ref y nota. */
+async function uuidDeClave(clave: string): Promise<string> {
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(clave)));
+  h[6] = (h[6] & 0x0f) | 0x50; h[8] = (h[8] & 0x3f) | 0x80;
+  const x = [...h.slice(0, 16)].map((v) => v.toString(16).padStart(2, "0")).join("");
+  return x.slice(0, 8) + "-" + x.slice(8, 12) + "-" + x.slice(12, 16) + "-" + x.slice(16, 20) + "-" + x.slice(20);
+}
 const docIdRst = (id: string): string | null => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? id : null;
 export const esActaSola = (x: Row): boolean => !!s(x.desde) && s(x.desde).slice(0, 10) === s(x.hasta).slice(0, 10) && !s(x.oc_id);
 const fechaEc = (d: Date) => { const e = ec(d); return e.y + "-" + String(e.m).padStart(2, "0") + "-" + String(e.d).padStart(2, "0"); };
@@ -255,10 +261,13 @@ extend("cns_acta_crear", "any", async (p, ctx, ses) => {
   const prov = (await provsConsig(ctx)).find((x) => x.id === s(p.proveedor_id));
   if (!prov) return { error: "Elige un proveedor en consignación" };
   const idem = s(p.idem).replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 48);
-  const id = idem ? "rsa-" + idem : crypto.randomUUID();
+  // DEV-91: id uuid siempre (antes «rsa-» + clave, que rompía la recepción porque erp_movimientos.doc_id es uuid).
+  // Con clave anti doble toque el uuid sale de la clave, así el reintento encuentra la misma acta.
+  const id = idem ? await uuidDeClave("sunsu-rst-acta:" + idem) : crypto.randomUUID();
   const todos = await todas(ctx, "beta_consig_restock");
   // Reintento (doble toque / red caída tras guardar): devuelve la misma acta, no crea otra.
-  const ya = idem ? todos.find((x) => s(x.id) === id) : undefined;
+  // También reconoce las actas creadas antes con id «rsa-» + clave (RST-2026-0009), sin cambiarlas.
+  const ya = idem ? todos.find((x) => s(x.id) === id || s(x.id) === "rsa-" + idem) : undefined;
   if (ya) return { ok: true, id: s(ya.id), numero: s(ya.numero), duplicado: true };
   const prods = await todas(ctx, "erp_productos");
   const porId = new Map(prods.map((x) => [s(x.id), x]));
