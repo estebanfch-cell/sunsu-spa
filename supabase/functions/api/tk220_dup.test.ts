@@ -15,7 +15,7 @@ import {
 
 const root = new URL("../../../", import.meta.url);
 const file = (p: string) => readFileSync(new URL(p, root), "utf8");
-const CACHE = "sunsu-2026-12-11-DEV88-FANTASMAS";
+const CACHE = "sunsu-2026-12-11-DEV89-MOTIVO";
 
 describe("TK220 · dedupe más fuerte", () => {
   const nicole: Row = {

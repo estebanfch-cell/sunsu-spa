@@ -3481,7 +3481,7 @@ function updatePreview(){
             style="flex:1;padding:6px 9px;border:1.5px solid #D8D0EE;border-radius:8px;background:#fff;color:var(--navy);font-size:0.82rem;font-weight:700;outline:none">
           <span style="font-size:0.65rem;opacity:0.6">${T.descuento.customMode==='pct'?'sobre':'del total'}</span>
         </div>
-        <div id="dsc-justif-slot">${_dscJustifHTML(dscMonto)}</div> /* TK192 Facial prepagado / paquete: visible al tipear el monto */
+        <div id="dsc-justif-slot">${_dscJustifHTML(dscMonto)}</div><!-- TK192 Facial prepagado / paquete: visible al tipear el monto -->
         ${T.descuento.customMode==='pct'?`<div style="display:flex;gap:5px;flex-wrap:wrap">
           ${['Facial','Paquete','Productos','Gift Card','Total'].map(op=>`<button onclick="T.descuento.customTarget='${op}';updatePreview()" style="padding:4px 9px;border-radius:7px;border:1.5px solid ${T.descuento.customTarget===op?'rgba(255,255,255,0.8)':'rgba(255,255,255,0.2)'};background:${T.descuento.customTarget===op?'rgba(255,255,255,0.2)':'transparent'};color:white;font-size:0.65rem;font-weight:${T.descuento.customTarget===op?'700':'400'};cursor:pointer">${op}</button>`).join('')}
         </div>`:''}

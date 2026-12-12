@@ -33,8 +33,8 @@ describe("Descuadre voucher en la tarjeta (Emilia t1003u)", () => {
   it("el cache del service worker coincide y beta-screens está versionado", () => {
     const enSw = (sw.match(/const CACHE = "([^"]+)"/) || [])[1];
     const enHtml = (html.match(/window\.SUNSU_CACHE = "([^"]+)"/) || [])[1];
-    assert.equal(enSw, "sunsu-2026-12-11-DEV88-FANTASMAS");
+    assert.equal(enSw, "sunsu-2026-12-11-DEV89-MOTIVO");
     assert.equal(enHtml, enSw);
-    assert.match(html, /beta-screens\.js\?v=20261205efectivo1/);
+    assert.match(html, /beta-screens\.js\?v=20261211dev89/);
   });
 });

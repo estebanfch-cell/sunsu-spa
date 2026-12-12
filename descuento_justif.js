@@ -48,11 +48,22 @@
     if (hayFF(t)) return "ff";
     if (hayDirecto(t)) return "directo";
     if (hayPromoAuto(t) && !lineasManuales(t).length && customMonto(t, 0) <= 0.004) return "promo";
+    if (t && t.descuento && t.descuento.tipo === "promo") return "promo";
     return "";
   }
   /* True solo si hay un descuento manual > $0 (o «Otra») que ellas tienen que explicar. */
+  /* Canje de paquete: el servidor igual exige motivo si hay descuento manual o etiqueta de
+     descuento (Personalizado), y el canje no trae un motivo propio → mostrar el selector. */
   function pideJustificacion(t, dscMonto) {
-    if (hayGift(t) || hayPaquete(t) || hayCortesia(t) || hayFF(t) || hayDirecto(t)) return false;
+    if (hayGift(t) || hayCortesia(t) || hayFF(t) || hayDirecto(t)) return false;
+    if (hayPaquete(t)) {
+      if (hayPromoAuto(t) && !lineasManuales(t).length && customMonto(t, dscMonto) <= 0.004 && !(t.descuento && t.descuento.tipo === "custom")) return false;
+      if (customMonto(t, dscMonto) > 0.004) return true;
+      if (lineasManuales(t).length) return true;
+      if (t && t._migoHayDescuento) return true;
+      if (t && t.descuento && t.descuento.tipo === "custom") return true;
+      return false;
+    }
     if (hayPromoAuto(t) && !lineasManuales(t).length && customMonto(t, dscMonto) <= 0.004) return false;
     if (customMonto(t, dscMonto) > 0.004) return true;
     if (lineasManuales(t).length) return true;
