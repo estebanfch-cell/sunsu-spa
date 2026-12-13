@@ -1,4 +1,5 @@
 import { handle } from "./handlers.ts";
+import { LOTES } from "./lote.ts";
 import { formatearRespuesta } from "./domain.ts";
 import "./handlers_extra.ts";
 import "./roles_api.ts";
@@ -136,6 +137,9 @@ Deno.serve(async (req) => {
   };
   (ctx as { raiz?: unknown }).raiz = { ...ctx };
   let pre = 0;
+  // DEV-101: tk_get / tk_historial / pg_lista / getDashboard: sus datos en UNA llamada a la base (más las tablas grandes en paralelo).
+  const lote = LOTES[action];
+  if (lote && typeof body.token === "string" && body.token) { try { dbReal.iniciarLote(lote, { ...lote.args(body, ctx.now), token: body.token, accion: action }); } catch { /* sin lote: consultas de siempre */ } }
   try { pre = dbReal.precargar(action); } catch { pre = 0; }
   try {
     const data0 = await handle(action, body, ctx);
@@ -149,7 +153,7 @@ Deno.serve(async (req) => {
     try {
       const top = [...dbReal.traza].sort((a, b) => b[1] - a[1]).slice(0, 6).map((x) => x[0] + "=" + x[1] + "/" + x[2]).join(" ");
       const seq = ms > 2500 ? dbReal.traza.map((x) => x[3] + "+" + x[1] + ":" + x[0].replace(/^all:/, "*") + "/" + x[2]).join(" ").slice(0, 3000) : undefined;
-      console.log(JSON.stringify({ m: action, ms, db: dbReal.llamadas, pre, top, seq }));
+      console.log(JSON.stringify({ m: action, ms, db: dbReal.llamadas, pre, lote: lote ? dbReal.servidas : undefined, top, seq }));
     } catch { /* la medición nunca tumba el pedido */ }
     // Beta (_fmt): cédulas/RUC/pasaportes y celulares limpios en toda respuesta (solo lectura; la hoja no cambia).
     const data = body && (body as Record<string, unknown>)._fmt ? formatearRespuesta(data0) : data0;

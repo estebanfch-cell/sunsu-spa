@@ -12,6 +12,7 @@ import { colTicket, ecuadorParts, n, normCedula, normNombre, round2, s, ymdUtc, 
 import { leerSerie } from "./series.ts";
 import { claveDe } from "./ticket_beta.ts";
 import { consultar, type Filtro } from "./query.ts";
+import { LOTE_CTX } from "./lote.ts";
 import { canjeFacial, esPagoDirecto, estaPagado, faltaDe, faltaFacturaTicket, faseA, facturaCompleta, hayFactura, pagosFaltanFoto, sumaPagosBeta } from "./tickets_beta_api.ts";
 import { esperandoFacturaLunes, exentoCuadre, fechaGye, formaDeTicket } from "./migo_cuadre.ts";
 import { metodosPago } from "./pagos_caja.ts";
@@ -30,6 +31,8 @@ async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await c
 const addD = (ymd: string, d: number) => { const t = new Date(ymd + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() + d); return t.toISOString().slice(0, 10); };
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 const IDX = ["id", "sheet_row", "timestamp", "created_at", "origin", "atendido_por", "estimado", "comp", "comprobante", "cob", "fac", "fac_7", "so_num", "beta_num", "nombre", "apellido", "id_3", "venta_gift", "paquete", "facial_hecho", "servicios_adicionales", "compra_pack_3", "compra_pack_6", "gift_card", "notas_generales"];
+// DEV-101: el lote de tk_historial trae el índice con estas columnas (las del índice + las que usan los filtros).
+LOTE_CTX.colsIdx = [...new Set([...IDX, "borrado_at", "agendado", "fecha_retorno"])];
 
 async function verTodos(ctx: Ctx, ses: Ses): Promise<boolean> {
   return esAdmin(ses.rol) || acceso(ses.rol, "tickets", await matrizDe(ctx.db)) === "todos";

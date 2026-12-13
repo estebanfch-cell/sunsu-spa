@@ -1,5 +1,6 @@
 import type { Row } from "./domain.ts";
 import { type Consulta, type Resultado, urlConsulta } from "./query.ts";
+import { armarLote, ColumnaInexistente, cubrir, servir, type Lote, type LoteDef, type RangoRed } from "./lote.ts";
 
 export interface Db {
   all(table: string): Promise<Row[]>;
@@ -138,7 +139,7 @@ export class SupabaseDb implements Db {
   /** DEV-100: pide en paralelo (máx. 10 a la vez) las tablas que esta acción leyó las últimas veces. */
   precargar(accion: string): number {
     if (!this.memo) return 0;
-    const L = tablasAprendidas(accion).filter((t) => !NUNCA_PRECARGAR.has(t) && !this.memo!.has(t));
+    const L = tablasAprendidas(accion).filter((t) => !NUNCA_PRECARGAR.has(t) && !this.memo!.has(t) && !this.loteTodo.has(t));
     let activos = 0; const cola: (() => void)[] = [];
     const turno = () => new Promise<void>((res) => { if (activos < MAX_PARALELO) { activos++; res(); } else cola.push(() => { activos++; res(); }); });
     const libre = () => { activos--; const f = cola.shift(); if (f) f(); };
@@ -157,10 +158,71 @@ export class SupabaseDb implements Db {
     APRENDIDO.set(accion, { ult, ant: prev ? prev.ult : [] });
     if (APRENDIDO.size > 400) { const k = APRENDIDO.keys().next().value; if (k) APRENDIDO.delete(k); }
   }
+  /* DEV-101: lote de la acción (una sola función de la base al empezar el pedido; ver lote.ts). */
+  private loteP: Promise<Lote | null> | null = null;
+  private loteTodo = new Set<string>();
+  private loteParc = new Set<string>();
+  /** Consultas respondidas desde el lote o desde una tabla completa ya leída en este pedido (sin viaje). */
+  servidas = 0;
+  iniciarLote(def: LoteDef, args: Row): void {
+    if (!this.memo) return;
+    const tablas = [...new Set([...def.todo, ...def.grandes, ...def.parciales, ...tablasAprendidas(String(args.accion || ""))])];
+    this.loteTodo = new Set(def.todo);
+    this.loteParc = new Set(def.parciales);
+    const t0 = Date.now();
+    this.llamadas++;
+    const pLote = (async () => {
+      const res = await this.fetchImpl(this.url + "/rest/v1/rpc/" + encodeURIComponent(def.rpc), { method: "POST", headers: this.headers(), body: JSON.stringify({ p: { ...args, todo: def.todo, tablas } }) });
+      if (!res.ok) { await res.text().catch(() => ""); return null; }
+      return armarLote(await res.json());
+    })().catch(() => null).then((l) => { this.anotar("lote:" + def.rpc, t0, l ? l.filas : -1); return l; });
+    // Rangos grandes (índice de tickets, 90 días): páginas en paralelo, solo con un token con forma de token de la app.
+    const tok = String(args.token || "");
+    const pRangos = tok.length >= 16 && def.rangos ? def.rangos(args).map((r) => this.rangoRed(r).catch(() => null)) : [];
+    this.loteP = Promise.all([pLote, ...pRangos]).then(([l, ...rs]) => {
+      if (!l) return null;
+      for (const e of rs) if (e) { const a = l.parc.get(e.t) || []; a.push(e); l.parc.set(e.t, a); l.filas += e.rows.length; }
+      return l;
+    });
+    // Las tablas grandes que la acción lee completas: en paralelo, en este mismo instante (más rápido que en una sola respuesta).
+    for (const t of def.grandes) this.all(t).catch(() => {});
+  }
+  /** Todas las filas de un rango (ordenadas por id para que las páginas paralelas no se pisen). */
+  private async rangoRed(r: RangoRed) {
+    const filtros = [...(r.gte != null ? [{ col: r.col, op: "gte" as const, val: r.gte }] : []), ...(r.lt != null ? [{ col: r.col, op: "lt" as const, val: r.lt }] : [])];
+    const base = { cols: r.cols.includes("id") ? r.cols : [...r.cols, "id"], filtros, orden: [{ col: "id" }] };
+    const n = Math.max(1, Math.min(10, r.paginas));
+    const pags = await Promise.all(Array.from({ length: n }, (_, i) => this.consultar1(r.t, { ...base, desde: i * 1000, limite: 1000 })));
+    const rows: Row[] = [];
+    for (const p of pags) rows.push(...p.rows);
+    let ult = pags[pags.length - 1].rows.length, d = n * 1000;
+    while (ult === 1000 && d < 100000) { const p = await this.consultar1(r.t, { ...base, desde: d, limite: 1000 }); rows.push(...p.rows); ult = p.rows.length; d += 1000; }
+    return { t: r.t, tipo: "rango" as const, col: r.col, gte: r.gte, lt: r.lt, cols: base.cols, rows };
+  }
+  private async consultarLocal(table: string, q: Consulta): Promise<Resultado | null> {
+    if (!this.loteP || !this.memo) return null;
+    if (!this.loteTodo.has(table) && !this.loteParc.has(table) && !this.memo.has(table)) return null;
+    const l = await this.loteP;
+    if (!l || this.loteP == null) return null;
+    const tipos = l.tipos[table];
+    if (!tipos) return null;
+    let full: Row[] | null | undefined = l.todo.get(table);
+    if (!full && this.memo.has(table)) full = await this.memo.get(table)!.catch(() => null);
+    const filas = full || cubrir(l.parc.get(table), q, tipos);
+    if (!filas) return null;
+    const r = servir(filas, q, tipos);
+    if (r) { this.servidas++; this.anotar("lote>" + table, Date.now(), r.rows.length); }
+    return r;
+  }
   async all(table: string): Promise<Row[]> {
     this.leidas.add(table);
     if (!this.memo) return this.allRed(table);
     let pr = this.memo.get(table);
+    if (!pr && this.loteP && this.loteTodo.has(table)) {
+      pr = this.loteP.then((l) => { if (l && l.todo.has(table)) { this.servidas++; return l.todo.get(table)!; } return this.allRed(table); });
+      this.memo.set(table, pr);
+      pr.catch(() => { this.memo?.delete(table); });
+    }
     if (!pr) {
       pr = this.allRed(table);
       this.memo.set(table, pr);
@@ -230,7 +292,7 @@ export class SupabaseDb implements Db {
     const k = table + "|" + JSON.stringify(q);
     let pr = this.memoQ.get(k);
     if (!pr) {
-      pr = this.consultarRed(table, q);
+      pr = this.consultarLocal(table, q).catch((e) => { if (e instanceof ColumnaInexistente) throw new Error(table + " 400 columna inexistente: " + e.message); return null; }).then((x) => x || this.consultarRed(table, q));
       this.memoQ.set(k, pr);
       pr.catch(() => { if (this.memoQ?.get(k) === pr) this.memoQ.delete(k); });
     }
@@ -312,6 +374,7 @@ export class SupabaseDb implements Db {
     // Tablas nuevas de la beta (0045+) van por app_beta_write; app_write sigue igual.
     if (this.memo) this.memo.clear();
     if (this.memoQ) this.memoQ.clear();
+    this.loteP = null; this.loteTodo.clear(); this.loteParc.clear();
     this.llamadas++;
     const fn = BETA_TABLAS.has(table) ? "app_beta_write" : "app_write";
     const res = await this.fetchImpl(`${this.url}/rest/v1/rpc/${fn}`, {
@@ -326,6 +389,7 @@ export class SupabaseDb implements Db {
   async rpc(name: string, args: Row): Promise<unknown> {
     if (this.memo) this.memo.clear();
     if (this.memoQ) this.memoQ.clear();
+    this.loteP = null; this.loteTodo.clear(); this.loteParc.clear();
     this.llamadas++;
     const res = await this.fetchImpl(`${this.url}/rest/v1/rpc/${encodeURIComponent(name)}`, {
       method: "POST",

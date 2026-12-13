@@ -147,9 +147,9 @@ describe("TK226 · cierre automático si el cambio ya está aplicado", () => {
   it("cache al día", () => {
     const html = file("index.html");
     const sw = file("sw.js");
-    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-12-DEV100-FILTROS"/);
-    assert.match(sw, /const CACHE = "sunsu-2026-12-12-DEV100-FILTROS"/);
+    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-12-DEV101-LOTE"/);
+    assert.match(sw, /const CACHE = "sunsu-2026-12-12-DEV101-LOTE"/);
     assert.match(html, /beta-inline\.js\?v=20261202soldet/);
-    assert.match(html, /beta-screens\.js\?v=20261212dev100f/);
+    assert.match(html, /beta-screens\.js\?v=20261212dev101l/);
   });
 });

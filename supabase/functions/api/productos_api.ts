@@ -8,6 +8,7 @@ import type { Ctx, Ses } from "./lib.ts";
 import { actorOf, guardarArchivo } from "./lib.ts";
 import { acceso, esAdmin, esSuperAdmin, matrizDe } from "./permisos.ts";
 import { facialSku, n, productQtys, round2, s, skuCode, type Row, PROD_COLS } from "./domain.ts";
+import { LOTE_CTX } from "./lote.ts";
 import { runErp } from "./erp.ts";
 import {
   CAMPOS_COSTO, FAMILIA_NUMERICA, GRUPO_NOMBRE, codigoNorm, codigosDeFuentes, familiasDe, prefijoNormal, siguienteCodigo, SUBS_CABINA, codigoCabina, estadoStock, limpiarCambios, lineasOcLegacy,
@@ -121,7 +122,7 @@ async function cargarBase(ctx: Ctx, ses: Ses): Promise<Base> {
   // DEV-100: solo los tickets de los últimos 90 días y solo las columnas de productos (antes bajaba la tabla entera, 2 400 filas).
   let t90: Row[];
   try {
-    t90 = (await consultar(ctx.db, "tickets", { cols: ["id", "timestamp", "borrado_at", "orig", "origin", ...PROD_COLS.map((c) => c.col)], filtros: [{ col: "borrado_at", op: "is_null" }, { col: "timestamp", op: "gte", val: desde }] })).rows;
+    t90 = (await consultar(ctx.db, "tickets", { cols: COLS90, filtros: [{ col: "borrado_at", op: "is_null" }, { col: "timestamp", op: "gte", val: desde }] })).rows;
   } catch { t90 = await safeAll(ctx, "tickets"); }
   for (const t of t90) {
     if (t.borrado_at || s(t.timestamp).slice(0, 10) < desde) continue;
@@ -642,3 +643,8 @@ extend("mcprod_nuevo", "any", async (p, ctx, ses) => {
   if (p.pvp != null && p.pvp !== "") await ctx.db.write(actorOf(ses), "erp_productos", "update", { id: s(out.id) }, { beta_pvp: round2(n(p.pvp)), beta_editado_por: actorOf(ses), beta_editado_at: ctx.now.toISOString() });
   return { ok: true, id: out.id, sku, familia: prefijo };
 });
+
+// DEV-101: el lote de tk_get trae estas mismas filas (90 días, mismas columnas) en su única llamada.
+const COLS90 = ["id", "timestamp", "borrado_at", "orig", "origin", ...PROD_COLS.map((c) => c.col)];
+LOTE_CTX.cols90 = COLS90;
+LOTE_CTX.bodConsig = BOD_CONSIG;

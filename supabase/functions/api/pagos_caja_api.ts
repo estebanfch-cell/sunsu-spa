@@ -10,6 +10,7 @@ import { ticketPorClave, agregarComprobante, archivoIdDe, compsVivos, estaCobrad
 import { veTicket } from "./inline_api.ts";
 import { claveDe } from "./ticket_beta.ts";
 import { consultar } from "./query.ts";
+import { ventanaPgLista } from "./lote.ts";
 import { leerSerie } from "./series.ts";
 import { CATEGORIAS_GASTO, ENTRAN, ETQ_CAJA, ETQ_METODO, METODOS, MOV_PERSONAL, SALEN, estadoCobro, filasPagoLegado, metodosPago, montoDe, montoMigoDelTicket, pagosDe, pagosLegadoSinDuplicar, saldoDe } from "./pagos_caja.ts";
 
@@ -173,7 +174,11 @@ extend("pg_lista", "any", async (p, ctx, ses) => {
   const beta = (await todas(ctx, "beta_pagos")).filter((x) => { const d = diaEc(x.fecha); return d >= desde && d <= hasta; })
     .map((x) => ({ id: s(x.id), fuente: "beta", fecha: s(x.fecha), clave: s(x.ticket_clave), metodo: s(x.metodo), monto: n(x.monto), ref: s(x.ref), por: s(x.registrado_por), anulado: x.anulado === true, motivo: s(x.anulado_motivo) }));
   const legado: Row[] = [];
-  for (const t of await todas(ctx, "tickets")) {
+  // DEV-101: solo los tickets de esas fechas (un día de margen a cada lado; el filtro exacto sigue abajo). Antes bajaba los 2.400.
+  const w = ventanaPgLista(desde <= hasta ? desde : hasta, desde <= hasta ? hasta : desde);
+  let tks: Row[];
+  try { tks = (await consultar(ctx.db, "tickets", { filtros: [{ col: "timestamp", op: "gte", val: w.gte }, { col: "timestamp", op: "lt", val: w.lt }] })).rows; } catch { tks = await todas(ctx, "tickets"); }
+  for (const t of tks) {
     if (t.borrado_at || !b(t.cob)) continue;
     const d = ymdUtc(t.timestamp); if (d < desde || d > hasta) continue;
     const clave = claveDe(t, leerSerie(t, "so_num"));
