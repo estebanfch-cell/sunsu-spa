@@ -564,7 +564,14 @@ export function turnosSinSalida<T extends { tipo: string; ts: string; anulado?: 
   for (const r of vivos) {
     const t = String(r.tipo);
     if (t === "entrada") {
-      if (abierto) abiertos.push({ entrada: abierto, ymd: ecuadorParts(new Date(abierto.ts)).ymd });
+      if (abierto) {
+        // DEV-100 (bug real, 12/12/2026): un doble toque guarda 2–4 «entrada» en el mismo segundo. Antes la primera quedaba
+        // como turno abierto PARA SIEMPRE y la salida automática se volvía a insertar en cada corrida (8 150 salidas repetidas
+        // desde el 03/12). Otra entrada el mismo día a ≤ 10 min de la abierta es la misma entrada.
+        const dif = Math.abs(new Date(r.ts).getTime() - new Date(abierto.ts).getTime());
+        if (dif <= 10 * 60000 && ecuadorParts(new Date(r.ts)).ymd === ecuadorParts(new Date(abierto.ts)).ymd) continue;
+        abiertos.push({ entrada: abierto, ymd: ecuadorParts(new Date(abierto.ts)).ymd });
+      }
       abierto = r;
     } else if (t === "salida" && abierto && String(r.ts) >= String(abierto.ts)) {
       abierto = null;

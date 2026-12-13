@@ -329,32 +329,34 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
   const exclSistema = { facial: b(r.excluir_facial), paquete: b(r.excluir_paquete), producto: b(r.excluir_producto), extras: b(r.excluir_extras) };
   const exclBeta = cab?.excluir_cosmetologa === true || calc.lineas.some((l) => l.excluir_comision);
   const admin = esAdmin(ses.rol);
-  const nombresSku = await nombresDeSku(ctx, calc.lineas as unknown as Row[]);
-  // TK207: el aviso compara la suma de TODOS los pagos no anulados con el total de las líneas
-  // (nunca el estimado de la hoja, que puede ser un solo cobro o un descuento mal aplicado).
-  let betaPagosAlerta: Row[] = [];
-  try { betaPagosAlerta = (await consultar(ctx.db, "beta_pagos", { filtros: [{ col: "ticket_clave", op: "eq", val: clave }] })).rows.filter((x) => x.anulado !== true); }
-  catch { betaPagosAlerta = []; }
-  const avisoCobro = alertaDescuadreCobrado(sumaPagosBeta(betaPagosAlerta), calc.total);
-  const dFac = cab && cab.datos && typeof cab.datos === "object" ? (cab.datos as Row).factura : "";
-  let linkFac: unknown = "";
-  try {
-    const ln = (await consultar(ctx.db, "beta_cuadre_link", { filtros: [{ col: "ticket_id", op: "eq", val: n(r.id) }], limite: 1 })).rows[0];
-    linkFac = ln?.factura;
-  } catch { linkFac = ""; }
-  const facRealLed = hayFactura(r.fac_7, dFac, linkFac);
-  const pagoDirLed = esPagoDirecto(r);
-  const paqsMejora = cab?.lineas_beta === true && !vacias && ymdUtc(r.timestamp) >= FALTA_DESDE
-    ? await paquetesDe(ctx.db, normCedula(s(r.id_3)), normNombre(s(r.nombre) + " " + s(r.apellido))).catch(() => [] as Row[])
-    : [] as Row[];
-  const faltaFacLed = faltaFacturaTicket({ anulado, facReal: facRealLed, total: calc.total, fecha: ymdUtc(r.timestamp), pagoDirecto: pagoDirLed , exento: exentoFaltaFactura(r, cab) });
-  // DEV-80 rendimiento: estas cuatro lecturas no dependen entre sí; antes iban una tras otra (~2 s de espera sumada).
-  const colaExtras = await Promise.all([
+  // DEV-100: todo lo que sigue es independiente entre sí: arranca junto (antes ~8 viajes a la base en fila antes de los extras).
+  const pColaExtras = Promise.all([
     extrasTicket(ctx, ses, r, cab, calc.total),
     cuadreVista(ctx, r, calc.lineas as unknown as Row[], cab, ses, cat, promos),
     listaStaffActivo(ctx),
     import("./ticket_edicion_api.ts").then((m) => m.edicionPendienteDe(ctx, claveDe(r, leerSerie(r, "so_num")))),
   ]);
+  pColaExtras.catch(() => {});
+  const pNombresSku = nombresDeSku(ctx, calc.lineas as unknown as Row[]);
+  const pBetaPagosAlerta = consultar(ctx.db, "beta_pagos", { filtros: [{ col: "ticket_clave", op: "eq", val: clave }] }).then((x) => x.rows.filter((y) => y.anulado !== true)).catch(() => [] as Row[]);
+  const pLinkFacV = consultar(ctx.db, "beta_cuadre_link", { filtros: [{ col: "ticket_id", op: "eq", val: n(r.id) }], limite: 1 }).then((x) => x.rows[0]?.factura as unknown).catch(() => "" as unknown);
+  const pPaqsMejora = cab?.lineas_beta === true && !vacias && ymdUtc(r.timestamp) >= FALTA_DESDE
+    ? paquetesDe(ctx.db, normCedula(s(r.id_3)), normNombre(s(r.nombre) + " " + s(r.apellido))).catch(() => [] as Row[])
+    : Promise.resolve([] as Row[]);
+  pNombresSku.catch(() => {});
+  const nombresSku = await pNombresSku;
+  // TK207: el aviso compara la suma de TODOS los pagos no anulados con el total de las líneas
+  // (nunca el estimado de la hoja, que puede ser un solo cobro o un descuento mal aplicado).
+  const betaPagosAlerta: Row[] = await pBetaPagosAlerta;
+  const avisoCobro = alertaDescuadreCobrado(sumaPagosBeta(betaPagosAlerta), calc.total);
+  const dFac = cab && cab.datos && typeof cab.datos === "object" ? (cab.datos as Row).factura : "";
+  const linkFac: unknown = await pLinkFacV;
+  const facRealLed = hayFactura(r.fac_7, dFac, linkFac);
+  const pagoDirLed = esPagoDirecto(r);
+  const paqsMejora = await pPaqsMejora;
+  const faltaFacLed = faltaFacturaTicket({ anulado, facReal: facRealLed, total: calc.total, fecha: ymdUtc(r.timestamp), pagoDirecto: pagoDirLed , exento: exentoFaltaFactura(r, cab) });
+  // DEV-80 rendimiento: estas cuatro lecturas no dependen entre sí; antes iban una tras otra (~2 s de espera sumada).
+  const colaExtras = await pColaExtras;
   return {
     ok: true, clave, admin, falta: (await hay(ctx)) ? "" : FALTA, nombresSku,
     ticket: {
@@ -1038,16 +1040,31 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
   const pPaqs = paquetesDe(ctx.db, normCedula(ced), normNombre(s(r.nombre) + " " + s(r.apellido)));
   const pSug: Promise<Row[]> = (async () => { try { const { facturasSugeridas } = await import("./tk_ligar_factura_api.ts"); return await facturasSugeridas(ctx, r, cab); } catch { return [] as Row[]; } })();
   pReag.catch(() => {}); pEnvios.catch(() => {}); pPaqs.catch(() => {}); pSug.catch(() => {});
-  const reg = (ced ? await registroDe(ctx, [ced], []) : []).filter((x) => !x.borrado_at && normCedula(x.cedula) === normCedula(ced)).sort((a, b0) => s(b0.timestamp).localeCompare(s(a.timestamp)))[0];
+  // DEV-100 (Emilia 12/12/2026, «arregla de profundo»): las demás lecturas de esta clienta/ticket tampoco dependen entre sí:
+  // arrancan todas juntas (antes eran ~15 viajes a la base uno tras otro, ~1 s). Misma lógica y mismos permisos.
+  const pReg: Promise<Row[]> = ced ? registroDe(ctx, [ced], []) : Promise.resolve([] as Row[]);
+  const pFc: Promise<Row> = (async () => { const k = claveCliente(r); if (!k) return {}; const fr = (await consultar(ctx.db, "beta_clientes", { cols: ["key", "datos", "codigo", "telefono"], filtros: [{ col: "key", op: "eq", val: k }], limite: 1 })).rows[0]; return { ...((fr?.datos || {}) as Row), _codigo: s(fr?.codigo), _telCol: s(fr?.telefono) }; })();
+  const cedV0 = ced ? cedVariantes([ced]) : [];
+  const pPorCed: Promise<Row[]> = cedV0.length ? consultar(ctx.db, "clientas_antiguas", { filtros: [{ col: "cedula", op: "in", val: cedV0.slice(0, 20) }], limite: 20 }).then((x) => x.rows) : Promise.resolve([] as Row[]);
+  const pBetaPagos: Promise<Row[]> = consultar(ctx.db, "beta_pagos", { filtros: [{ col: "ticket_clave", op: "eq", val: clave }] }).then((x) => x.rows.filter((y) => y.anulado !== true)).catch(() => [] as Row[]);
+  const codsGc0 = [...codigosGc(r.venta_gift), ...codigosGc(r.gift_card)];
+  const pGcs: Promise<Row[]> = codsGc0.length ? consultar(ctx.db, "gift_cards", { filtros: [{ col: "codigo_gc", op: "in", val: codsGc0 }] }).then((x) => x.rows) : Promise.resolve([] as Row[]);
+  const pDig: Promise<Row[]> = codsGc0.length ? consultar(ctx.db, "gift_cards_digitales", { filtros: [{ col: "codigo", op: "in", val: codsGc0 }] }).then((x) => x.rows) : Promise.resolve([] as Row[]);
+  const pCats: Promise<Row[]> = codsGc0.length ? ctx.db.all("catalogo").catch(() => [] as Row[]) : Promise.resolve([] as Row[]);
+  const pPacksGc: Promise<Row[]> = codsGc0.length ? ctx.db.all("paquetes").catch(() => [] as Row[]) : Promise.resolve([] as Row[]);
+  const pFlags: Promise<Row[]> = consultar(ctx.db, "beta_ticket_flags", { filtros: [{ op: "or", de: [{ col: "ticket_clave", op: "eq", val: clave }, { col: "ticket_id", op: "eq", val: n(r.id) }] }] }).then((x) => x.rows).catch(() => todas(ctx, "beta_ticket_flags"));
+  const pLinkFac: Promise<unknown> = consultar(ctx.db, "beta_cuadre_link", { filtros: [{ col: "ticket_id", op: "eq", val: n(r.id) }], limite: 1 }).then((x) => x.rows[0]?.factura).catch(() => "");
+  const pOtro: Promise<boolean> = Promise.resolve(otroNombre(ctx, r)).then((x) => !!x);
+  for (const pr of [pReg, pFc, pPorCed, pBetaPagos, pGcs, pDig, pCats, pPacksGc, pFlags, pLinkFac, pOtro] as Promise<unknown>[]) pr.catch(() => {});
+  const reg = (await pReg).filter((x) => !x.borrado_at && normCedula(x.cedula) === normCedula(ced)).sort((a, b0) => s(b0.timestamp).localeCompare(s(a.timestamp)))[0];
   // Ficha de la clienta (beta_clientes): manda sobre la fila vieja del ticket y el registro.
   let fc: Row = {};
-  try { const k = claveCliente(r); if (k) { const fr = (await consultar(ctx.db, "beta_clientes", { cols: ["key", "datos", "codigo", "telefono"], filtros: [{ col: "key", op: "eq", val: k }], limite: 1 })).rows[0]; fc = { ...((fr?.datos || {}) as Row), _codigo: s(fr?.codigo), _telCol: s(fr?.telefono) }; } } catch { fc = {}; }
+  try { fc = await pFc; } catch { fc = {}; }
   const vf = (x: unknown) => (s(x) ? s(x) : undefined);
   let antigua: Row = {};
   try {
     // DEV-80 rendimiento: busca solo a esta clienta (antes bajaba clientas_antiguas entera, ~0,6 MB).
-    const cedV = ced ? cedVariantes([ced]) : [];
-    const porCed = cedV.length ? (await consultar(ctx.db, "clientas_antiguas", { filtros: [{ col: "cedula", op: "in", val: cedV.slice(0, 20) }], limite: 20 })).rows.filter((x) => normCedula(x.cedula) === normCedula(ced)) : [];
+    const porCed = (await pPorCed).filter((x) => normCedula(x.cedula) === normCedula(ced));
     if (porCed.length === 1) antigua = porCed[0];
     else if (!porCed.length) {
       const nomTxt = [s(d.nombre ?? vf(fc.nombres) ?? r.nombre), s(d.apellido ?? vf(fc.apellido) ?? r.apellido)].filter(Boolean).join(" ");
@@ -1077,9 +1094,7 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
   info.tiene_tel = tiene_tel;
   if (!conTelefono(ses)) delete info.telefono;
   if (!conEmail(ses) && !conTelefono(ses)) delete info.email;
-  let betaPagos: Row[] = [];
-  try { betaPagos = (await consultar(ctx.db, "beta_pagos", { filtros: [{ col: "ticket_clave", op: "eq", val: clave }] })).rows.filter((x) => x.anulado !== true); }
-  catch { betaPagos = []; }
+  const betaPagos: Row[] = await pBetaPagos;
   const pagadoBeta = sumaPagosBeta(betaPagos);
   const stCob = estadoCobro({ cobrado: estaCobrado(r, d.factura, undefined, cab), cobradoMonto: n(r.estimado), totalLineas: total, pagadoBeta, anulado: (r.orig && typeof r.orig === "object" ? (r.orig as Row).anulado === true : false) });
   const metodos = metodosPago(r.comp);
@@ -1088,12 +1103,11 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
   const migoVoucher = (d.pago_migo && typeof d.pago_migo === "object" ? d.pago_migo as Row : null) || (sugeridas.find((x) => !!tipoFotoPago(x.forma)) || null);
   const pagosFaltan = pagosFaltanFoto({ beta: betaPagos, legado: pagos.pagosLegado, comps: compsVivos(d), comprobanteTicket: colTicket(r, "comprobante"), fecha: s(r.timestamp), migo: migoVoucher });
   // Gift cards: vendidas en el ticket y canjeadas en el ticket.
-  const codsGc = [...codigosGc(r.venta_gift), ...codigosGc(r.gift_card)];
-  const gcs = codsGc.length ? (await consultar(ctx.db, "gift_cards", { filtros: [{ col: "codigo_gc", op: "in", val: codsGc }] })).rows : [];
-  const dig = codsGc.length ? (await consultar(ctx.db, "gift_cards_digitales", { filtros: [{ col: "codigo", op: "in", val: codsGc }] })).rows : [];
+  const gcs = await pGcs;
+  const dig = await pDig;
   // DEV-80: el saldo de gift card es lo único que usa catalogo/paquetes completos: sin gift cards no se bajan.
-  const cats = codsGc.length ? await ctx.db.all("catalogo").catch(() => [] as Row[]) : [] as Row[];
-  const packsGc = codsGc.length ? await ctx.db.all("paquetes").catch(() => [] as Row[]) : [] as Row[];
+  const cats = await pCats;
+  const packsGc = await pPacksGc;
   const gc = (cod: string, uso: string) => {
     const g = gcs.find((x) => !x.borrado_at && s(x.codigo_gc) === cod), dg = dig.find((x) => s(x.codigo) === cod);
     return { codigo: cod, uso, valor: s(g?.valor), saldo: g && admin ? saldoGift(g, cats, packsGc) : undefined, usado: g?.usado === true,
@@ -1110,19 +1124,12 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
     delTicket: paquetesDelTicket(paqs, r, clave).map((p) => ({ id: p.id, codigo: p.codigo, nombre: p.nombre, usados: p.usados, total: p.total, pendientes: p.pendientes, estado: p.estado })),
   };
   const envios = await pEnvios;
-  let flagsSrc: Row[] = [];
-  try {
-    flagsSrc = (await consultar(ctx.db, "beta_ticket_flags", { filtros: [{ op: "or", de: [{ col: "ticket_clave", op: "eq", val: clave }, { col: "ticket_id", op: "eq", val: n(r.id) }] }] })).rows;
-  } catch { flagsSrc = await todas(ctx, "beta_ticket_flags"); }
+  const flagsSrc: Row[] = await pFlags;
   const flags = flagsSrc.filter((f) => !f.resuelto && (n(f.ticket_id) === n(r.id) || s(f.ticket_clave) === clave))
     .map((f) => ({ id: s(f.id), motivo: s(f.motivo), detalle: admin ? s(f.detalle) : "", factura: s(f.factura), fuente: s(f.fuente) }));
   const reag = await pReag;
   const orig = r.orig && typeof r.orig === "object" ? r.orig as Row : {};
-  let linkFac: unknown = "";
-  try {
-    const ln = (await consultar(ctx.db, "beta_cuadre_link", { filtros: [{ col: "ticket_id", op: "eq", val: n(r.id) }], limite: 1 })).rows[0];
-    linkFac = ln?.factura;
-  } catch { linkFac = ""; }
+  const linkFac: unknown = await pLinkFac;
   const anulado = orig.anulado === true, facReal = hayFactura(r.fac_7, d.factura, linkFac), cobrado = estaPagado(r, { factura: d.factura, linkFac, pagadoBeta, total, cab });
   const sinCobro = tipoSinCobro(r, cab);
   const pagoDir = esPagoDirecto(r);
@@ -1140,7 +1147,7 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
     { k: "reag", t: reag.si ? "Reagendada" : "Sin reagendar", c: reag.si ? "ok" : "pend" },
     ...(paquete.uso ? [{ k: "paq", t: "Paquete " + paquete.uso, c: "info" }] : []),
     ...(flags.length ? [{ k: "flag", t: "Por corregir", c: "anulado" }] : []),
-    ...(await otroNombre(ctx, r) ? [{ k: "otronombre", t: "Facturado a otro nombre", c: "neutro" }] : []),
+    ...(await pOtro ? [{ k: "otronombre", t: "Facturado a otro nombre", c: "neutro" }] : []),
     // TK210: subido otro día que la atención (neutro; la comisión va al 50% si aplica).
     ...(orig.subido_tarde === true ? [{ k: "tarde", t: "Subido tarde", c: "neutro" }] : []),
   ];

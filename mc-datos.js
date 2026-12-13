@@ -14,6 +14,8 @@
   var RX_NO = /foto|pdf|b64|archivo|ocr|imagen|^ping$|^whoami$|version|ver_como|disponibilidad|^ag_|descargar|_url$|export|xlsx/i;
   var RX_MEMORIA = /comision|rol_|^rol|roles|nomina|costo|utilidad|sueldo|prestamo|anticipo|cred_|usuario|permiso|acceso|iess|empleado|^emp_|multa|liquid|bitacora|audit/i;
   var RX_STOCK = /stock|rcp|cmpb|mb_|migo|tk_historial|inv|prod|kardex|conteo|recep|lugares|bodega|transfer|ajuste|consig|compra|^oc_|^cns_|catalogo|cf_|etiq|barras/i;
+  /* Lecturas que el servidor acepta dentro de «bootstrap» (misma lista que BOOTSTRAP_LECTURAS en tk109_api.ts). */
+  var BOOT = /^(tk_historial|tk_ediciones_pendientes|tk_preasociadas|migo_borradores_lista|mb_facturas_borrador|getSolicitudes|notif_mias|staff_home|cl_list|mcprod_list|prod_list|rcp_lista|cmpb_lista|cns_meta|gcb_lista|pq_lista|cj_resumen|pg_lista|getDashboard|aprobaciones_pendientes|voucher_alertas|cf_list|getProveedoresTabla|lugares_list|ag_meta|ag_citas|tk_catalogo|getInventario|getCatalogo|whoami|asis_calendario|personal_personas)$/;
   var RX_SIN_REDIBUJO = /notif|aviso|solicitudes|reloj|ping|pendientes|alertas|voucher/i;
   function cuenta() { try { return typeof window.sunsuCuentaCache === "function" ? String(window.sunsuCuentaCache() || "") : ""; } catch (e) { return ""; } }
   function clon(d) {
@@ -168,7 +170,31 @@
       var u = lista[i++];
       return refrescar(u.k, u.a, u.b, red).catch(function () {}).then(siguiente);
     }
-    calentando = Promise.all([siguiente(), siguiente(), siguiente(), siguiente()]).then(function () { calentando = null; }, function () { calentando = null; });
+    function uno_a_uno() { return Promise.all([siguiente(), siguiente(), siguiente(), siguiente()]); }
+    /* DEV-100: UNA sola llamada («bootstrap») trae todas las lecturas de la lista; el servidor corre cada una con los mismos
+       permisos que sola. Lo que no venga (error, tarde, servidor viejo) se pide una por una como antes. */
+    var enBoot = lista.filter(function (u) { return BOOT.test(u.a); });
+    var fuera = lista.filter(function (u) { return !BOOT.test(u.a); });
+    var trabajo;
+    if (enBoot.length >= 2) {
+      trabajo = Promise.resolve(red("bootstrap", { pedidos: enBoot.map(function (u) { return [u.a, u.b]; }) })).then(function (res) {
+        var faltan = enBoot.slice();
+        if (res && !res.error && Array.isArray(res.r) && cuenta() === cu) {
+          var hechos = {};
+          res.r.forEach(function (x) {
+            var u = x && enBoot[x.i];
+            if (!u || !x.d || typeof x.d !== "object" || x.d.error) return;
+            hechos[x.i] = 1;
+            var habia = mem.has(u.k);
+            if (guardar(u.k, u.a, x.d) && habia) avisar(u.k, u.a);
+          });
+          faltan = enBoot.filter(function (_u, j) { return !hechos[j]; });
+        }
+        lista = faltan.concat(fuera); i = 0;
+        return uno_a_uno();
+      }, function () { lista = enBoot.concat(fuera); i = 0; return uno_a_uno(); });
+    } else trabajo = uno_a_uno();
+    calentando = trabajo.then(function () { calentando = null; }, function () { calentando = null; });
     return calentando;
   }
   function limpiar() {

@@ -11,6 +11,7 @@ import {
   type JibbleIn, type MarcajeIn, type NominaHoras, type PermisoIn,
 } from "./asistencia.ts";
 import { enPrueba } from "./db.ts";
+import { consultar } from "./query.ts";
 import { resolverAvisosObsoletos } from "./avisos_auto.ts";
 
 type R = Record<string, unknown>;
@@ -18,6 +19,17 @@ type R = Record<string, unknown>;
 function ymdDeTs(ts: string): string {
   return ecuadorParts(new Date(ts)).ymd;
 }
+
+/** DEV-100 (Emilia 12/12/2026, «arregla de profundo»): marcajes desde un día (Ecuador) con un día de margen por la zona horaria.
+ *  Antes cada «Mi asistencia» bajaba la tabla entera (8 300 filas, 9 páginas) para mirar un solo día. */
+async function marcajesDesde(ctx: Ctx, ymd: string): Promise<Row[]> {
+  const d = new Date(ymd + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - 1);
+  const desde = d.toISOString().slice(0, 10);
+  try { return (await consultar(ctx.db, "asistencia_marcajes", { filtros: [{ col: "ts", op: "gte", val: desde }] })).rows; }
+  catch { return (await ctx.db.all("asistencia_marcajes")).filter((r) => s(r.ts).slice(0, 10) >= desde); }
+}
+/** Ventana de las salidas automáticas: una entrada sin salida de hace más de 14 días ya se cerró en corridas anteriores (el cron corre a diario). */
+const VENTANA_CIERRE_DIAS = 14;
 
 /** Solo admin y super_admin aprueban. gerente ve solo lo suyo, como el resto. */
 function puedeAprobar(rol: string): boolean {
@@ -353,7 +365,8 @@ extend("asis_hoy", "any", async (p, ctx, ses) => {
   const fecha = ecuadorParts(ctx.now).ymd;
   // Al abrir Mi asistencia / Asistencias: cierra salidas olvidadas de días anteriores, y las de hoy después de las 21:00.
   await aplicarCierresAutomaticos(ctx, ses, esAdmin(ses.rol) ? undefined : nombre).catch(() => []);
-  const crudos = (await ctx.db.all("asistencia_marcajes")).filter((r) => mismo(s(r.nombre), nombre) && ymdDeTs(s(r.ts)) === fecha);
+  const deHoy = await marcajesDesde(ctx, fecha);
+  const crudos = deHoy.filter((r) => mismo(s(r.nombre), nombre) && ymdDeTs(s(r.ts)) === fecha);
   const marcajes = marcajesDe(crudos, nombre);
   const dia = calcularDia(fecha, marcajes, cfg, await feriadosDe(ctx), permisosDe(await ctx.db.all("permisos"), nombre));
   const reloj = estadoReloj(marcajes, ctx.now.toISOString());
@@ -364,16 +377,18 @@ extend("asis_hoy", "any", async (p, ctx, ses) => {
   try { vacaciones = await saldoDe(ctx, nombre); } catch { vacaciones = null; }
   let auditoria: Row[] = [];
   try {
-    auditoria = (await ctx.db.all("asistencia_auditoria"))
-      .filter((r) => esAdmin(ses.rol) || esPropio(s(r.nombre), ses))
-      .slice(-8).reverse();
+    // DEV-100: las más recientes primero (antes bajaba la auditoría entera, 8 200 filas, para mostrar 8).
+    let aud: Row[];
+    try { aud = (await consultar(ctx.db, "asistencia_auditoria", { orden: [{ col: "ts", desc: true }], limite: 1500 })).rows; }
+    catch { aud = (await ctx.db.all("asistencia_auditoria")).slice().reverse(); }
+    auditoria = aud.filter((r) => esAdmin(ses.rol) || esPropio(s(r.nombre), ses)).slice(0, 8);
   } catch { auditoria = []; }
   const pendientes = puedeAprobar(ses.rol) ? permisos.filter((r) => /pend/i.test(s(r.estado))).length : 0;
   let equipo: R[] | undefined;
   let feriados: R[] | undefined;
   if (esAdmin(ses.rol)) {
     const esAdm = await adminesDe(ctx.db);
-    equipo = (await ctx.db.all("asistencia_marcajes"))
+    equipo = deHoy
       .filter((r) => ymdDeTs(s(r.ts)) === fecha && !esAdm(s(r.nombre)))
       .map(marcaPub);
     try {
@@ -965,7 +980,8 @@ type CierreAuto = { nombre: string; ts: string; hora_salida: string; fallbackHor
 /** Cierra entradas sin salida: las de días anteriores en cuanto corre, las de hoy después de las 21:00 Ecuador, a la hora de fin del horario (máx. 21:00). EFCH/EMI no entran. */
 async function aplicarCierresAutomaticos(ctx: Ctx, ses: Ses, soloNombre?: string): Promise<CierreAuto[]> {
   const cfg = await configDe(ctx);
-  const todos = (await ctx.db.all("asistencia_marcajes").catch(() => [] as Row[])).filter((r) => r.anulado !== true);
+  const ini = new Date(ctx.now.getTime() - VENTANA_CIERRE_DIAS * 86400000).toISOString().slice(0, 10);
+  const todos = (await marcajesDesde(ctx, ini).catch(() => [] as Row[])).filter((r) => r.anulado !== true);
   const porPersona = new Map<string, Row[]>();
   const esAdmC = await adminesDe(ctx.db);
   for (const r of todos) {
@@ -996,6 +1012,9 @@ async function aplicarCierresAutomaticos(ctx: Ctx, ses: Ses, soloNombre?: string
       } catch { /* usa hora de config (18:00 si no hay horario) */ }
       const dec = debeCerrarAutomaticamente({ entradaTs: s(lastE.ts), horaSalida: hasta, ahoraIso: ahora });
       if (!dec.aplicar) continue;
+      // DEV-100: nunca dos salidas automáticas iguales (misma persona, mismo instante): si ya está, no se repite.
+      const tSal = new Date(dec.tsSalida).getTime();
+      if (vivos.some((r) => s(r.tipo) === "salida" && new Date(s(r.ts)).getTime() === tSal)) continue;
       const delTurno = vivos.filter((r) => s(r.ts) > s(lastE.ts) && ecuadorParts(new Date(s(r.ts))).ymd === turno.ymd);
       if (delTurno.some((r) => s(r.tipo) === "almuerzo_inicio") && !delTurno.some((r) => s(r.tipo) === "almuerzo_fin")) {
         await ctx.db.write(actorOf(ses), "asistencia_marcajes", "insert", {}, {

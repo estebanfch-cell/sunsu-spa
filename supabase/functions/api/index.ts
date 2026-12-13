@@ -134,11 +134,23 @@ Deno.serve(async (req) => {
       return r.json();
     },
   };
+  (ctx as { raiz?: unknown }).raiz = { ...ctx };
+  let pre = 0;
+  try { pre = dbReal.precargar(action); } catch { pre = 0; }
   try {
     const data0 = await handle(action, body, ctx);
+    // Solo se aprende de pedidos válidos: un token falso/vencido lee menos tablas y enseñaría una lista recortada.
+    const errAuth = !!data0 && typeof data0 === "object" && (data0 as { ok?: unknown }).ok === false && /sesi[oó]n|token|autoriz|permiso/i.test(String((data0 as { error?: unknown }).error || ""));
+    if (!errAuth) { try { dbReal.aprender(action); } catch { /* solo optimización */ } }
     // 28/11: registro de pedidos lentos (acción, ms y llamadas a la base) para ver qué frena la app. Sin datos personales.
     const ms = Date.now() - t0;
     if (ms > 2500) console.log(JSON.stringify({ lento: action, ms, db: dbReal.llamadas }));
+    // DEV-100: medición de TODAS las acciones (ms, llamadas y las 6 lecturas más lentas). Sin datos personales.
+    try {
+      const top = [...dbReal.traza].sort((a, b) => b[1] - a[1]).slice(0, 6).map((x) => x[0] + "=" + x[1] + "/" + x[2]).join(" ");
+      const seq = ms > 2500 ? dbReal.traza.map((x) => x[3] + "+" + x[1] + ":" + x[0].replace(/^all:/, "*") + "/" + x[2]).join(" ").slice(0, 3000) : undefined;
+      console.log(JSON.stringify({ m: action, ms, db: dbReal.llamadas, pre, top, seq }));
+    } catch { /* la medición nunca tumba el pedido */ }
     // Beta (_fmt): cédulas/RUC/pasaportes y celulares limpios en toda respuesta (solo lectura; la hoja no cambia).
     const data = body && (body as Record<string, unknown>)._fmt ? formatearRespuesta(data0) : data0;
     const cb = url.searchParams.get("callback");

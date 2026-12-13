@@ -67,20 +67,19 @@ extend("tk_historial", "any", async (p, ctx, ses) => {
   // TK208: «No cuadra (rojo)» incluye falta de factura; se filtra después, cuando ya hay total de líneas + Migo.
   const extra = seg === "rep_no" ? ["id_3", "so_num", "beta_num"] : seg === "faseA_no" ? ["facial_hecho", "notas_generales", "recomendaciones", "fotos", "fotos_antes", "fotos_despues"] : [];
   // 1) índice
-  const idx = await consultar(ctx.db, "tickets", { cols: [...IDX, ...extra], filtros: F, orden: [{ col: "timestamp", desc: true }, { col: "sheet_row", desc: true }] });
+  // DEV-100: índice, cancelados y «subido tarde» no dependen entre sí: van juntos (antes uno tras otro).
+  const pIdx = consultar(ctx.db, "tickets", { cols: [...IDX, ...extra], filtros: F, orden: [{ col: "timestamp", desc: true }, { col: "sheet_row", desc: true }] });
+  const pAnul = consultar(ctx.db, "tickets", { cols: ["id"], filtros: [{ col: "orig->>anulado", op: "eq", val: "true" }] }).then((x) => new Set(x.rows.map((y) => n(y.id)))).catch(() => new Set<number>());
+  const pTarde = consultar(ctx.db, "tickets", { cols: ["id"], filtros: [{ col: "orig->>subido_tarde", op: "eq", val: "true" }] }).then((x) => new Set(x.rows.map((y) => n(y.id)))).catch(() => new Set<number>());
+  pIdx.catch(() => {});
+  const idx = await pIdx;
   let L = idx.rows;
   if (!todos) L = L.filter((r) => esPropio(s(r.atendido_por), ses));
   const canc = new Set((await todas(ctx, "beta_ticket_cancelados")).filter((c) => c.revertido !== true).map((c) => n(c.ticket_id)));
-  let anulIds = new Set<number>();
-  try {
-    anulIds = new Set((await consultar(ctx.db, "tickets", { cols: ["id"], filtros: [{ col: "orig->>anulado", op: "eq", val: "true" }] })).rows.map((x) => n(x.id)));
-  } catch { /* sin orig */ }
+  const anulIds: Set<number> = await pAnul;
   const esCancelado = (r: Row) => anulIds.has(n(r.id)) || canc.has(n(r.id));
   // TK210: «Subido tarde» (etiqueta neutra en la tarjeta).
-  let tardeIds = new Set<number>();
-  try {
-    tardeIds = new Set((await consultar(ctx.db, "tickets", { cols: ["id"], filtros: [{ col: "orig->>subido_tarde", op: "eq", val: "true" }] })).rows.map((x) => n(x.id)));
-  } catch { /* sin orig */ }
+  const tardeIds: Set<number> = await pTarde;
   if (verCanc) L = L.filter(esCancelado);
   else if (!qExacto) L = L.filter((r) => !esCancelado(r));
   if (seg === "faseA_no") L = L.filter((r) => !faseA(r));

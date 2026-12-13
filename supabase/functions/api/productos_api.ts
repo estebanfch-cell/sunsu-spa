@@ -7,7 +7,7 @@ import { SOLICITUD_HOOKS } from "./inline_api.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { actorOf, guardarArchivo } from "./lib.ts";
 import { acceso, esAdmin, esSuperAdmin, matrizDe } from "./permisos.ts";
-import { facialSku, n, productQtys, round2, s, skuCode, type Row } from "./domain.ts";
+import { facialSku, n, productQtys, round2, s, skuCode, type Row, PROD_COLS } from "./domain.ts";
 import { runErp } from "./erp.ts";
 import {
   CAMPOS_COSTO, FAMILIA_NUMERICA, GRUPO_NOMBRE, codigoNorm, codigosDeFuentes, familiasDe, prefijoNormal, siguienteCodigo, SUBS_CABINA, codigoCabina, estadoStock, limpiarCambios, lineasOcLegacy,
@@ -118,7 +118,12 @@ async function cargarBase(ctx: Ctx, ses: Ses): Promise<Base> {
   // TK18b: salidas de 90 días (tickets + envases abiertos) para mínimo/reorden automáticos, y «Por revisar».
   const desde = new Date(ctx.now.getTime() - 90 * 86400000).toISOString().slice(0, 10);
   const salidas90 = new Map<string, number>(), aperturas90 = new Map<string, number>(), revision = new Map<string, unknown>();
-  for (const t of await safeAll(ctx, "tickets")) {
+  // DEV-100: solo los tickets de los últimos 90 días y solo las columnas de productos (antes bajaba la tabla entera, 2 400 filas).
+  let t90: Row[];
+  try {
+    t90 = (await consultar(ctx.db, "tickets", { cols: ["id", "timestamp", "borrado_at", "orig", "origin", ...PROD_COLS.map((c) => c.col)], filtros: [{ col: "borrado_at", op: "is_null" }, { col: "timestamp", op: "gte", val: desde }] })).rows;
+  } catch { t90 = await safeAll(ctx, "tickets"); }
+  for (const t of t90) {
     if (t.borrado_at || s(t.timestamp).slice(0, 10) < desde) continue;
     for (const x of productQtys(t)) { const c = skuCode(x.sku); salidas90.set(c, (salidas90.get(c) || 0) + x.qty); }
   }

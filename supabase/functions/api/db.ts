@@ -87,6 +87,22 @@ export class MemoryDb implements Db {
 export const BETA_TABLAS = new Set(["beta_portal_cuentas", "beta_portal_sesiones", "beta_portal_propuestas", "beta_conteos", "beta_conteo_lineas", "beta_notificaciones", "beta_transferencias", "beta_transferencia_lineas", "beta_ajustes", "beta_ajuste_lineas", "beta_stock", "beta_stock_movimientos", "beta_tickets", "beta_ticket_lineas", "beta_clientes", "beta_cliente_notas",
   "beta_acuity_calendars", "beta_citas_ticket", "beta_ticket_envios", "beta_ventas", "beta_venta_lineas", "beta_pagos", "beta_caja_movimientos", "beta_caja_cierres",
   "beta_paquetes", "beta_paquete_usos", "beta_gift_cards", "beta_gift_movimientos", "beta_permisos_usuario", "beta_ticket_flags", "beta_ticket_cancelados", "beta_aperturas", "beta_paquete_ajustes", "beta_multa_tipos", "beta_multas", "beta_cliente_documentos", "beta_credenciales", "beta_gift_ajustes", "beta_gift_documentos", "beta_cliente_alias", "beta_oc_cotizaciones", "beta_consig_restock", "beta_proveedores_ficha", "beta_actas", "beta_migo_facturas_vivo", "beta_migo_importes", "beta_cuadre_link", "beta_migo_borradores", "beta_rol_publicaciones", "beta_empleados", "beta_iess_descuentos", "beta_empleado_docs", "beta_roles", "beta_roles_log", "beta_asistencia_horas_mes", "beta_asistencia_horas_log", "beta_ticket_snaps", "beta_conteo_secciones", "beta_conteo_plan", "beta_conteo_zonas", "erp_sububicaciones", "beta_sububicaciones", "beta_promociones", "beta_consig_precios", "beta_rol_descuentos", "beta_rol_descuentos_log", "beta_rol_firmas", "beta_rol_config", "beta_rol_config_log", "beta_iess_planilla"]);
+/* DEV-100 (Emilia 12/12/2026, «arregla de profundo»): cada acción leía 5–60 tablas UNA DETRÁS DE OTRA (~100 ms cada viaje):
+   la sesión (sesiones, usuarios, módulos, permisos, alias) y luego los datos. Ahora cada instancia aprende qué tablas lee cada
+   acción y, al empezar el pedido, las pide TODAS EN PARALELO a la memoria del pedido. Los datos siguen siendo de ESTE pedido
+   (nada se guarda entre pedidos) y cualquier escritura vacía la memoria igual que antes: nunca se lee algo viejo. */
+const NUNCA_PRECARGAR = new Set(["app_archivos", "audit_log", "log_acciones", "asistencia_auditoria", "jibble_time_entries", "jibble_historial", "historial_ventas", "clientas_antiguas"]);
+const TABLAS_SESION = ["sesiones", "app_usuarios", "app_modulos", "app_usuario_permisos", "beta_cliente_alias"];
+const SIN_SESION = new Set(["version", "getVersion", "login", "login_pass", "logout", "reset_pedir", "reset_validar", "reset_aplicar"]);
+const APRENDIDO = new Map<string, { ult: string[]; ant: string[] }>();
+const MAX_PARALELO = 10;
+export function tablasAprendidas(accion: string): string[] {
+  if (SIN_SESION.has(accion) || accion.startsWith("portal_")) return [];
+  const a = APRENDIDO.get(accion);
+  if (!a) return [...TABLAS_SESION];
+  return [...new Set([...a.ult, ...a.ant])];
+}
+export function _olvidarAprendido(): void { APRENDIDO.clear(); }
 export class SupabaseDb implements Db {
   private url: string;
   private key: string;
@@ -112,8 +128,37 @@ export class SupabaseDb implements Db {
   private memo: Map<string, Promise<Row[]>> | null = null;
   /** Llamadas HTTP de este pedido (para el registro de pedidos lentos). */
   llamadas = 0;
+  /** DEV-100: traza por pedido (tabla, ms, filas) para medir qué frena cada acción en producción. */
+  traza: [string, number, number, number][] = [];
+  private nace = Date.now();
+  private anotar(t: string, t0: number, filas: number) { if (this.traza.length < 200) this.traza.push([t, Date.now() - t0, filas, t0 - this.nace]); }
   activarMemo(): this { this.memo = new Map(); return this; }
+  /** Tablas completas leídas en este pedido (para aprender la próxima precarga). */
+  leidas = new Set<string>();
+  /** DEV-100: pide en paralelo (máx. 10 a la vez) las tablas que esta acción leyó las últimas veces. */
+  precargar(accion: string): number {
+    if (!this.memo) return 0;
+    const L = tablasAprendidas(accion).filter((t) => !NUNCA_PRECARGAR.has(t) && !this.memo!.has(t));
+    let activos = 0; const cola: (() => void)[] = [];
+    const turno = () => new Promise<void>((res) => { if (activos < MAX_PARALELO) { activos++; res(); } else cola.push(() => { activos++; res(); }); });
+    const libre = () => { activos--; const f = cola.shift(); if (f) f(); };
+    for (const t of L) {
+      const pr = turno().then(() => this.allRed(t)).finally(libre);
+      this.memo.set(t, pr);
+      pr.catch(() => { if (this.memo?.get(t) === pr) this.memo.delete(t); });
+    }
+    return L.length;
+  }
+  /** Al terminar: recuerda las tablas de este pedido y del anterior (lo que cambia según filtros también queda). */
+  aprender(accion: string): void {
+    if (!accion || SIN_SESION.has(accion) || accion.startsWith("portal_")) return;
+    const ult = [...this.leidas].filter((t) => !NUNCA_PRECARGAR.has(t)).slice(0, 60);
+    const prev = APRENDIDO.get(accion);
+    APRENDIDO.set(accion, { ult, ant: prev ? prev.ult : [] });
+    if (APRENDIDO.size > 400) { const k = APRENDIDO.keys().next().value; if (k) APRENDIDO.delete(k); }
+  }
   async all(table: string): Promise<Row[]> {
+    this.leidas.add(table);
     if (!this.memo) return this.allRed(table);
     let pr = this.memo.get(table);
     if (!pr) {
@@ -127,6 +172,12 @@ export class SupabaseDb implements Db {
   /* DEV-99 (Emilia 12/12/2026, «la app es lenta»): antes las páginas de 1000 filas se pedían UNA DETRÁS DE OTRA (asistencia_marcajes
      = 9 viajes seguidos, app_archivos = 36). Ahora la primera página trae el total (count=exact) y el resto se pide EN PARALELO. */
   private async allRed(table: string): Promise<Row[]> {
+    const t0 = Date.now();
+    const out = await this.allRed0(table);
+    this.anotar("all:" + table, t0, out.length);
+    return out;
+  }
+  private async allRed0(table: string): Promise<Row[]> {
     const page = 1000;
     const pedir = async (from: number, contar: boolean) => {
       this.llamadas++;
@@ -170,11 +221,40 @@ export class SupabaseDb implements Db {
     const rows = await res.json();
     return Array.isArray(rows) && rows.length ? rows[0] as Row : null;
   }
+  /** DEV-100: la misma consulta en el mismo pedido sale de memoria (tk_get repetía beta_cuadre_link ×4, beta_pagos ×2…).
+      Igual que all(): cualquier escritura o rpc la vacía. */
+  private memoQ: Map<string, Promise<Resultado>> | null = null;
   async consultar(table: string, q: Consulta): Promise<Resultado> {
+    if (!this.memo) return this.consultarRed(table, q);
+    if (!this.memoQ) this.memoQ = new Map();
+    const k = table + "|" + JSON.stringify(q);
+    let pr = this.memoQ.get(k);
+    if (!pr) {
+      pr = this.consultarRed(table, q);
+      this.memoQ.set(k, pr);
+      pr.catch(() => { if (this.memoQ?.get(k) === pr) this.memoQ.delete(k); });
+    }
+    const r = await pr;
+    return { rows: structuredClone(r.rows), total: r.total };
+  }
+  private async consultarRed(table: string, q: Consulta): Promise<Resultado> {
     // Sin límite: PostgREST corta en 1000 filas (max-rows), así que se pide por bloques hasta el final.
     if (q.limite == null) {
-      const out: Row[] = []; let total: number | null = null, d = q.desde || 0;
-      for (let i = 0; i < 100; i++) {
+      // DEV-100: la primera página trae el total y las demás van EN PARALELO (antes una detrás de otra).
+      const d0 = q.desde || 0;
+      const p1 = await this.consultar1(table, { ...q, desde: d0, limite: 1000, contar: true });
+      if (p1.rows.length < 1000) return { rows: p1.rows, total: q.contar ? (p1.total ?? p1.rows.length) : null };
+      if (p1.total != null && p1.total > d0 + 1000) {
+        const froms: number[] = [];
+        for (let f = d0 + 1000; f < p1.total && froms.length < 99; f += 1000) froms.push(f);
+        const resto = await Promise.all(froms.map((f) => this.consultar1(table, { ...q, desde: f, limite: 1000, contar: false })));
+        const out = [...p1.rows]; for (const r of resto) out.push(...r.rows);
+        let f = d0 + 1000 * (froms.length + 1), last = resto.length ? resto[resto.length - 1].rows.length : 1000;
+        while (last === 1000 && froms.length < 99) { const r = await this.consultar1(table, { ...q, desde: f, limite: 1000, contar: false }); out.push(...r.rows); last = r.rows.length; f += 1000; }
+        return { rows: out, total: q.contar ? p1.total : null };
+      }
+      const out: Row[] = [...p1.rows]; let total: number | null = p1.total; let d = d0 + p1.rows.length;
+      for (let i = 1; i < 100; i++) {
         const r = await this.consultar1(table, { ...q, desde: d, limite: 1000, contar: q.contar && i === 0 });
         if (i === 0) total = r.total;
         out.push(...r.rows); d += r.rows.length;
@@ -185,19 +265,37 @@ export class SupabaseDb implements Db {
     // TK184: PostgREST también corta un límite > 1000 (p. ej. limite: 4000 → solo 1000 filas). Clientas más allá de la
     // fila 1000 «no tenían WhatsApp». Se pide por bloques de 1000 hasta llegar al límite pedido.
     if (q.limite > 1000) {
-      const out: Row[] = []; let total: number | null = null, d = q.desde || 0;
-      for (let i = 0; out.length < q.limite && i < 100; i++) {
+      // DEV-100: el primer bloque trae el total real; los bloques que faltan (sin pasar del total ni del límite) van EN
+      // PARALELO, sin pedir bloques vacíos. Si el servidor no da el total, se sigue en fila como antes (TK184).
+      const d0 = q.desde || 0;
+      const p1 = await this.consultar1(table, { ...q, desde: d0, limite: 1000, contar: true });
+      const out: Row[] = [...p1.rows];
+      if (p1.rows.length < 1000) return { rows: out, total: q.contar ? (p1.total ?? out.length) : null };
+      if (p1.total != null) {
+        const fin = Math.min(d0 + q.limite, p1.total), froms: number[] = [];
+        for (let f = d0 + 1000; f < fin && froms.length < 99; f += 1000) froms.push(f);
+        const resto = await Promise.all(froms.map((f) => this.consultar1(table, { ...q, desde: f, limite: Math.min(1000, fin - f), contar: false })));
+        for (const r of resto) out.push(...r.rows);
+        return { rows: out.slice(0, q.limite), total: q.contar ? p1.total : null };
+      }
+      let d = d0 + 1000;
+      for (let i = 1; out.length < q.limite && i < 100; i++) {
         const lim = Math.min(1000, q.limite - out.length);
-        const r = await this.consultar1(table, { ...q, desde: d, limite: lim, contar: q.contar && i === 0 });
-        if (i === 0) total = r.total;
+        const r = await this.consultar1(table, { ...q, desde: d, limite: lim, contar: false });
         out.push(...r.rows); d += r.rows.length;
         if (r.rows.length < lim) break;
       }
-      return { rows: out, total: q.contar ? (total ?? out.length) : null };
+      return { rows: out, total: q.contar ? out.length : null };
     }
     return await this.consultar1(table, q);
   }
   private async consultar1(table: string, q: Consulta): Promise<Resultado> {
+    const t0 = Date.now();
+    const r = await this.consultar10(table, q);
+    this.anotar("q:" + table, t0, r.rows.length);
+    return r;
+  }
+  private async consultar10(table: string, q: Consulta): Promise<Resultado> {
     const d = q.desde || 0, lim = q.limite;
     const headers: Record<string, string> = { Prefer: q.contar ? "count=exact" : "count=none" };
     if (lim != null) headers.Range = `${d}-${d + Math.max(0, lim - 1)}`;
@@ -213,6 +311,7 @@ export class SupabaseDb implements Db {
   async write(actor: string, table: string, op: "insert" | "update" | "delete", match: Row, row: Row | null): Promise<Row | null> {
     // Tablas nuevas de la beta (0045+) van por app_beta_write; app_write sigue igual.
     if (this.memo) this.memo.clear();
+    if (this.memoQ) this.memoQ.clear();
     this.llamadas++;
     const fn = BETA_TABLAS.has(table) ? "app_beta_write" : "app_write";
     const res = await this.fetchImpl(`${this.url}/rest/v1/rpc/${fn}`, {
@@ -226,6 +325,7 @@ export class SupabaseDb implements Db {
   }
   async rpc(name: string, args: Row): Promise<unknown> {
     if (this.memo) this.memo.clear();
+    if (this.memoQ) this.memoQ.clear();
     this.llamadas++;
     const res = await this.fetchImpl(`${this.url}/rest/v1/rpc/${encodeURIComponent(name)}`, {
       method: "POST",

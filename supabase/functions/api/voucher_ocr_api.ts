@@ -390,9 +390,13 @@ extend("voucher_alertas", "any", async (_p, ctx, ses) => {
     const cabs = (await todas(ctx, "beta_tickets")).filter((c) => compsVivos((c.datos || {}) as Row).some((x) => s((x.cruce as Row | undefined)?.estado) === "descuadre"));
     if (cabs.length) {
       const anulados = new Set<string>();
-      for (const c of cabs) {
-        const r = await ticketPorClave(ctx, s(c.clave));
-        if (!r || (r.orig && typeof r.orig === "object" && (r.orig as Row).anulado === true) || r.borrado_at) anulados.add(s(c.clave));
+      // DEV-100: antes 1 consulta por ticket en fila (~34 × 60 ms = 2,3 s); ahora de a 8 en paralelo.
+      for (let i = 0; i < cabs.length; i += 8) {
+        const tramo = cabs.slice(i, i + 8);
+        const rs = await Promise.all(tramo.map((c) => ticketPorClave(ctx, s(c.clave))));
+        rs.forEach((r, j) => {
+          if (!r || (r.orig && typeof r.orig === "object" && (r.orig as Row).anulado === true) || r.borrado_at) anulados.add(s(tramo[j].clave));
+        });
       }
       items.push(...alertasDescuadre(cabs, anulados));
     }

@@ -26,6 +26,8 @@ export interface Ctx {
   legacyLogin: (pin: string) => Promise<Row>;
   /** Si está puesta, la acción corre con esta persona y no con la dueña del token. */
   ses?: Ses | null;
+  /** DEV-100: el contexto original del pedido (sin sesión ni base envuelta), para que «bootstrap» corra cada lectura igual que sola. */
+  raiz?: Ctx;
 }
 
 export function actorOf(ses: Ses | null, fallback = ""): string {
