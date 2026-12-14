@@ -147,9 +147,9 @@ describe("TK224 · UI del dashboard", () => {
   it("cache al día en index.html y sw.js", () => {
     const html = file("index.html");
     const sw = file("sw.js");
-assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-12-DEV101-LOTE"/);
-    assert.match(sw, /const CACHE = "sunsu-2026-12-12-DEV101-LOTE"/);
-    assert.match(html, /beta-screens\.js\?v=20261212dev101l/);
+assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-14-DEV96GC-PAQUETE"/);
+    assert.match(sw, /const CACHE = "sunsu-2026-12-14-DEV96GC-PAQUETE"/);
+    assert.match(html, /beta-screens\.js\?v=20261214dev96gc/);
     assert.match(html, /mc-conteo\.js\?v=20261126tk226/);
   });
 });

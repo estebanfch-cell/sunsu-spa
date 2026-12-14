@@ -9,7 +9,7 @@ import { describe, it } from "node:test";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const file = (f: string) => readFileSync(join(root, f), "utf8");
-const CACHE = "sunsu-2026-12-12-DEV101-LOTE";
+const CACHE = "sunsu-2026-12-14-DEV96GC-PAQUETE";
 
 describe("TK217 WhatsApp abre en pestaña nueva (citas, recordatorios, tickets)", () => {
   const agenda = file("mc-agenda.js");

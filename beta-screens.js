@@ -1455,7 +1455,7 @@ function renderTicket(c){
       +'<input type="checkbox" '+(T.paq2gc&&!T.pack6?'checked':'')+' onchange="toggleP2GC(this.checked,3)" style="width:14px;height:14px">♻️ Cliente convierte sesiones a Gift Card(s)'
       +'</label>'
       +'<div id="p2gc-box-3" style="display:'+(T.paq2gc&&!T.pack6?'block':'none')+';margin-top:10px">'
-      +'<div style="font-size:0.65rem;color:var(--gray);margin-bottom:8px">3 Gift Cards — una por sesión. Los códigos aparecen solos; escríbelos en las tarjetas solo cuando los veas aquí.</div>'
+      +'<div style="font-size:0.65rem;color:var(--gray);margin-bottom:8px">Se genera 1 Gift Card por la sesión convertida. Si quieres otra, toca «+ Agregar gift card». Los códigos aparecen solos; escríbelos en las tarjetas solo cuando los veas aquí.</div>'
       +'<div id="p2gc-slots-3"></div>'
       +'</div>'
       +'</div>'
@@ -1467,7 +1467,7 @@ function renderTicket(c){
       +'<input type="checkbox" '+(T.paq2gc&&!T.pack3?'checked':'')+' onchange="toggleP2GC(this.checked,6)" style="width:14px;height:14px">♻️ Cliente convierte sesiones a Gift Card(s)'
       +'</label>'
       +'<div id="p2gc-box-6" style="display:'+(T.paq2gc&&!T.pack3?'block':'none')+';margin-top:10px">'
-      +'<div style="font-size:0.65rem;color:var(--gray);margin-bottom:8px">6 Gift Cards — una por sesión. Los códigos aparecen solos; escríbelos en las tarjetas solo cuando los veas aquí.</div>'
+      +'<div style="font-size:0.65rem;color:var(--gray);margin-bottom:8px">Se genera 1 Gift Card por la sesión convertida. Si quieres otra, toca «+ Agregar gift card». Los códigos aparecen solos; escríbelos en las tarjetas solo cuando los veas aquí.</div>'
       +'<div id="p2gc-slots-6"></div>'
       +'</div>'
       +'</div>'
@@ -2225,7 +2225,7 @@ function selP3(sku){
       div.className='p2gc-section';
       div.style.cssText='margin-top:10px;border-top:1.5px dashed #D8D0EE;padding-top:10px';
       div.innerHTML='<label style="display:flex;align-items:center;gap:7px;font-size:0.74rem;font-weight:600;color:var(--lavender);cursor:pointer"><input type="checkbox" onchange="toggleP2GC(this.checked,3)" style="width:14px;height:14px">♻️ Cliente convierte sesiones a Gift Card(s)</label>'
-        +'<div id="p2gc-box-3" style="display:none;margin-top:10px"><div style="font-size:0.65rem;color:var(--gray);margin-bottom:8px">3 Gift Cards — una por sesión</div><div id="p2gc-slots-3"></div></div>';
+        +'<div id="p2gc-box-3" style="display:none;margin-top:10px"><div style="font-size:0.65rem;color:var(--gray);margin-bottom:8px">Se genera 1 Gift Card por la sesión convertida. Si quieres otra, toca «+ Agregar gift card».</div><div id="p2gc-slots-3"></div></div>';
       sbody3.appendChild(div);
     }
   }
@@ -2252,7 +2252,7 @@ function selP6(sku){
       div6.className='p2gc-section';
       div6.style.cssText='margin-top:10px;border-top:1.5px dashed #D8D0EE;padding-top:10px';
       div6.innerHTML='<label style="display:flex;align-items:center;gap:7px;font-size:0.74rem;font-weight:600;color:var(--lavender);cursor:pointer"><input type="checkbox" onchange="toggleP2GC(this.checked,6)" style="width:14px;height:14px">♻️ Cliente convierte sesiones a Gift Card(s)</label>'
-        +'<div id="p2gc-box-6" style="display:none;margin-top:10px"><div style="font-size:0.65rem;color:var(--gray);margin-bottom:8px">6 Gift Cards — una por sesión</div><div id="p2gc-slots-6"></div></div>';
+        +'<div id="p2gc-box-6" style="display:none;margin-top:10px"><div style="font-size:0.65rem;color:var(--gray);margin-bottom:8px">Se genera 1 Gift Card por la sesión convertida. Si quieres otra, toca «+ Agregar gift card».</div><div id="p2gc-slots-6"></div></div>';
       sbody6.appendChild(div6);
     }
   }
@@ -2461,9 +2461,11 @@ function toggleP2GC(v, n){
   n = n || (T.pack3 ? 3 : T.pack6 ? 6 : 0);
   T.paq2gcN = n;
   var slotKey = n===3 ? 'paq2gcSlots3' : 'paq2gcSlots6';
-  if(v && n > 0 && (!T[slotKey] || T[slotKey].length !== n)){
-    T[slotKey] = [];
-    for(var i=0; i<n; i++) T[slotKey].push({codigo:'', gcFila:null, tipo:'digital'});
+  // DEV-96-GC: convertir una sesión del paquete genera SOLO UNA gift card. Las demás se agregan
+  // una por una con «+ Agregar gift card» (máximo una por sesión del paquete) y se pueden quitar.
+  if(v && n > 0){
+    if(!T[slotKey] || !T[slotKey].length) T[slotKey] = [{codigo:'', gcFila:null, tipo:'digital'}];
+    else if(T[slotKey].length > n) T[slotKey] = T[slotKey].slice(0, n);
   }
   // Point T.paq2gcSlots to the active pack's array for compatibility
   T.paq2gcSlots = T[slotKey] || [];
@@ -2498,8 +2500,15 @@ function _renderP2GCSlots(n){
     html += '<input type="text" autocomplete="off" value="'+_escGcCod(slot.codigo)+'" placeholder="Ej: 26-188 o 26-189-B" onchange="aplicarCodigoFisicoPaqGC('+i+','+n+',this.value)" style="width:100%;box-sizing:border-box;margin:2px 0 7px;padding:7px 9px;min-height:40px;border:1.5px solid var(--cream-d);border-radius:8px;font:inherit;font-size:0.8rem;letter-spacing:0.04em">';
     html += '<button data-i="'+i+'" onclick="generarCodigoGC_paq(+this.dataset.i,'+n+')" style="width:100%;padding:7px;background:'+(hasCode?'var(--green-l)':'var(--lavender)')+';color:'+(hasCode?'var(--green)':'white')+';border:none;border-radius:9px;font-size:0.72rem;font-weight:700;cursor:pointer">';
     html += (hasCode?'🔄 Regenerar':'🎲 Generar código')+'</button>';
+    if(slots.length>1){
+      html += '<button type="button" data-i="'+i+'" onclick="quitarPaqGC(+this.dataset.i,'+n+')" style="width:100%;margin-top:6px;padding:6px;background:white;color:#B86B6B;border:1.5px solid #E7C9C9;border-radius:9px;font-size:0.7rem;font-weight:700;cursor:pointer">✕ Quitar esta gift card</button>';
+    }
     html += '</div>';
   });
+  if(slots.length < n){
+    html += '<button type="button" id="p2gc-add-'+n+'" onclick="agregarPaqGC('+n+')" style="width:100%;padding:9px;margin-top:2px;background:white;color:var(--lavender);border:1.5px dashed var(--lavender);border-radius:10px;font-size:0.74rem;font-weight:700;cursor:pointer">+ Agregar gift card</button>';
+    html += '<div style="font-size:0.64rem;color:var(--gray);margin-top:4px">'+slots.length+' de '+n+' sesiones del paquete convertidas. Agrega otra solo si la clienta convierte otra sesión.</div>';
+  }
   var cajas = slots.filter(function(s){return s.tipo==='fisica';}).length;
   if(cajas > 0) html += '<div style="font-size:0.68rem;color:var(--lavender);font-weight:600;margin-top:2px">📦 Cajas INV-123: '+(cajas)+' × $3.00 (stock)</div>';
   box.innerHTML = html;
@@ -2557,6 +2566,30 @@ function selPaqGCTipo(idx, tipo, n){
   if(typeof _syncCajaGiftQty==='function') _syncCajaGiftQty();
   _renderP2GCSlots(n);
   updatePreview();
+}
+
+/* DEV-96-GC: agregar / quitar gift cards de la conversión, una por una. */
+function agregarPaqGC(n){
+  n = n || T.paq2gcN || (T.pack3?3:6);
+  var slotKey = n===3?'paq2gcSlots3':'paq2gcSlots6';
+  if(!T[slotKey]) T[slotKey]=[];
+  if(T[slotKey].length >= n){ toast('El paquete tiene '+n+' sesiones: no se pueden convertir más','#C9A227'); return; }
+  T[slotKey].push({codigo:'', gcFila:null, tipo:'digital'});
+  T.paq2gcSlots=T[slotKey];
+  if(typeof _syncCajaGiftQty==='function') _syncCajaGiftQty();
+  _renderP2GCSlots(n);
+  _asignarCodigosPaqGC(n); // pide UN código (solo lectura, no reserva) para la nueva
+}
+function quitarPaqGC(idx, n){
+  n = n || T.paq2gcN || (T.pack3?3:6);
+  var slotKey = n===3?'paq2gcSlots3':'paq2gcSlots6';
+  if(!T[slotKey] || T[slotKey].length <= 1) return; // la conversión conserva al menos su gift card
+  if(idx<0 || idx>=T[slotKey].length) return;
+  T[slotKey].splice(idx,1); // el código propuesto se suelta: nunca se reservó ni se guardó
+  T.paq2gcSlots=T[slotKey];
+  if(typeof _syncCajaGiftQty==='function') _syncCajaGiftQty();
+  _renderP2GCSlots(n);
+  if(typeof updatePreview==='function') updatePreview();
 }
 
 function _asignarCodigosPaqGC(n){
