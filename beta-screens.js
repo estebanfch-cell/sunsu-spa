@@ -1560,8 +1560,10 @@ function renderTicket(c){
         '<option value="custom" '+(_gcCustom?'selected':'')+'>Otro valor (con IVA)...</option>'+
       '</select>'+
     '</div>'+
-    '<div id="gcv-custom" style="display:'+(!_gcCort?'block':'none')+'"><div class="field"><label>Valor con IVA ($)</label>'+
-      '<input type="number" step="0.01" min="0" placeholder="Ej: 150" value="'+(T.gcVenta&&T.gcVenta.valor?T.gcVenta.valor:'')+'" oninput="onGcValorIva(this.value)">'+
+    '<div id="gcv-custom" style="display:'+(!_gcCort?'block':'none')+'"><div class="field" style="display:flex;gap:8px">'+
+      '<div style="flex:1;min-width:0"><label>Subtotal (sin IVA)</label><input id="gcv-sub" type="number" inputmode="decimal" step="0.01" min="0" value="'+(T.gcVenta&&T.gcVenta.valor>0?_gcDesglose(T.gcVenta.valor).sub.toFixed(2):'')+'" oninput="onGcValorCampo(\'sub\',this.value)"></div>'+
+      '<div style="flex:1;min-width:0"><label>IVA 15%</label><input id="gcv-ivain" type="number" inputmode="decimal" step="0.01" min="0" value="'+(T.gcVenta&&T.gcVenta.valor>0?_gcDesglose(T.gcVenta.valor).iva.toFixed(2):'')+'" oninput="onGcValorCampo(\'iva\',this.value)"></div>'+
+      '<div style="flex:1;min-width:0"><label>Total (con IVA)</label><input id="gcv-tot" type="number" inputmode="decimal" step="0.01" min="0" placeholder="Ej: 150" value="'+(T.gcVenta&&T.gcVenta.valor?T.gcVenta.valor:'')+'" oninput="onGcValorIva(this.value)"></div>'+
     '</div><div id="gcv-iva">'+_gcDesgloseHtml(T.gcVenta&&T.gcVenta.valor)+'</div></div>'+
     (_gcCort?'<div style="background:var(--green-l);border:1.5px solid var(--green);border-radius:9px;padding:9px 12px;margin-bottom:10px;font-size:0.78rem;color:var(--green);font-weight:600">🎁 Gift Card de cortesía — $0.00 para el cliente</div>':'')+
     '<div class="field"><label>Código GC</label>'+
@@ -2820,12 +2822,38 @@ function _gcDesgloseHtml(v){
   if(!(d.v>0)) return '<div class="gc-iva" style="font-size:0.72rem;color:#888;margin-top:4px">Escribe el valor con IVA. El sistema calcula subtotal = valor / 1.15 e IVA.</div>';
   return '<div class="gc-iva" style="font-size:0.72rem;color:#555;margin-top:4px">Subtotal $'+d.sub.toFixed(2)+' · IVA $'+d.iva.toFixed(2)+' · Total $'+d.v.toFixed(2)+' con IVA</div>';
 }
+// DEV-98: Subtotal · IVA · Total ligados. Lo guardado sigue siendo T.gcVenta.valor = total CON IVA (2 decimales).
+function _gcDesdeCampo(k,raw){
+  var r2=function(x){return Math.round((Number(x)||0)*100)/100;}, v=Math.max(0,r2(parseFloat(raw)||0)), sub, iva, tot;
+  if(k==='sub'){ sub=v; iva=r2(sub*0.15); tot=r2(sub+iva); }
+  else if(k==='iva'){ iva=v; sub=r2(iva/0.15); tot=r2(sub+iva); }
+  else { tot=v; sub=r2(tot/1.15); iva=r2(tot-sub); }
+  return {sub:sub,iva:iva,tot:tot};
+}
+function _gcSyncCampos(salvo){
+  var d=_gcDesglose(T.gcVenta&&T.gcVenta.valor), v=T.gcVenta&&T.gcVenta.valor>0;
+  var m={'sub':['gcv-sub',d.sub],'iva':['gcv-ivain',d.iva],'tot':['gcv-tot',T.gcVenta&&T.gcVenta.valor]};
+  Object.keys(m).forEach(function(k){ if(k===salvo) return; var i=document.getElementById(m[k][0]); if(i) i.value=v?Number(m[k][1]).toFixed(2):''; });
+}
+function onGcValorCampo(k,raw){
+  if(!T.gcVenta) return;
+  if(raw===''){ return; }
+  T.gcVenta.activo=true;
+  T.gcVenta.valor=_gcDesdeCampo(k,raw).tot;
+  var sel=document.getElementById('gcv-sel');
+  if(sel) sel.value=Math.abs((T.gcVenta.valor||0)-65)<0.001?'65':'custom';
+  _gcSyncCampos(k);
+  var el=document.getElementById('gcv-iva');
+  if(el) el.innerHTML=_gcDesgloseHtml(T.gcVenta.valor);
+  updatePreview();
+}
 function onGcValorIva(raw){
   if(!T.gcVenta) return;
   T.gcVenta.activo=true;
   T.gcVenta.valor=parseFloat(raw)||0;
   var sel=document.getElementById('gcv-sel');
   if(sel) sel.value=Math.abs((T.gcVenta.valor||0)-65)<0.001?'65':'custom';
+  _gcSyncCampos('tot');
   var el=document.getElementById('gcv-iva');
   if(el) el.innerHTML=_gcDesgloseHtml(T.gcVenta.valor);
   updatePreview();
@@ -2839,8 +2867,9 @@ function selGCVal(v){
   } else {
     T.gcVenta.valor=parseFloat(v)||65;
   }
-  var inp=cf&&cf.querySelector('input');
+  var inp=document.getElementById('gcv-tot');
   if(inp && v!=='custom') inp.value=T.gcVenta.valor||'';
+  _gcSyncCampos('tot');
   var el=document.getElementById('gcv-iva');
   if(el) el.innerHTML=_gcDesgloseHtml(T.gcVenta.valor);
   updatePreview();

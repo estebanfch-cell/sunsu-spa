@@ -10,6 +10,16 @@
   // (como el PVP del catálogo y lo cobrado), así los totales viejos, comisiones y el cruce con Migo no cambian.
   var IVA = 1.15;
   function net(v) { return r2((Number(v) || 0) / IVA); }
+  // DEV-98 (Emilia 2026-12-15): precio por unidad con tres campos ligados: Subtotal sin IVA · IVA · Total con IVA.
+  // Lo guardado NO cambia: precio_unit sigue siendo el TOTAL por unidad con IVA (2 decimales); los tres campos son solo una
+  // forma de escribirlo. Total → sub = total / 1.15, IVA = total − sub. Subtotal → IVA = sub × 15 %, total = sub + IVA.
+  // IVA → sub = IVA / 15 %, total = sub + IVA. Todo redondeado a centavos como el resto de la app.
+  var TASA = Math.round((IVA - 1) * 10000) / 10000;
+  function ivaDesdeTotal(t) { t = Math.max(0, r2(t)); var sub = r2(t / IVA); return { sub: sub, iva: r2(t - sub), tot: t }; }
+  function ivaDesdeSub(s) { s = Math.max(0, r2(s)); var iva = r2(s * TASA); return { sub: s, iva: iva, tot: r2(s + iva) }; }
+  function ivaDesdeIva(v) { v = Math.max(0, r2(v)); var sub = r2(v / TASA); return { sub: sub, iva: v, tot: r2(sub + v) }; }
+  function ivaDesdeCampo(campo, valor) { return campo === "sub" ? ivaDesdeSub(valor) : campo === "iva" ? ivaDesdeIva(valor) : ivaDesdeTotal(valor); }
+  window.MCTkIva = { tasa: TASA, desdeTotal: ivaDesdeTotal, desdeSub: ivaDesdeSub, desdeIva: ivaDesdeIva, desdeCampo: ivaDesdeCampo };
   function q2(v) { return r2(v) + ""; }
   // TK81: redondeos de hasta $0.05 no dejan saldo.
   function saldoPend(tot, pag) { var x = r2(tot - pag); return x > 0.05 ? x : 0; }
@@ -114,6 +124,7 @@
       ".mctk-cv{display:inline;min-height:1em;padding:0}" +
       ".mctk-cin{width:4.5em;max-width:96px;box-sizing:border-box;border:0;border-bottom:1.5px solid var(--navy-d);background:#fff;font:inherit;font-size:.76rem;text-align:right;padding:1px 2px;outline:none;-moz-appearance:textfield;appearance:textfield}" +
       ".mctk-cin::-webkit-outer-spin-button,.mctk-cin::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}.mctk-cin.bad{border-bottom-color:#C0392B}" +
+      ".mctk-p3{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.mctk-p3c{display:flex;flex-direction:column;align-items:flex-end;gap:2px;font-size:.62rem;color:var(--gray)}.mctk-p3c small{font-weight:700}.mctk-p3c small i{font-style:normal;font-weight:400}.mctk-p3c .mctk-cin{width:5.4em;border:1.5px solid var(--cream-d);border-radius:6px;padding:4px 6px;font-size:.8rem;color:var(--navy-d)}.mctk-civa{color:var(--gray);font-size:.6rem}",
       ".mctk-mej{border:0;background:none;color:var(--gray);cursor:pointer;font-size:.78rem;font-weight:800;padding:0 4px;border-radius:6px;margin-left:4px}.mctk-mej:hover{background:var(--cream);color:var(--navy-d)}" +
       ".mctk-addbtn,#mctk-addlink.mctk-addbtn{display:inline-flex;align-items:center;gap:4px;border:1.5px solid var(--cream-d);background:var(--white,#fff);color:var(--navy-d);border-radius:999px;padding:5px 12px;font-size:.78rem;font-weight:700;cursor:pointer;margin:10px 0 4px;text-decoration:none}" +
       /* TK81 leftover hook: container 700px only tweaks type size — no spreadsheet grid. */
@@ -657,6 +668,21 @@
     if (q("[data-tot]")) q("[data-tot]").textContent = $m(m.tot);
     if (q("[data-tot-m]")) q("[data-tot-m]").textContent = $m(m.tot);
     if (q("[data-mini]")) q("[data-mini]").textContent = "sub " + $m(m.sub) + " · IVA " + $m(m.iva);
+    if (q("[data-pr]")) q("[data-pr]").textContent = $m(precioVisible(l));
+    if (q("[data-l3]")) q("[data-l3]").textContent = "Subtotal " + $m(m.sub) + " · IVA " + $m(m.iva) + " · Total " + $m(m.tot);
+  }
+  /** Precio por unidad tal como se ve en la línea: gift con IVA; el resto sin IVA (como Migo). */
+  function precioVisible(l) { return l.tipo === "gift" && !(l.cortesia || l.canje) ? l.precio_unit : net(l.precio_unit); }
+  /** Subtotal · IVA · Total (por unidad) de la línea: tres campos ligados al editar, texto si solo se mira. */
+  function precio3Html(l, editable) {
+    var p = ivaDesdeTotal(l.precio_unit);
+    if (!editable) return '<div class="mctk-dr"><span>Precio unit.</span><span>Subtotal ' + e($m(p.sub)) + " · IVA " + e($m(p.iva)) + " · Total " + e($m(p.tot)) + " (con IVA)</span></div>";
+    var c = function (k, t, sm, v) { return '<label class="mctk-p3c"><small>' + t + (sm ? " <i>" + sm + "</i>" : "") + '</small><input class="mctk-cin" type="number" inputmode="decimal" min="0" step="0.01" data-p3="' + k + '" value="' + e(v.toFixed(2)) + '" aria-label="' + t + (sm ? " " + sm : "") + ' por unidad"></label>'; };
+    return '<div class="mctk-dr mctk-p3r"><span>Precio unit.</span><span class="mctk-p3">' + c("sub", "Subtotal", "sin IVA", p.sub) + c("iva", "IVA", Math.round(TASA * 100) + "%", p.iva) + c("tot", "Total", "con IVA", p.tot) + "</span></div>";
+  }
+  function pintarP3(tr, l, salvo) {
+    var p = ivaDesdeTotal(l.precio_unit), v = { sub: p.sub, iva: p.iva, tot: p.tot };
+    tr.querySelectorAll("input[data-p3]").forEach(function (i) { var k = i.getAttribute("data-p3"); if (k !== salvo) i.value = v[k].toFixed(2); });
   }
   function comisionDe(l) {
     if (l.excluir_comision) return 0;
@@ -718,7 +744,7 @@
       var fijo = (l.cortesia || l.canje || l.consumoInterno) && !(l.precio_unit > 0);
       var esGift = l.tipo === "gift" && !(l.cortesia || l.canje);
       var precioNum = esGift ? l.precio_unit : net(l.precio_unit);
-      var precio = l.pend ? "…" : e($m(precioNum));
+      var precio = l.pend ? "…" : '<span data-pr>' + e($m(precioNum)) + "</span>" + (esGift && !l.pend ? ' <small class="mctk-civa">c/IVA</small>' : "");
       var m = montos(l);
       var mej = l.canje && !hayMejoraDe(l.sku) && ed ? '<button type="button" class="mctk-mej" data-mejora="' + i + '" title="Agregar diferencia por mejora (el facial vale más que el paquete)" aria-label="Agregar diferencia por mejora">＋$</button>' : "";
       var cu = ((K.d && K.d.cuadre_lineas) || []).find(function (x) { return x.ticket_i === i; }) || ((K.d && K.d.cuadre_lineas) || []).find(function (x) { return String(x.sku || "") && String(x.sku) === String(l.sku || "").replace(/^SUNSU-/i, ""); });
@@ -730,10 +756,11 @@
       var sub = subUbiDe(l);
       var precioLbl = esGift ? "P. con IVA" : "P. sin IVA";
       var editarVal = "Cant. " + leHtml(ed, "cantidad", e(q2(l.cantidad)), "Cant") +
-        " · Precio " + leHtml(ed && !fijo, "precio_unit", precio, precioLbl) +
         " · Desc. " + leHtml(ed, "desc", e(dtxt || "0"), "Desc");
       var drop = '<div class="mctk-drop"' + (open ? "" : " hidden") + '>' +
         '<div class="mctk-dr"><span>Editar</span><span>' + editarVal + "</span></div>" +
+        (l.pend ? "" : precio3Html(l, ed && !fijo)) +
+        '<div class="mctk-dr"><span>Total línea</span><span data-l3>Subtotal ' + e($m(m.sub)) + " · IVA " + e($m(m.iva)) + " · Total " + e($m(m.tot)) + "</span></div>" +
         '<div class="mctk-dr"><span>' + e(sub.lbl) + "</span><span>" + e(sub.val) + "</span></div>" +
         (ajeno ? "" : '<div class="mctk-dr"><span>Comisión</span><span>' + e($m(comisionDe(l))) + (l.comisionNota ? ' <small>' + e(l.comisionNota) + "</small>" : "") + "</span></div>" +
         '<div class="mctk-dr"><span>Cuadre</span><span>' + cuadreDetalle(cu, l) + "</span></div>" +
@@ -965,7 +992,7 @@
       (d.clienteKey ? ro("Ficha", '<a href="#" id="mctk-ficha" class="mctk-link">Ver clienta</a>') : "") + "</dl></div></details>" +
       (d.excluirCosmetologa && !d.ajeno ? '<p class="mccf-note">Comisión excluida para ' + e(t.cosmetologa) + (d.excluirNota ? ": " + e(d.excluirNota) : "") + "</p>" : "") + "</div>" +
       '<div class="mccf-card mctk-lcard"><b>Líneas</b><div class="mctk-lwrap"><div id="mctk-lin" class="mctk-ls">' + lineasHtml() + "</div></div>" +
-      (K.editandoLineas ? ('<a href="#" class="mctk-link mctk-addbtn" id="mctk-addlink">+ Agregar producto</a><div id="mctk-addbox" hidden><div class="mctk-scan" style="margin-top:6px"><input type="search" id="mctk-q" placeholder="Nombre, SKU o escanea el código" autocomplete="off"><button class="btn ghost small" type="button" id="mctk-cam" title="Leer con la cámara" aria-label="Leer con la cámara">📷</button></div><div class="mccf-hits" id="mctk-hits" hidden></div><div class="mctk-gcq" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0"><button type="button" class="btn small" id="mctk-gc65">Facial Premium $65.00 con IVA</button><label class="mccf-sub" style="display:flex;align-items:center;gap:4px">Valor con IVA $<input type="number" id="mctk-gcval" step="0.01" min="0" placeholder="150.00" style="width:88px"></label><button type="button" class="btn ghost small" id="mctk-gcadd">Agregar gift</button><button type="button" class="btn ghost small" id="mctk-caja">Agregar caja (+$3)</button></div><div id="mctk-gciva" class="mccf-sub" style="margin-top:4px"></div></div>') : "") +
+      (K.editandoLineas ? ('<a href="#" class="mctk-link mctk-addbtn" id="mctk-addlink">+ Agregar producto</a><div id="mctk-addbox" hidden><div class="mctk-scan" style="margin-top:6px"><input type="search" id="mctk-q" placeholder="Nombre, SKU o escanea el código" autocomplete="off"><button class="btn ghost small" type="button" id="mctk-cam" title="Leer con la cámara" aria-label="Leer con la cámara">📷</button></div><div class="mccf-hits" id="mctk-hits" hidden></div><div class="mctk-gcq" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0"><button type="button" class="btn small" id="mctk-gc65">Facial Premium $65.00 con IVA</button><label class="mccf-sub" style="display:flex;align-items:center;gap:4px">Subtotal $<input type="number" id="mctk-gcsub" step="0.01" min="0" placeholder="130.43" style="width:80px"></label><label class="mccf-sub" style="display:flex;align-items:center;gap:4px">IVA $<input type="number" id="mctk-gciv" step="0.01" min="0" placeholder="19.57" style="width:72px"></label><label class="mccf-sub" style="display:flex;align-items:center;gap:4px">Total con IVA $<input type="number" id="mctk-gcval" step="0.01" min="0" placeholder="150.00" style="width:88px"></label><button type="button" class="btn ghost small" id="mctk-gcadd">Agregar gift</button><button type="button" class="btn ghost small" id="mctk-caja">Agregar caja (+$3)</button></div><div id="mctk-gciva" class="mccf-sub" style="margin-top:4px"></div></div>') : "") +
       '<div class="mctk-foot">' + (K.editandoLineas ? ('<div class="mctk-adj"><button type="button" class="btn ghost small" id="mctk-promos">🏷️ Promociones</button>' + (K.promo ? '<label>Promoción anterior <select id="mctk-promo">' + opt("", "Sin promoción", K.promo) + (d.promos || []).map(function (p) { return opt(p.nombre, p.nombre, K.promo); }).join("") + (K.promo && !(d.promos || []).some(function (p) { return p.nombre === K.promo; }) ? opt(K.promo, K.promo + " (ya no vigente)", K.promo) : "") + "</select></label>" : "") +
       '<label>Descuento <input id="mctk-dv" type="text" inputmode="decimal" placeholder="10% o $5" title="Descuento del ticket: 10% o $5" value="' + e(descTxt(K.desc.tipo, K.desc.valor)) + '"></label>' + justHtml() + '</div>') : "") + '<div id="mctk-tot">' + totHtml() + '</div></div><div id="mctk-pagos"></div>' + previasHtml() +
       '<p class="err" id="mctk-err"></p><div class="mctk-acts" id="mctk-save"' + (K.dirty ? "" : " hidden") + ">" + (d.puedeEditar ? '<button class="btn small" type="button" id="mctk-guardar">Guardar cambios</button>' : '<span class="mctk-prop-note">Propuesta de edición — los cambios se aplicarán solo cuando un admin apruebe</span><button class="btn small" type="button" id="mctk-pedir">📨 Enviar propuesta para aprobación</button>') + '<button class="btn ghost small" type="button" id="mctk-descartar">Descartar</button></div></div>' +
@@ -1664,6 +1691,21 @@
     });
     var lin = main.querySelector("#mctk-lin");
     if (lin) {
+    // DEV-98: Subtotal / IVA / Total por unidad ligados; escribir en uno recalcula los otros dos y guarda el mismo precio_unit (con IVA).
+    lin.addEventListener("input", function (ev) {
+      var k = ev.target.getAttribute && ev.target.getAttribute("data-p3"); if (!k) return;
+      var tr = ev.target.closest("[data-i]"); if (!tr) return;
+      var l = K.L[+tr.getAttribute("data-i")]; if (!l || ev.target.value === "") return;
+      var r = ivaDesdeCampo(k, ev.target.value);
+      l.precio_unit = r.tot; l.estimado = false;
+      pintarP3(tr, l, k);
+      calc(); pintarMontos(tr, l); pintarTot(); marcar();
+    });
+    lin.addEventListener("focusout", function (ev) {
+      var k = ev.target.getAttribute && ev.target.getAttribute("data-p3"); if (!k) return;
+      var tr = ev.target.closest("[data-i]"); if (!tr) return;
+      var l = K.L[+tr.getAttribute("data-i")]; if (l) pintarP3(tr, l, "");
+    });
     lin.addEventListener("input", function (ev) {
       var tr = ev.target.closest("[data-i]"), f = ev.target.getAttribute("data-f"); if (!tr || !f) return;
       var l = K.L[+tr.getAttribute("data-i")];
@@ -1733,6 +1775,15 @@
     on(main, "#mctk-addlink", "onclick", function (ev) { ev.preventDefault(); var bx = main.querySelector("#mctk-addbox"); if (!bx) return; bx.hidden = !bx.hidden; var qq = main.querySelector("#mctk-q"); if (!bx.hidden && qq) qq.focus(); });
     function gcIvaTxt(v) { v = Number(v) || 0; if (!(v > 0)) return "Escribe el valor con IVA. Subtotal = valor / 1.15."; var sub = r2(v / IVA), iva = r2(v - sub); return "Subtotal $" + sub.toFixed(2) + " · IVA $" + iva.toFixed(2) + " · Total $" + r2(v).toFixed(2) + " con IVA"; }
     function pintarGcIva() { var el = main.querySelector("#mctk-gciva"), inp = main.querySelector("#mctk-gcval"); if (el) el.textContent = gcIvaTxt(inp && inp.value); }
+    // DEV-98: Subtotal · IVA · Total ligados también al agregar una gift card (el total con IVA es el valor de la gift).
+    function ligarGc(k) {
+      var s = main.querySelector("#mctk-gcsub"), v = main.querySelector("#mctk-gciv"), t = main.querySelector("#mctk-gcval"), o = { sub: s, iva: v, tot: t };
+      if (!s || !v || !t || !o[k] || o[k].value === "") { return; }
+      var r = ivaDesdeCampo(k, o[k].value);
+      ["sub", "iva", "tot"].forEach(function (x) { if (x !== k && o[x]) o[x].value = r[x].toFixed(2); });
+      pintarGcIva();
+    }
+    ["sub", "iva", "tot"].forEach(function (k) { var i = main.querySelector({ sub: "#mctk-gcsub", iva: "#mctk-gciv", tot: "#mctk-gcval" }[k]); if (i) i.oninput = function () { ligarGc(k); }; });
     function addGiftValor(v) {
       v = r2(Number(v) || 0); if (!(v > 0)) { toast2("Indica el valor con IVA", true); return; }
       var l = K.L.find(function (x) { return x.tipo === "gift" && !(x.cortesia || x.canje); });
@@ -1746,9 +1797,8 @@
       agregar(p, function () {});
     }
     var gcVal = main.querySelector("#mctk-gcval");
-    if (gcVal) gcVal.oninput = pintarGcIva;
-    var b65 = main.querySelector("#mctk-gc65"); if (b65) b65.onclick = function () { var inp = main.querySelector("#mctk-gcval"); if (inp) inp.value = "65"; pintarGcIva(); addGiftValor(65); };
-    var badd = main.querySelector("#mctk-gcadd"); if (badd) badd.onclick = function () { addGiftValor(main.querySelector("#mctk-gcval") && main.querySelector("#mctk-gcval").value); };
+    var b65 = main.querySelector("#mctk-gc65"); if (b65) b65.onclick = function () { var inp = main.querySelector("#mctk-gcval"); if (inp) inp.value = "65"; ligarGc("tot"); addGiftValor(65); };
+    var badd = main.querySelector("#mctk-gcadd"); if (badd) badd.onclick = function () { var vv = main.querySelector("#mctk-gcval"); addGiftValor(vv && vv.value); };
     var bcaja = main.querySelector("#mctk-caja"); if (bcaja) bcaja.onclick = function () { addCajaGift(); };
 
     var _pS = main.querySelector("#mctk-promo"); if (_pS) _pS.onchange = function () { K.promo = this.value; marcar(); pintarTot(); };
