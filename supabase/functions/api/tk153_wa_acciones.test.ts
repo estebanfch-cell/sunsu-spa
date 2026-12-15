@@ -150,7 +150,7 @@ describe("TK153 UI: Acciones, ícono WA y circulitos rojo/verde", () => {
     assert.match(html, /mc-wa\.js\?v=20261124tk217/);
     assert.match(html, /Mensajes de WhatsApp/);
     assert.match(html, /wa_tpl_facial|MENSAJE TARJETA TRATAMIENTO/);
-assert.match(html, /sunsu-2026-12-14-DEV96GC-PAQUETE/);
+assert.match(html, /sunsu-2026-12-15-DEV97-GC-NUM/);
     const lista = js("beta-screens.js");
     assert.match(lista, /_histActsHTML/);
     assert.doesNotMatch(lista, /listo\?'📷✓':'📷'/);

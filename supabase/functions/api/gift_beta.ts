@@ -4,9 +4,10 @@ import { n, s, type Row } from "./domain.ts";
 
 export const normCod = (c: unknown) => s(c).trim().toUpperCase();
 
-/** Código YY-NNN con sufijo opcional (-A, -B, …). El número de la serie no cambia. */
-export const RE_CODIGO_GC = /\b(\d{2}-\d{3,})(?:-([A-Za-z]+))?\b/g;
-export const RE_CODIGO_GC_FULL = /^(\d{2})-(\d{3,})(?:-([A-Za-z]+))?$/i;
+/** Código YY-NNN con sufijo opcional: letras (-A, -B, …) o número de 1 a 99 (-1 … -13, DEV-97: lotes numerados como
+ *  «Playtime 1 a 13»). El número de la serie no cambia; «26-206-1» y «26-206-10» son tarjetas distintas. */
+export const RE_CODIGO_GC = /\b(\d{2}-\d{3,})(?:-([A-Za-z]+|\d{1,2}(?!\d)))?\b/g;
+export const RE_CODIGO_GC_FULL = /^(\d{2})-(\d{3,})(?:-([A-Za-z]+|\d{1,2}))?$/i;
 export type CodigoGc = { codigo: string; base: string; sufijo: string; yy: string; num: number };
 
 export function parseCodigoGc(c: unknown): CodigoGc | null {
@@ -30,6 +31,17 @@ export function extraerCodigosGc(texto: unknown): string[] {
   return out;
 }
 
+/** DEV-97: ¿el sufijo es numérico (-1 … -99)? */
+export const sufijoNumerico = (sufijo: unknown): boolean => /^\d{1,2}$/.test(s(sufijo));
+
+/** DEV-97: el texto (columna venta_gift / gift_card, notas…) nombra EXACTAMENTE este código.
+ *  «26-206-1» no está en «SI, 26-206-10»; «26-206» no está en «SI, 26-206-B». Si el código no es un YY-NNN, cae a texto. */
+export function textoTieneCodigoGc(texto: unknown, codigo: unknown): boolean {
+  const c = parseCodigoGc(codigo);
+  if (!c) return !!s(codigo).trim() && s(texto).includes(s(codigo).trim());
+  return extraerCodigosGc(texto).includes(c.codigo);
+}
+
 export function baseCodigoGc(c: unknown): string {
   return parseCodigoGc(c)?.base || normCod(c);
 }
@@ -40,6 +52,7 @@ export function coincideBusquedaGc(codigo: unknown, q: unknown): boolean {
   const query = normCod(q);
   if (!p || !query) return false;
   const pq = parseCodigoGc(query);
+  if (pq && sufijoNumerico(pq.sufijo)) return p.codigo === pq.codigo; // DEV-97: «26-206-1» no trae -10…-13
   if (pq) return p.base === pq.base;
   return p.codigo.includes(query);
 }
@@ -205,6 +218,7 @@ function rangoSufijo(c: unknown): number {
   const p = parseCodigoGc(c);
   if (!p) return -1;
   if (!p.sufijo) return 0;
+  if (sufijoNumerico(p.sufijo)) return Number(p.sufijo); // 1…99 por debajo de las letras (65+)
   return p.sufijo.charCodeAt(0);
 }
 export function ordenCodigo(a: Row, b: Row): number {

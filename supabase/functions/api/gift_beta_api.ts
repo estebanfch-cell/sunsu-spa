@@ -9,7 +9,7 @@ import { acceso, esAdmin, matrizDe } from "./permisos.ts";
 import { ecuadorParts, normCedula, normNombre, s, type Row } from "./domain.ts";
 import { consultar } from "./query.ts";
 import { SOLICITUD_HOOKS } from "./inline_api.ts";
-import { ARTE_PDF, ETQ_ESTADO, arteDe, codigoTomado, estadoGift, fechaVenta, leerNotas, normCod, ordenCodigo, repetidos, siguienteGift, usadaGift, validoPorDefecto, vendidaGift } from "./gift_beta.ts";
+import { ARTE_PDF, ETQ_ESTADO, arteDe, codigoTomado, estadoGift, fechaVenta, leerNotas, normCod, ordenCodigo, parseCodigoGc, repetidos, siguienteGift, sufijoNumerico, textoTieneCodigoGc, usadaGift, validoPorDefecto, vendidaGift } from "./gift_beta.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
 const hoyDe = (ctx: Ctx) => ecuadorParts(ctx.now).ymd;
@@ -78,7 +78,8 @@ extend("gcb_lista", "any", async (p, ctx, ses) => {
     if (est === "todas" && v.estado === "disponible") return false;
     if (!q) return true;
     const blob = normNombre([v.codigo, v.comprador, v.cedula, v.para, v.de, v.servicio, v.factura, v.usadoPor, v.ticketVenta, v.ticketUso].join(" "));
-    return q.split(/\s+/).every((w) => blob.includes(w));
+    // DEV-97: una palabra que es un código con sufijo numérico («26-206-1») se compara exacta: no trae 26-206-10…13.
+    return q.split(/\s+/).every((w) => { const pw = parseCodigoGc(w); return pw && sufijoNumerico(pw.sufijo) ? normCod(v.codigo) === pw.codigo : blob.includes(w); });
   });
   const off = Math.max(0, Number(p.offset) || 0), lim = Math.min(200, Math.max(1, Number(p.limit) || 50));
   return { ok: true, items: lista.slice(off, off + lim), total: lista.length, cuenta, admin, puedeVender: true, siguiente: siguienteGift(rows0, yyDe(ctx)).codigo };
@@ -100,7 +101,7 @@ extend("gcb_get", "any", async (p, ctx, ses) => {
   const cancelado = (t: Row) => { const o = t.orig && typeof t.orig === "object" ? t.orig as Row : {}; return o.cancelado === true || o.anulado === true; };
   const clave = (t: Row) => s(t.so_num) || s(t.beta_num) || (t.sheet_row != null ? "TK-" + t.sheet_row : "");
   let tksCod: Row[] | null = null;
-  const tksDe = async () => tksCod ||= (await todas(ctx, "tickets")).filter((t) => !t.borrado_at && (s(t.venta_gift).includes(cod) || s(t.gift_card).includes(cod)))
+  const tksDe = async () => tksCod ||= (await todas(ctx, "tickets")).filter((t) => !t.borrado_at && (textoTieneCodigoGc(t.venta_gift, cod) || textoTieneCodigoGc(t.gift_card, cod)))
     .sort((a, b) => s(b.timestamp).localeCompare(s(a.timestamp)));
   if (cod && (v.ticketVenta || v.ticketUso)) {
     const tk = await tksDe();
@@ -111,8 +112,8 @@ extend("gcb_get", "any", async (p, ctx, ses) => {
   }
   if (cod && (!v.ticketVenta || !v.ticketUso)) {
     const tks = (await tksDe()).filter((t) => !cancelado(t));
-    if (!v.ticketVenta) { const t = tks.find((t) => s(t.venta_gift).includes(cod)); if (t) v.ticketVenta = clave(t); }
-    if (!v.ticketUso) { const t = tks.find((t) => s(t.gift_card).includes(cod)); if (t) v.ticketUso = clave(t); }
+    if (!v.ticketVenta) { const t = tks.find((t) => textoTieneCodigoGc(t.venta_gift, cod)); if (t) v.ticketVenta = clave(t); }
+    if (!v.ticketUso) { const t = tks.find((t) => textoTieneCodigoGc(t.gift_card, cod)); if (t) v.ticketUso = clave(t); }
   }
   const docs = (await todas(ctx, "beta_gift_documentos")).filter((d) => String(d.gift_id) === String(r.id))
     .sort((a, b) => s(b.created_at).localeCompare(s(a.created_at))).map((d) => ({ id: s(d.id), nombre: s(d.nombre), fecha: s(d.created_at), por: s(d.creado_por), bytes: Number(d.bytes) || 0 }));

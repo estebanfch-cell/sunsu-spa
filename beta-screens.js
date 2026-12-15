@@ -2430,7 +2430,7 @@ function _allReservedCodigos(excludeIdx, excludePack, excludeGCVenta){
 function _codigosGcCorrelativos(codigos){
   var nums=[];
   for(var i=0;i<(codigos||[]).length;i++){
-    var m=/^(\d{2})-(\d+)(?:-[A-Za-z]+)?$/.exec(String(codigos[i]||'').trim());
+    var m=/^(\d{2})-(\d+)(?:-(?:[A-Za-z]+|\d{1,2}))?$/.exec(String(codigos[i]||'').trim());
     if(m) nums.push(Number(m[2]));
   }
   if(nums.length<2) return true;

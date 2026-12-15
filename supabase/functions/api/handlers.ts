@@ -28,7 +28,7 @@ import { cedVariantes, consultar, type Filtro } from "./query.ts";
 import { comisionUnidad, preciosDe, tipoDe, utilidadProducto } from "./productos.ts";
 import { aplicarSnapsATicket, cargarPreciosOc, snapsPorClave } from "./costos_reales.ts";
 import { claveDe } from "./ticket_beta.ts";
-import { extraerCodigosGc, fechaVenta as fechaVentaGift, giftReactivable, leerNotas, normCod as normCodGc, parseCodigoGc, proponerCodigoFisico, siguientesGift, validoPorDefecto, vendidaGift as vendidaGc } from "./gift_beta.ts";
+import { extraerCodigosGc, fechaVenta as fechaVentaGift, giftReactivable, leerNotas, normCod as normCodGc, parseCodigoGc, proponerCodigoFisico, siguientesGift, sufijoNumerico, validoPorDefecto, vendidaGift as vendidaGc } from "./gift_beta.ts";
 import { buscarPaquetesEn } from "./paq_buscar.ts";
 import { lineasRecepDe, periodoLabel as periodoRecepLabel, recepcionDeCiclo } from "./comision_recepcion.ts";
 
@@ -2166,7 +2166,7 @@ reg("getCodigosGC", "any", async (p, ctx, ses) => {
 export function siguienteCodigoGC(codigos: string[], yy: string): string {
   let max = 0;
   for (const c of codigos) {
-    const m = /^(\d{2})-(\d+)$/.exec(s(c).trim());
+    const m = /^(\d{2})-(\d+)(?:-(?:[A-Za-z]+|\d{1,2}))?$/.exec(s(c).trim()); // DEV-97: una familia con sufijo también cuenta su número
     if (m && m[1] === yy) max = Math.max(max, Number(m[2]));
   }
   return yy + "-" + String(max + 1).padStart(3, "0");
@@ -2450,6 +2450,8 @@ reg("buscarGiftCards", "any", async (p, ctx) => {
   if (!q) return { resultados: [] };
   const todas = q === "*";
   const esCodigo = !!parseCodigoGc(q);
+  // DEV-97: con un código completo de sufijo numérico («26-206-7») la búsqueda es EXACTA (ni -70, ni -1 con -10…-13).
+  const qExacto = (() => { const pq = parseCodigoGc(q); return pq && sufijoNumerico(pq.sufijo) ? pq.codigo : ""; })();
   const resultados: R[] = [];
   const cats = await ctx.db.all("catalogo").catch(() => [] as R[]);
   const packs = await ctx.db.all("paquetes").catch(() => [] as R[]);
@@ -2462,7 +2464,8 @@ reg("buscarGiftCards", "any", async (p, ctx) => {
     const nom = s(r.nombre_comprador), ape = s(r.apellido_comprador);
     const blob = [codigo, s(r.cedula_comprador), nom, ape, nom + " " + ape, s(r.usado_por), s(r.notas)].join(" ").toLowerCase();
     const porCodigo = esCodigo && (parseCodigoGc(codigo)?.base === parseCodigoGc(q)?.base);
-    if (!todas && !porCodigo && !blob.includes(q)) continue;
+    if (qExacto) { if (normCodGc(codigo) !== qExacto) continue; }
+    else if (!todas && !porCodigo && !blob.includes(q)) continue;
     const aj = ajs.get(String(r.id));
     const notas = leerNotas(r.notas);
     const go = r.orig && typeof r.orig === "object" ? r.orig as R : {};
@@ -2479,7 +2482,7 @@ reg("buscarGiftCards", "any", async (p, ctx) => {
       etiqueta: etiquetaGift(r, cats, packs, extra), prueba: s(r.origin) === "test",
     });
   }
-  if (esCodigo) {
+  if (esCodigo && !qExacto) {
     const base = parseCodigoGc(q)!.base;
     const fam = resultados.filter((x) => parseCodigoGc(x.codigo)?.base === base);
     for (const x of fam) { x.familia = true; x.conflicto = fam.length > 1; }
