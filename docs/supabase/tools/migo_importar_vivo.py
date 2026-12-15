@@ -291,7 +291,29 @@ def parse_detalle(path: Path, facturas: list[dict]) -> None:
             continue
         f = by.get(num)
         if not f:
-            continue
+            # DEV-99 (Emilia 15/12): TODA factura emitida entra, se haya cobrado o no. Sin cobro en Cobros Realizados
+            # queda con el pago pendiente (sin forma ni formas_pago); cuando llegue el cobro, la corrida de Cobros
+            # la completa. No se leen cédula/RUC.
+            fe = parse_dt(book, s.cell(r, cols["fecha"]).value) if "fecha" in cols else None
+            if not fe:
+                continue
+            f = {
+                "factura": num,
+                "fecha": fe.date().isoformat(),
+                "hora": "",
+                "cliente": str(s.cell(r, cols["cliente"]).value or "").strip() if "cliente" in cols else "",
+                "subtotal": 0.0,
+                "descuento": 0.0,
+                "iva": 0.0,
+                "total": 0.0,
+                "forma": "",
+                "lineas": [],
+                "formas_pago": [],
+                "pendiente_pago": True,
+                "_solo_detalle": True,
+            }
+            facturas.append(f)
+            by[num] = f
         qty = money(s.cell(r, cols["cantidad"]).value) if "cantidad" in cols else 1
         if not qty:
             qty = 1
@@ -319,6 +341,11 @@ def parse_detalle(path: Path, facturas: list[dict]) -> None:
             f["subtotal"] = money((f.get("subtotal") or 0) + sub)
         if iva:
             f["iva"] = money((f.get("iva") or 0) + iva)
+    # DEV-99: las facturas emitidas sin cobro llevan como total el de sus ítems (con IVA).
+    for f in facturas:
+        if f.pop("_solo_detalle", False):
+            f["total"] = money(sum(money(l.get("total")) for l in f.get("lineas") or []))
+    facturas.sort(key=lambda x: x["factura"])
 
 
 def pdfs_de_dir(folder: Path) -> list[dict]:
@@ -503,7 +530,7 @@ def main():
         sys.exit(2)
     facturas = parse_formas(Path(args.xls)) if args.xls else []
     if args.detalle:
-        if not facturas:
+        if not args.xls:
             sys.stderr.write("--detalle requiere --xls\n")
             sys.exit(2)
         parse_detalle(Path(args.detalle), facturas)

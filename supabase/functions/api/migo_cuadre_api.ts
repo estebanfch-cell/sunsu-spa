@@ -628,7 +628,11 @@ async function importarFacturas(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
   const now = ctx.now.toISOString();
   const prev = new Map((await todas(ctx, "beta_migo_facturas_vivo")).map((r) => [s(r.factura), r]));
   let nNuevas = 0, nAct = 0;
+  // DEV-99: las facturas emitidas SIN cobro (pendiente_pago) entran igual, pero nunca pisan la forma/pagos de una factura ya cobrada.
+  const pendientes = new Set(raw.filter((x) => x && x.pendiente_pago === true).map((x) => parseFacturaVivo(x)?.factura).filter((x): x is string => !!x));
   for (const f of parsed) {
+    const ya = prev.get(f.factura);
+    if (ya && pendientes.has(f.factura) && (s(ya.forma) || (Array.isArray(ya.formas_pago) && (ya.formas_pago as unknown[]).length > 0))) continue;
     const row = {
       factura: f.factura, seq: f.seq, fecha: f.fecha, hora: f.hora || null, cliente: f.cliente,
       total: f.total, subtotal: f.subtotal ?? null, descuento: f.descuento ?? null, forma: f.forma || null,

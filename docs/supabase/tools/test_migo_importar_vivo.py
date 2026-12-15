@@ -140,5 +140,55 @@ class TestResumen(unittest.TestCase):
         self.assertIn("Ya se imprime por defecto", src)
 
 
+class TestDetalleEmitidas(unittest.TestCase):
+    """DEV-99: toda factura emitida entra (cobrada o no); sin cobro queda con el pago pendiente."""
+    def _detalle(self):
+        rows = [
+            ["REPORTE DETALLADO DE VENTAS"],
+            ["Fecha", "Tipo", "", "Num. Factura", "", "", "Tipo de Identificación", "", "Número de identificación", "", "Cliente", "Cod. Producto", "Producto", "Precio Unitario", "Cantidad", "Subtotal", "IVA", "Total"],
+            [46371, "Factura", "", "001-001-000003169", "", "", "RUC", "", "1791995864001", "", "PLAYTIME CIA. LTDA.", "SUNSU-35", 'GIFT CARD "PLAYTIME"', 30.0, 13.0, 390.0, 58.5, 448.5],
+            [46371, "Factura", "", "001-001-000003167", "", "", "CEDULA", "", "1712892148", "", "ADRIANA ORTIZ", "SUNSU-15", "Ampolla Especial", 13.043478, 1.0, 13.04, 1.96, 15.0],
+            [46371, "Factura", "", "001-001-000003172", "", "", "CEDULA", "", "0000000000", "", "GEOMAR LEON", "SUNSU-01", "Facial", 82.6, 1.0, 82.6, 12.4, 95.0],
+            [46371, "Nota de crédito", "", "001-001-000003170", "", "", "CEDULA", "", "0000000000", "", "X", "SUNSU-01", "Facial", 1, 1, 1, 0.15, 1.15],
+        ]
+        return FakeBook(rows)
+
+    def test_agrega_facturas_sin_cobro_con_pago_pendiente(self):
+        cobradas = [{"factura": "001-001-000003172", "fecha": "2026-12-15", "hora": "", "cliente": "GEOMAR LEON", "subtotal": 0.0, "descuento": 0.0, "iva": 0.0,
+                     "total": 95.0, "forma": "transferencia", "lineas": [], "formas_pago": [{"forma": "transferencia", "valor": 95.0}]}]
+        orig = m.xlrd.open_workbook
+        m.xlrd.open_workbook = lambda _p: self._detalle()
+        try:
+            m.parse_detalle(Path("x.xls"), cobradas)
+        finally:
+            m.xlrd.open_workbook = orig
+        by = {f["factura"]: f for f in cobradas}
+        self.assertEqual(sorted(by), ["001-001-000003167", "001-001-000003169", "001-001-000003172"])  # sin la nota de crédito
+        pl = by["001-001-000003169"]
+        self.assertTrue(pl["pendiente_pago"])
+        self.assertEqual((pl["fecha"], pl["total"], pl["subtotal"], pl["iva"]), ("2026-12-15", 448.5, 390.0, 58.5))
+        self.assertEqual(pl["forma"], "")
+        self.assertEqual(pl["formas_pago"], [])
+        self.assertEqual(pl["lineas"][0]["cantidad"], 13.0)
+        self.assertNotIn("_solo_detalle", pl)
+        # la ya cobrada conserva su forma de pago y no se marca pendiente
+        self.assertEqual(by["001-001-000003172"]["forma"], "transferencia")
+        self.assertNotIn("pendiente_pago", by["001-001-000003172"])
+        self.assertEqual(by["001-001-000003172"]["total"], 95.0)
+        self.assertEqual([f["factura"] for f in cobradas], sorted(by))
+
+    def test_sin_ninguna_columna_de_identificacion_en_el_payload(self):
+        orig = m.xlrd.open_workbook
+        m.xlrd.open_workbook = lambda _p: self._detalle()
+        lista = []
+        try:
+            m.parse_detalle(Path("x.xls"), lista)
+        finally:
+            m.xlrd.open_workbook = orig
+        blob = str(lista)
+        self.assertNotIn("1791995864001", blob)
+        self.assertNotIn("1712892148", blob)
+
+
 if __name__ == "__main__":
     unittest.main()
