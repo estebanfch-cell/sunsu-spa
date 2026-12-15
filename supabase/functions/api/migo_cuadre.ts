@@ -148,6 +148,22 @@ export function ticketSoloCero(t: Row, catalogo?: Map<string, { nombre?: string;
   return !(n(t.estimado) > 0.004);
 }
 
+/**
+ * DEV-100 (Emilia 15/12): factura emitida SIN cobro en Migo (ni forma de pago ni formas_pago con valor). Existe y sirve para facturar,
+ * pero NO cobra el ticket: el pago queda pendiente hasta que llegue el cobro (Cobros Realizados).
+ */
+export function facturaSinCobro(f: { forma?: unknown; formas_pago?: unknown } | null | undefined): boolean {
+  if (!f) return false;
+  if (s(f.forma).trim()) return false;
+  const fp = Array.isArray(f.formas_pago) ? f.formas_pago as Row[] : [];
+  return !fp.some((x) => n(x && x.valor) > 0);
+}
+
+/** DEV-100: el ticket ya consta cobrado en el sistema (cob de la hoja o método de pago en comp): una factura sin cobro no lo «descobra». */
+export function cobradoEnSistema(t: Row): boolean {
+  return b(t.cob) || metodosTicket(t.comp).length > 0;
+}
+
 export function estaPagado(t: Row): boolean {
   return b(t.cob);
 }

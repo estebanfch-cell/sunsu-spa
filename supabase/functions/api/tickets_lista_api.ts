@@ -257,7 +257,7 @@ extend("tk_historial", "any", async (p, ctx, ses) => {
       ...(fl.length ? { flag: fl.map((x) => s(x.motivo) + (x.factura ? " · factura " + s(x.factura) : "")).join(" / ") } : {}),
       factura: facReal ? facturaCompleta(facTxt) : "",
       ...((formaDeTicket(r, d, formaMigo) || (cobrado ? "no_registrado" : "")) ? { forma: formaDeTicket(r, d, formaMigo) || "no_registrado" } : {}),
-      ...(!cobrado && (d.pago_migo || Lnk) ? { pagoMigo: 1 } : {}),
+      ...(!cobrado && (d.pago_migo || (Lnk && d.factura_sin_cobro !== true)) ? { pagoMigo: 1 } : {}),
       ...(faltaFacDe(r) ? { faltaFactura: 1 } : {}),
       ...(pagoDir ? { pagoDirecto: 1 } : {}),
       ...(!facTxt && cob && !exentoCuadre(r) && esperandoFacturaLunes(fechaGye(r.timestamp), hoy) ? { pendienteLunes: 1 } : {}),

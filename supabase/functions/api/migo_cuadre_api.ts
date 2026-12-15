@@ -12,7 +12,7 @@ import {
   listoBorrador, puedeGestionarBorradores, puedeVerBorrador as puedeVerBorradorAsig, sinAsignarDelDia,
 } from "./borradores_asig.ts";
 import {
-  borradorSePuedeVincular, clavesDeBorrador, cruzar, exentoCuadre, estadoBorrador, facSeq, facturaNorm, flagsDeseadas, formaAComp, formaDeTicket, FALTA_CUADRE_DESDE,
+  borradorSePuedeVincular, clavesDeBorrador, cruzar, exentoCuadre, estadoBorrador, facSeq, facturaNorm, cobradoEnSistema, facturaSinCobro, flagsDeseadas, formaAComp, formaDeTicket, FALTA_CUADRE_DESDE,
   mensajeNoVincula,
   candidatosParaFactura, ticketClaveValida, facturasSinTicket, fechaGye, idFlag, NUNCA_TICKET_ID, ofertaBorrador, parseFacturaVivo, splitCliente,
   type CandidatoBorrador,
@@ -364,14 +364,21 @@ async function aplicarDatosMigo(ctx: Ctx, actor: string, tickets: Row[], links: 
     const forma = formaDeTicket(t, prev, inv?.forma);
     const next: Row = { ...prev };
     next.factura = L.factura;
-    if (forma) next.forma_pago = forma;
-    next.pago_migo = {
-      factura: L.factura,
-      forma: (inv?.forma || forma || "").slice(0, 80),
-      fecha: inv?.fecha || "",
-      total: inv?.total ?? L.total_factura,
-      fuente: "migo",
-    };
+    if (inv && facturaSinCobro(inv) && !cobradoEnSistema(t)) {
+      // DEV-100: factura emitida sin cobro → «Factura OK» pero el ticket sigue «Por cobrar»: sin pago_migo, con marca.
+      next.factura_sin_cobro = true;
+      delete next.pago_migo;
+    } else {
+      delete next.factura_sin_cobro; // llegó el cobro (o factura ya cobrada): camino normal
+      if (forma) next.forma_pago = forma;
+      next.pago_migo = {
+        factura: L.factura,
+        forma: (inv?.forma || forma || "").slice(0, 80),
+        fecha: inv?.fecha || "",
+        total: inv?.total ?? L.total_factura,
+        fuente: "migo",
+      };
+    }
     const pdfUrl = s((prev.factura_pdf && typeof prev.factura_pdf === "object" ? (prev.factura_pdf as Row).url : "") || vivoPdf.get(L.factura));
     if (pdfUrl) next.factura_pdf = { url: pdfUrl, factura: L.factura, fuente: "migo" };
     if (JSON.stringify(prev) === JSON.stringify(next)) continue;
@@ -950,14 +957,17 @@ extend("migo_borrador_aprobar", "any", async (p, ctx, ses) => {
   const now = ctx.now.toISOString();
   const tid = n(creado.id);
   const clave = s(creado.so_num) || s(creado.beta_num);
+  // DEV-100: borrador de una factura emitida SIN cobro: el ticket nace facturado pero «Por cobrar» (sin cob, sin fac_7 ni forma).
+  let sinCobro = false;
+  try { sinCobro = facturaSinCobro((await todas(ctx, "beta_migo_facturas_vivo")).find((x) => s(x.factura) === fac)); } catch { sinCobro = false; }
   if (tid) {
-    await ctx.db.write(actor, "tickets", "update", { id: tid }, {
-      fac: true, fac_7: String(facSeq(fac) || ""), cob: true, comp: formaAComp(b0.forma),
-    });
+    await ctx.db.write(actor, "tickets", "update", { id: tid }, sinCobro
+      ? { fac: true, cob: false }
+      : { fac: true, fac_7: String(facSeq(fac) || ""), cob: true, comp: formaAComp(b0.forma) });
   }
   try {
     const cab = (await todas(ctx, "beta_tickets")).find((c) => s(c.clave) === clave);
-    const datos = { ...((cab?.datos || {}) as Row), factura: fac, atendio: cosm };
+    const datos = { ...((cab?.datos || {}) as Row), factura: fac, atendio: cosm, ...(sinCobro ? { factura_sin_cobro: true } : {}) };
     if (cab) await ctx.db.write(actor, "beta_tickets", "update", { clave }, { datos, updated_at: now, actualizado_por: actor });
     else await ctx.db.write(actor, "beta_tickets", "insert", {}, { clave, datos, actualizado_por: actor, updated_at: now });
   } catch { /* overlay opcional */ }

@@ -77,7 +77,7 @@ export async function quitarFactura(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
   const pdf = obj(d0.factura_pdf);
   const pdfFac = facturaNorm(pdf.factura);
   const delFacturaCab = facs.includes(facturaNorm(d0.factura));
-  delete datos.factura; delete datos.pago_migo; delete datos.factura_ligar;
+  delete datos.factura; delete datos.pago_migo; delete datos.factura_ligar; delete datos.factura_sin_cobro;
   if (d0.factura_pdf && ((pdfFac && facs.includes(pdfFac)) || (!pdfFac && delFacturaCab))) delete datos.factura_pdf;
   const prevEx = (Array.isArray(d0.facturas_excluidas) ? d0.facturas_excluidas as unknown[] : [])
     .filter((x) => !facs.includes(facturaNorm(x && typeof x === "object" ? (x as Row).factura : x)));

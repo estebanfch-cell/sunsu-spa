@@ -868,7 +868,15 @@ export function estaCobrado(r: Row, datosFac?: unknown, linkFac?: unknown, cab?:
   if (b(r.cob)) return true;
   if (metodosPago(r.comp).some((m) => esMetodoPago(m.metodo))) return true;
   if (tipoSinCobro(r, cab)) return true; // TK98: $0 de cortesía / consumo interno: no hay nada por cobrar
+  if (hayFactura(r.fac_7)) return true; // factura de la hoja (sistema anterior): ya cobrada
+  // DEV-100: factura Migo emitida sin cobro (cab.datos.factura_sin_cobro): factura OK, pero sigue «Por cobrar».
+  if (sinCobroMigo(cab)) return false;
   return hayFactura(r.fac_7, datosFac, linkFac);
+}
+/** DEV-100: el ticket está ligado a una factura Migo emitida que aún no tiene cobro (marca que escribe el cuadre). */
+export function sinCobroMigo(cab?: Row | null): boolean {
+  const d = cab && cab.datos && typeof cab.datos === "object" ? cab.datos as Row : null;
+  return !!d && d.factura_sin_cobro === true;
 }
 /** El facial del ticket se canjeó (sesión de paquete o gift card de facial, sin monto aplicado). */
 export function canjeFacial(r: Row): boolean {

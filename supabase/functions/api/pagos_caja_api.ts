@@ -118,6 +118,7 @@ async function pagoMigoDe(ctx: Ctx, r: Row, clave: string): Promise<{ factura: s
   const d = (cab?.datos || {}) as Row;
   const pm = d.pago_migo && typeof d.pago_migo === "object" ? d.pago_migo as Row : null;
   if (pm && s(pm.factura) && n(pm.total) > 0) return { factura: s(pm.factura), total: n(pm.total), forma: s(pm.forma) };
+  if (d.factura_sin_cobro === true) return null; // DEV-100: factura emitida sin cobro: el ticket sigue por cobrar
   try {
     const L = (await consultar(ctx.db, "beta_cuadre_link", { filtros: [{ col: "ticket_id", op: "eq", val: r.id }] })).rows.find((x) => s(x.estado) === "cuadra" && s(x.factura));
     if (L && n(L.total_factura) > 0) return { factura: s(L.factura), total: n(L.total_factura), forma: s(d.forma_pago) };
