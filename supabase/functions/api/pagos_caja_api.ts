@@ -12,7 +12,7 @@ import { claveDe } from "./ticket_beta.ts";
 import { consultar } from "./query.ts";
 import { ventanaPgLista } from "./lote.ts";
 import { leerSerie } from "./series.ts";
-import { CATEGORIAS_GASTO, ENTRAN, ETQ_CAJA, ETQ_METODO, METODOS, MOV_PERSONAL, SALEN, estadoCobro, filasPagoLegado, metodosPago, montoDe, montoMigoDelTicket, pagosDe, pagosLegadoSinDuplicar, saldoDe } from "./pagos_caja.ts";
+import { CATEGORIAS_GASTO, ENTRAN, desdeApertura, efectivoMigoPorRegistrar, refMigo, ETQ_CAJA, ETQ_METODO, METODOS, MOV_PERSONAL, SALEN, estadoCobro, filasPagoLegado, metodosPago, montoDe, montoMigoDelTicket, pagosDe, pagosLegadoSinDuplicar, saldoDe } from "./pagos_caja.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
 async function hay(ctx: Ctx): Promise<boolean> { try { await ctx.db.all("beta_caja_movimientos"); return true; } catch { return false; } }
@@ -26,6 +26,43 @@ async function movCaja(ctx: Ctx, ses: Ses, row: Row): Promise<Row> {
   const id = crypto.randomUUID();
   await ctx.db.write(actorOf(ses), "beta_caja_movimientos", "insert", {}, { id, fecha: ctx.now.toISOString(), registrado_por: s(ses.name) || actorOf(ses), ...row });
   return { id, ...row };
+}
+/**
+ * DEV-102: mete a la caja el efectivo de las facturas Migo que aún no está (ver efectivoMigoPorRegistrar).
+ * Devuelve la lista de movimientos actualizada. Nunca rompe la pantalla: si algo falla, deja la caja como estaba.
+ */
+async function syncEfectivoMigo(ctx: Ctx, movs: Row[]): Promise<Row[]> {
+  const ap = movs.find((m) => s(m.tipo) === "apertura" && m.anulado !== true);
+  if (!ap) return movs;
+  const desde = desdeApertura(ap, diaEc);
+  let facturas: Row[] = [];
+  try {
+    facturas = (await consultar(ctx.db, "beta_migo_facturas_vivo", { cols: ["factura", "fecha", "cliente", "total", "forma", "formas_pago"], filtros: [{ col: "fecha", op: "gte", val: desde }] })).rows;
+  } catch { return movs; }
+  // Un pago en efectivo registrado con «Cobrar» (beta_pagos) ya metió esa plata: no se cuenta otra vez la factura del ticket.
+  const yaEnCaja = new Set<string>();
+  const ef = (await todas(ctx, "beta_pagos")).filter((p) => s(p.metodo) === "efectivo" && p.anulado !== true && s(p.caja_mov_id));
+  if (ef.length) {
+    const cabs = await todas(ctx, "beta_tickets");
+    for (const p of ef) {
+      const d = (cabs.find((c) => s(c.clave) === s(p.ticket_clave))?.datos || {}) as Row;
+      const pm = d.pago_migo && typeof d.pago_migo === "object" ? d.pago_migo as Row : {};
+      for (const f of [pm.factura, d.factura]) { const r = refMigo(f); if (r && /efect/i.test(s(pm.forma))) yaEnCaja.add(r); }
+    }
+  }
+  const nuevos = efectivoMigoPorRegistrar(facturas, movs, desde, yaEnCaja);
+  if (!nuevos.length) return movs;
+  const out = movs.slice();
+  for (const x of nuevos) {
+    const t = Math.min(ctx.now.getTime(), Date.parse(s(x.fecha) + "T17:00:00Z"));
+    const row: Row = { id: crypto.randomUUID(), fecha: new Date(Number.isFinite(t) ? t : ctx.now.getTime()).toISOString(), tipo: "efectivo_ticket", entrada: n(x.entrada), salida: 0, detalle: s(x.detalle), quien: "Migo", ref: s(x.ref), registrado_por: "Sistema (factura Migo)" };
+    try {
+      await ctx.db.write("sistema", "beta_caja_movimientos", "insert", {}, row);
+      out.push(row);
+      await logAccion(ctx.db, "sistema", "CAJA EFECTIVO MIGO", "$" + n(x.entrada).toFixed(2) + " · " + s(x.detalle));
+    } catch { /* otro dispositivo lo insertó a la vez (índice único por ref MIGO:) */ }
+  }
+  return out;
 }
 /** Saldo del ticket = total − (lo cobrado en el sistema anterior) − pagos de la beta. */
 async function formasPagoMigo(ctx: Ctx, fac7: unknown): Promise<Row[] | undefined> {
@@ -143,7 +180,8 @@ extend("pg_registrar", "any", async (p, ctx, ses) => {
   const actor = actorOf(ses), quien = s(ses.name) || actor;
   const cliente = [s(r.nombre), s(r.apellido)].filter(Boolean).join(" ");
   let caja_mov_id: string | null = null;
-  if (metodo === "efectivo") {
+  const yaMigo = metodo === "efectivo" && s(e.factura_migo) ? (await todas(ctx, "beta_caja_movimientos")).some((m) => s(m.ref) === refMigo(e.factura_migo) && m.anulado !== true) : false;
+  if (metodo === "efectivo" && !yaMigo) {
     const m = await movCaja(ctx, ses, { tipo: "efectivo_ticket", entrada: monto, salida: 0, detalle: "Ticket " + e.clave + (cliente ? " · " + cliente : ""), quien: s(r.atendido_por) || quien, ref: "PAGO:" + id });
     caja_mov_id = s(m.id);
   }
@@ -202,7 +240,7 @@ async function saldoHoja(ctx: Ctx): Promise<{ saldo: number; fecha: string } | n
 extend("cj_resumen", "any", async (p, ctx, ses) => {
   if (!(await puedeCaja(ctx, ses))) return { error: "No tienes permiso" };
   if (!(await hay(ctx))) return { error: FALTA };
-  const movs = await todas(ctx, "beta_caja_movimientos");
+  const movs = await syncEfectivoMigo(ctx, await todas(ctx, "beta_caja_movimientos"));
   const hoy = ec(ctx.now);
   const desde = /^\d{4}-\d{2}-\d{2}$/.test(s(p.desde)) ? s(p.desde) : hoy, hasta = /^\d{4}-\d{2}-\d{2}$/.test(s(p.hasta)) ? s(p.hasta) : hoy;
   const orden = movs.slice().sort((a, b0) => s(a.fecha).localeCompare(s(b0.fecha)));
@@ -245,7 +283,7 @@ extend("cj_mov", "any", async (p, ctx, ses) => {
   const tipo = s(p.tipo);
   if (!SALEN.has(tipo) && !ENTRAN.has(tipo)) return { error: "Tipo inválido" };
   if (!esAdmin(ses.rol) && !MOV_PERSONAL.has(tipo)) return { error: "Solo puedes registrar gastos, consumos o entregas para depósito" };
-  const movs = await todas(ctx, "beta_caja_movimientos");
+  const movs = await syncEfectivoMigo(ctx, await todas(ctx, "beta_caja_movimientos"));
   if (!movs.some((m) => s(m.tipo) === "apertura" && m.anulado !== true)) return { error: "Primero un admin abre la caja" };
   const monto = montoDe(p.monto);
   if (!(monto > 0)) return { error: "Escribe el monto" };
@@ -270,7 +308,7 @@ extend("cj_cuadre", "any", async (p, ctx, ses) => {
   if (!(await hay(ctx))) return { error: FALTA };
   const contado = Number(String(p.contado ?? "").replace(",", "."));
   if (!(contado >= 0)) return { error: "Escribe lo que contaste" };
-  const movs = await todas(ctx, "beta_caja_movimientos");
+  const movs = await syncEfectivoMigo(ctx, await todas(ctx, "beta_caja_movimientos"));
   if (!movs.some((m) => s(m.tipo) === "apertura" && m.anulado !== true)) return { error: "Primero un admin abre la caja" };
   const sistema = saldoDe(movs), dif = round2(contado - sistema), nota = s(p.nota).trim().slice(0, 300);
   if (Math.abs(dif) >= 0.01 && !nota) return { error: "Hay diferencia de $" + dif.toFixed(2) + ": escribe una nota" };
@@ -290,7 +328,7 @@ extend("cj_anular", "any", async (p, ctx, ses) => {
   const m = (await todas(ctx, "beta_caja_movimientos")).find((x) => s(x.id) === s(p.id));
   if (!m) return { error: "Movimiento no encontrado" };
   if (m.anulado === true) return { error: "Ya estaba anulado" };
-  if (s(m.tipo) === "efectivo_ticket") return { error: "Este efectivo viene de un pago de ticket: anula el pago en el ticket" };
+  if (s(m.tipo) === "efectivo_ticket" && !s(m.ref).startsWith("MIGO:")) return { error: "Este efectivo viene de un pago de ticket: anula el pago en el ticket" };
   await ctx.db.write(actorOf(ses), "beta_caja_movimientos", "update", { id: s(m.id) }, { anulado: true, anulado_por: s(ses.name) || actorOf(ses), anulado_motivo: motivo, anulado_at: ctx.now.toISOString() });
   await logAccion(ctx.db, actorOf(ses), "CAJA ANULAR", (ETQ_CAJA[s(m.tipo)] || s(m.tipo)) + " $" + (n(m.entrada) || n(m.salida)).toFixed(2) + " · " + motivo);
   return { ok: true };

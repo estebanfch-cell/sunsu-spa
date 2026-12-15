@@ -19,6 +19,47 @@ export const CATEGORIAS_GASTO = ["Insumos de cabina", "Limpieza", "Transporte / 
 /** Tope para tratar la diferencia líneas vs cobrado (Migo / sistema anterior) como redondeo, no saldo. */
 export const REDONDEO_MAX = 0.05;
 
+/** DEV-102 (Emilia t1192u): referencia de caja de una factura Migo (últimos 9 dígitos). */
+export function refMigo(factura: unknown): string {
+  const d = String(factura ?? "").replace(/\D/g, "").slice(-9);
+  return d ? "MIGO:" + d : "";
+}
+/** Efectivo cobrado en una factura Migo (formas_pago con su valor; si no hay, la forma única con el total). */
+export function efectivoDeFactura(f: Row): number {
+  const fp = Array.isArray(f.formas_pago) ? f.formas_pago as Row[] : [];
+  if (fp.length) return round2(fp.filter((x) => /efect/i.test(s(x.forma))).reduce((a, x) => a + n(x.valor), 0));
+  return /efect/i.test(s(f.forma)) ? round2(n(f.total)) : 0;
+}
+/**
+ * DEV-102: el efectivo de los tickets entra solo a la caja. Desde la beta los tickets se cobran con la factura
+ * Migo (datos.pago_migo), no con «Cobrar» de la caja, y ese efectivo nunca llegaba a beta_caja_movimientos.
+ * Devuelve los ingresos que faltan: facturas Migo con efectivo desde la apertura, sin movimiento MIGO:<n>
+ * (aunque esté anulado: un admin lo anuló a propósito) y sin un pago en efectivo ya cobrado en la caja para esa factura.
+ */
+export function efectivoMigoPorRegistrar(facturas: Row[], movs: Row[], desde: string, yaEnCaja: Set<string>): Row[] {
+  const refs = new Set(movs.map((m) => s(m.ref)).filter(Boolean));
+  const out: Row[] = [];
+  const vistos = new Set<string>();
+  for (const f of facturas.slice().sort((a, b) => s(a.fecha).localeCompare(s(b.fecha)) || s(a.factura).localeCompare(s(b.factura)))) {
+    const ref = refMigo(f.factura);
+    if (!ref || vistos.has(ref)) continue;
+    vistos.add(ref);
+    if (s(f.fecha).slice(0, 10) < desde) continue;
+    const monto = efectivoDeFactura(f);
+    if (!(monto > 0)) continue;
+    if (refs.has(ref) || yaEnCaja.has(ref)) continue;
+    const corta = ref.slice(5).replace(/^0+/, "");
+    out.push({ ref, fecha: s(f.fecha).slice(0, 10), entrada: monto, factura: s(f.factura), detalle: "Efectivo factura Migo " + corta + (s(f.cliente) ? " · " + s(f.cliente) : "") });
+  }
+  return out;
+}
+/** Fecha de la apertura de la caja: la de la hoja que trajo («… al dd/mm/yyyy»), si no la del movimiento. */
+export function desdeApertura(ap: Row | undefined, diaDe: (iso: unknown) => string): string {
+  if (!ap) return "";
+  const m = s(ap.detalle).match(/al (\d{2})\/(\d{2})\/(\d{4})/);
+  return m ? m[3] + "-" + m[2] + "-" + m[1] : diaDe(ap.fecha);
+}
+
 export function saldoDe(movs: Row[]): number {
   return round2(movs.filter((m) => m.anulado !== true).reduce((a, m) => a + n(m.entrada) - n(m.salida), 0));
 }

@@ -145,8 +145,8 @@ describe("DEV-98 · formulario de ticket nuevo (Venta Gift Card)", () => {
 
 describe("DEV-98 · versión", () => {
   it("cache y ?v= subidos", () => {
-    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-15-DEV98-IVA-LINEAS"/);
-    assert.match(file("index.html"), /window\.SUNSU_CACHE = "sunsu-2026-12-15-DEV98-IVA-LINEAS"/);
+    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-15-DEV102-CAJA-MIGO"/);
+    assert.match(file("index.html"), /window\.SUNSU_CACHE = "sunsu-2026-12-15-DEV102-CAJA-MIGO"/);
     assert.match(file("index.html"), /beta-screens\.js\?v=20261215dev98iva/);
     assert.match(file("index.html"), /mc-tickets\.js\?v=20261215dev98iva/);
   });

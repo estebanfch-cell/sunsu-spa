@@ -25,7 +25,7 @@ import type { Row } from "./domain.ts";
 
 const root = new URL("../../../", import.meta.url);
 const file = (p: string) => readFileSync(new URL(p, root), "utf8");
-const CACHE = "sunsu-2026-12-15-DEV98-IVA-LINEAS";
+const CACHE = "sunsu-2026-12-15-DEV102-CAJA-MIGO";
 const n = (v: unknown) => Number(v) || 0;
 const s = (v: unknown) => String(v ?? "");
 
