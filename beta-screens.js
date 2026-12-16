@@ -7960,6 +7960,104 @@ function _tkResumenLinea(tickets, conPrecio){
   var n=T0?T0.total:tickets.length, pend=window._tkCargandoLista?' <span style="color:var(--gray)">· actualizando…</span>':'';
   return '<div class="tk-sum"><b>'+n+'</b> ticket'+(n!==1?'s':'')+(conPrecio?' · subtotal <b>$'+sub.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+'</b>':'')+((fl.est||fl.seg)?' · <span style="color:var(--pink-d,#b85c7a)">filtro: '+_tkFiltroTxt()+'</span> <a href="#" onclick="window._tkFiltro={est:\'\',seg:\'\'};window._tkKey=\'\';_histActualizarRes(!!window._histEsStaff);return false">quitar</a>':'')+pend+'</div>';
 }
+/* DEV-100 Leyenda (Emi 15-dic-2026): botón «ⓘ Leyenda ▾» junto a Filtros; abre un menú compacto con cada color/ícono
+   de la lista y su significado. Las muestras son las MISMAS clases, funciones e íconos de la lista (filas tk-row con sus
+   clases de estado, _tkPill, _tkFormaPill, mob-cam, mob-wa), así siempre coinciden. Todo en el teléfono, sin red. */
+function _tkLeyendaHTML(){
+  var waIco=(typeof WA_ICON_SVG!=='undefined'&&WA_ICON_SVG)?WA_ICON_SVG:((window.SunsuWa&&window.SunsuWa.icon)||'');
+  /* Fila de escritorio real (mini): toma el fondo y la franja izquierda de las mismas reglas CSS que la lista. */
+  var fila=function(cls,mob){ return mob
+    ? '<span class="mob-card tk-ley-card '+cls+'" aria-hidden="true"></span>'
+    : '<table class="tk-table tk-ley-tbl" aria-hidden="true"><tbody><tr class="tk-row '+cls+'"><td></td><td></td></tr></tbody></table>'; };
+  var cam=function(ok){ return '<span class="mob-cam'+(ok?' ok':'')+'" aria-hidden="true">'+CAM_ICON_SVG+'</span>'; };
+  var wa=function(ok){ return '<span class="mob-wa'+(ok?' ok':'')+'" aria-hidden="true">'+waIco+'</span>'; };
+  var it=function(m,txt){ return '<div class="tk-ley-it"><span class="tk-ley-m">'+m+'</span><span class="tk-ley-t">'+txt+'</span></div>'; };
+  var sec=function(tit,items){ return '<div class="tk-ley-sec">'+tit+'</div>'+items.join(''); };
+  var h='<span class="tk-leyenda" id="tk-leyenda">'
+   +'<button type="button" class="tk-ley-btn" aria-expanded="false" aria-controls="tk-ley-menu" onclick="_tkLeyendaToggle(event)">ⓘ Leyenda <span class="tk-ley-fl">▾</span></button>'
+   +'<div class="tk-ley-menu" id="tk-ley-menu" role="dialog" aria-label="Leyenda de colores de Tickets" hidden>'
+   +'<div class="tk-ley-h">Leyenda de colores</div>'
+   + sec('Fila', [
+       it(fila('tk-flagged'), 'Rojo: falta factura o no cuadra'),
+       it(fila('tk-falta'), 'Amarillo: falta foto del voucher'),
+       it(fila('tk-solpend'), 'Violeta: solicitud de edición pendiente'),
+       it(fila('tk-wapend'), 'Barra verde: reporte WhatsApp sin enviar'),
+       it(fila('', true), 'Blanco: sin alertas')
+     ])
+   + sec('Pago', [
+       it(_tkPill('pagado','Pagado'), 'Ya está cobrado'),
+       it(_tkPill('porcobrar','Por cobrar'), 'Todavía no se cobra'),
+       it(_tkPill('gris','Canje de paquete'), 'Canje, cortesía o consumo interno'),
+       it(_tkPill('gris','Pago directo'), 'Pago directo, sin cobro'),
+       it(_tkPill('anulado','Cancelado'), 'Ticket cancelado')
+     ])
+   + sec('Forma de pago', [
+       it(_tkFormaPill('tarjeta'), 'Pagó con tarjeta'),
+       it(_tkFormaPill('transferencia'), 'Pagó por transferencia'),
+       it(_tkFormaPill('efectivo'), 'Pagó en efectivo'),
+       it(_tkFormaPill('mixto'), 'Pagó con varios métodos'),
+       it(_tkFormaPill('cortesia'), 'Cortesía'),
+       it(_tkFormaPill('no_registrado'), 'Forma de pago sin registrar')
+     ])
+   + sec('Factura', [
+       it('<span class="tk-fac tk-muted">001-001-000003180</span>', 'Factura asociada'),
+       it('<span class="tk-facpdf" title="Factura PDF adjunta">📄</span>', 'PDF de la factura adjunto'),
+       it(_tkPill('gris','No aplica'), 'Canje o cortesía: no se factura'),
+       it(_tkPill('gris','Pago directo'), 'Pago directo: sin factura'),
+       it(_tkPill('sinfactura','Sin factura'), 'Cobrado, todavía sin factura'),
+       it(_tkPill('pendlun','Pendiente por lunes'), 'Lunes: se espera la factura')
+     ])
+   + sec('Alertas', [
+       it(_tkPill('faltafactura','Falta factura'), 'Hay que facturar este ticket'),
+       it(_tkPill('descuadrevoucher','Descuadre voucher'), 'El voucher no cuadra'),
+       it('<button type="button" class="btn tk-ley-pre" tabindex="-1" aria-hidden="true">Pre-asociadas</button>', 'Factura dudosa: elegir «Es esta»')
+     ])
+   + sec('Etiquetas junto al Nº', [
+       it(_tkPill('abierto','Abierto')+_tkPill('cerrado','Cerrado'), 'Estado del ticket (celular)'),
+       it(_tkPill('porcompletar','Por completar'), 'Borrador sin terminar'),
+       it(_tkPill('pendaprobar','Pendiente de aprobar'), 'Borrador esperando aprobación'),
+       it('<span class="tk-pill tk-pill-solpend">🟣 Revisar solicitud</span>', 'Edición o eliminación por aprobar'),
+       it(_tkPill('dup','Posible duplicado'), 'Otro ticket parecido de la clienta')
+     ])
+   + sec('Íconos', [
+       it(cam(false), 'Cámara roja: falta foto del voucher'),
+       it(cam(true), 'Cámara verde: comprobante subido'),
+       it(wa(false), 'WhatsApp rojo: reporte no enviado'),
+       it(wa(true), 'WhatsApp verde: reporte enviado')
+     ])
+   + sec('Cosmetóloga', [
+       it('<span class="mc-cos tk-ley-cos">Nombre</span>', 'Cada persona tiene su color')
+     ])
+   +'</div></span>';
+  return h;
+}
+function _tkLeyendaCerrar(){
+  var m=document.getElementById('tk-ley-menu'), b=document.querySelector('#tk-leyenda .tk-ley-btn');
+  if(m) m.hidden=true;
+  if(b){ b.setAttribute('aria-expanded','false'); b.classList.remove('on'); }
+}
+function _tkLeyendaToggle(ev){
+  if(ev){ ev.preventDefault(); ev.stopPropagation(); }
+  var m=document.getElementById('tk-ley-menu'), b=document.querySelector('#tk-leyenda .tk-ley-btn');
+  if(!m||!b) return;
+  if(!m.hidden){ _tkLeyendaCerrar(); return; }
+  m.hidden=false; b.setAttribute('aria-expanded','true'); b.classList.add('on');
+  /* Que no se salga de la pantalla: si no cabe a la derecha, se alinea a la derecha del botón. */
+  m.style.left='0'; m.style.right='auto';
+  try{ var r=m.getBoundingClientRect(), vw=window.innerWidth||document.documentElement.clientWidth;
+    if(r.right>vw-8){ m.style.left='auto'; m.style.right='0'; }
+  }catch(_e){}
+}
+if(typeof document!=='undefined'&&typeof window!=='undefined'&&!window._tkLeyendaDoc){
+  window._tkLeyendaDoc=true;
+  document.addEventListener('click', function(ev){
+    var m=document.getElementById('tk-ley-menu'); if(!m||m.hidden) return;
+    var w=document.getElementById('tk-leyenda');
+    if(w&&ev.target&&w.contains(ev.target)) return;
+    _tkLeyendaCerrar();
+  }, true);
+  document.addEventListener('keydown', function(ev){ if(ev.key==='Escape') _tkLeyendaCerrar(); });
+}
 // HTML de SOLO los resultados (resumen + lista) — se actualiza sin tocar el buscador,
 // así el teclado del iPhone no se reinicia mientras escribes
 function _histResAdminHTML(tickets, cosmFiltro, fechaDesde, fechaHasta, busq){
@@ -8069,7 +8167,7 @@ function mostrarHistorialStaff(c, fechaDesde, fechaHasta){
     +'<button onclick="aplicarFiltroFechaStaff()" style="padding:7px 12px;background:var(--pink);color:white;border:none;border-radius:9px;font-size:0.72rem;font-weight:700;cursor:pointer">OK</button>'
     +'</div>'
     +_tkFiltrosUI()
-    +'</div></details>'
+    +'</div></details>'+_tkLeyendaHTML()
     +'</div>';
 
   html+='<div id="hist-res">'+_histResStaffHTML(tickets, busq)+'</div>';
@@ -8150,7 +8248,7 @@ function mostrarHistorialAdmin(c, fechaDesde, fechaHasta, cosmFiltro){
     }).join('')
     +'</select>'
     +_tkFiltrosUI()
-    +'</div></details>'
+    +'</div></details>'+_tkLeyendaHTML()
     +'</div>';
 
   window._histFiltroActual={desde:fechaDesde,hasta:fechaHasta};

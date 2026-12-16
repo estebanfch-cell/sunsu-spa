@@ -1444,6 +1444,24 @@
     .prov-panel { position: fixed; z-index: 70; inset: 0 0 var(--tab-h) 0; overflow: auto; border-radius: 18px 18px 0 0; margin: 0; }
   }
   .tk-num { font-family: ui-monospace, monospace; font-size: 0.7rem; font-weight: 700; }
+  /* DEV-100 Leyenda (Emi 15-dic-2026): botón «ⓘ Leyenda ▾» junto a Filtros y su menú desplegable. */
+  .tk-leyenda { position: relative; display: inline-block; margin-top: 2px; margin-left: 6px; vertical-align: top; }
+  .tk-ley-btn { cursor: pointer; display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px; border: 1px solid var(--cream-d); border-radius: 8px; font-size: 0.72rem; font-weight: 650; color: var(--navy); background: white; font-family: inherit; line-height: inherit; }
+  .tk-ley-btn.on, .tk-ley-btn:hover { background: var(--blue-l); }
+  .tk-ley-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; width: 330px; max-width: calc(100vw - 28px); max-height: min(72vh, 600px); overflow-y: auto; -webkit-overflow-scrolling: touch; background: #fff; border: 1px solid var(--cream-d); border-radius: 12px; box-shadow: 0 10px 28px rgba(43,63,92,.18); padding: 8px 10px 10px; text-align: left; box-sizing: border-box; }
+  .tk-ley-menu[hidden] { display: none; }
+  .tk-ley-h { font-size: 0.74rem; font-weight: 800; color: var(--navy); margin: 0 0 2px; }
+  .tk-ley-sec { font-size: 0.6rem; font-weight: 800; color: var(--gray); text-transform: uppercase; letter-spacing: 0.04em; margin: 8px 0 3px; border-top: 1px solid #F1ECE3; padding-top: 6px; }
+  .tk-ley-it { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; align-items: center; padding: 2px 0; }
+  .tk-ley-m { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; min-width: 0; }
+  .tk-ley-m .tk-pill { margin: 0; white-space: nowrap; max-width: 100%; box-sizing: border-box; }
+  .tk-ley-t { font-size: 0.7rem; color: var(--navy); line-height: 1.25; }
+  .tk-ley-tbl { width: 70px !important; min-width: 0 !important; border-collapse: separate; border-spacing: 0; border: 1px solid var(--cream-d); border-radius: 5px; overflow: hidden; table-layout: fixed; }
+  .tk-ley-tbl td { padding: 0 !important; height: 18px; border-bottom: 0 !important; background: #fff; }
+  .tk-ley-card { display: inline-block; width: 70px; height: 18px; padding: 0; box-shadow: none; }
+  .tk-ley-pre { background: #E8A93B; border-color: #E8A93B; color: #fff; font-size: 0.62rem; font-weight: 800; padding: 2px 7px; border-radius: 8px; pointer-events: none; }
+  .tk-ley-cos { background: #ECEEF4; color: #56627A; }
+  .tk-ley-m .mob-cam, .tk-ley-m .mob-wa { cursor: default; flex: none; }
   .hist-filtrar { margin-top: 2px; }
   .hist-filtrar > summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px; border: 1px solid var(--cream-d); border-radius: 8px; font-size: 0.72rem; font-weight: 650; color: var(--navy); background: white; }
   .hist-filtrar > summary::-webkit-details-marker { display: none; }
@@ -9672,7 +9690,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-15-DEV102-CAJA-MIGO"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-15-DEV100-LEYENDA"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -9871,7 +9889,7 @@ window.SunsuUpdate.init();
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261204etq"></script>
 <script src="descuento_justif.js?v=20261211dev89"></script>
-<script src="beta-screens.js?v=20261215dev98iva"></script>
+<script src="beta-screens.js?v=20261215dev100ley"></script>
 <script src="mc-rol.js?v=20261212dev101l"></script>
 <script src="beta-inline.js?v=20261212dev101l"></script>
 <script src="mc-productos.js?v=20261207bod1"></script>

@@ -100,6 +100,6 @@ describe("TK148 colores más visibles en iPhone", () => {
   });
 
   it("cache TK148", () => {
-assert.match(sw, /const CACHE = "sunsu-2026-12-15-DEV102-CAJA-MIGO"/);
+assert.match(sw, /const CACHE = "sunsu-2026-12-15-DEV100-LEYENDA"/);
   });
 });
