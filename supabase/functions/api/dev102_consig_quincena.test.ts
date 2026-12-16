@@ -1,0 +1,208 @@
+// DEV-102 (Emilia 16/12/2026): la liquidación de consignación cobra cada venta en la quincena de la
+// fecha real del ticket, una sola vez, y el cruce con Migo cuenta unidades (vínculo manual primero,
+// sin recontar una factura de una quincena ya cerrada). Vale para todos los proveedores.
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { MemoryDb } from "./db.ts";
+import { acotarVentaTicket, borradorConsig, fechaLiqConsig, refsMovConsig } from "./ventas.ts";
+import { cobradoPorSku, cruceMigo, evaluarLinea, periodosCerradosConsig, quincenaDeEtiqueta, recibidoPorSku } from "./consig_tope.ts";
+import { handle } from "./handlers.ts";
+import "./compras_api.ts";
+import "./compras_beta_api.ts";
+import "./consignacion_beta_api.ts";
+
+const VENTA = "11111111-1111-4111-8111-111111111111";
+
+function base(familia: "AS" | "VK" | "HT", provNombre: string) {
+  const db = new MemoryDb();
+  db.tables.set("erp_proveedores", [{ id: "p1", nombre: provNombre, activo: true, legacy_sheet_row: 3 }]);
+  db.tables.set("proveedores", [{ sheet_row: 3, nombre: provNombre, familia }]);
+  db.tables.set("erp_bodegas", [{ id: VENTA, codigo: "VENTA", nombre: "Venta", tipo: "venta" }]);
+  db.tables.set("erp_stock", []);
+  db.tables.set("erp_consignacion_consumo", []);
+  db.tables.set("beta_consig_precios", []);
+  db.tables.set("ordenes_compra", []);
+  return db;
+}
+
+describe("DEV-102 · la venta cae en la quincena del ticket", () => {
+  it("la fecha de liquidación es la del ticket, no la del registro", () => {
+    const tk = { timestamp: "2026-11-18T18:00:00Z" };
+    const mov = { tipo: "venta", fecha: "2026-12-04T15:00:00Z", ticket_ref: "TK-SO-1901" };
+    assert.equal(fechaLiqConsig(mov, tk), "2026-11-18");
+    assert.equal(fechaLiqConsig({ tipo: "venta", fecha: "2026-12-04" }, null), "2026-12-04");
+    assert.deepEqual(refsMovConsig({ ticket_ref: "", nota: "Registro conciliación 04/12/2026 · b) venta del ticket TK-SO-1714" }), ["TK-SO-1714"]);
+    assert.equal(acotarVentaTicket(2, 1), 1);
+    assert.equal(acotarVentaTicket(1, 1), 1);
+  });
+
+  it("un kardex del 04/12 de un ticket de noviembre no entra en 1–15 dic y no se cobra dos veces en noviembre (AS y HT)", async () => {
+    const db = base("AS", "Allskin Company S.A.S");
+    db.tables.get("erp_proveedores")!.push({ id: "ph", nombre: "Hebetronic S.A", activo: true, legacy_sheet_row: 4 });
+    db.tables.get("proveedores")!.push({ sheet_row: 4, nombre: "Hebetronic S.A", familia: "HT" });
+    db.tables.set("erp_productos", [
+      { id: "a2", sku: "AS-002", nombre: "Jabón", costo_promedio: 11.26, activo: true, uso: "venta" },
+      { id: "h7", sku: "HT-007", nombre: "HT 7", costo_promedio: 26.78, activo: true, uso: "venta" },
+    ]);
+    db.tables.set("beta_consig_precios", [
+      { familia: "AS", sku: "AS-002", precio: 11.26, fuente: "oc" },
+      { familia: "HT", sku: "HT-007", precio: 26.78, fuente: "oc" },
+    ]);
+    db.tables.set("tickets", [
+      { id: 1, so_num: "TK-SO-1901", timestamp: "2026-11-18T18:00:00Z", as_002: 1, origin: "sheet", orig: { "AS-002": 1 } },
+      { id: 2, so_num: "TK-SO-2058", beta_num: "TK-20261202-2058", timestamp: "2026-12-02T18:00:00Z", as_002: 1, origin: "beta", orig: { beta: true, "AS-002": 1 } },
+      { id: 3, so_num: "TK-SO-1714", timestamp: "2026-10-29T18:00:00Z", ht_007: 1, origin: "sheet", orig: { "HT-007": 1 } },
+      { id: 4, so_num: "TK-SO-2102", beta_num: "TK-20261205-2102", timestamp: "2026-12-05T18:00:00Z", ht_007: 1, origin: "beta", orig: { beta: true, "HT-007": 1 } },
+    ]);
+    db.tables.set("erp_movimientos", [
+      // Conciliación 04/12: el mismo ticket viejo, dos veces, con fecha de registro 04/12.
+      { id: 1, fecha: "2026-12-04T16:00:00Z", producto_id: "a2", bodega_id: VENTA, delta: -1, tipo: "venta", ticket_ref: "TK-SO-1901", propietario: "consignacion", nota: "Registro conciliación 04/12/2026 · b) venta del ticket TK-SO-1901" },
+      { id: 2, fecha: "2026-12-04T16:05:00Z", producto_id: "a2", bodega_id: VENTA, delta: -1, tipo: "venta", ticket_ref: "TK-SO-1901", propietario: "consignacion", nota: "Registro conciliación 04/12/2026 · b) venta del ticket TK-SO-1901" },
+      { id: 3, fecha: "2026-12-02T18:00:00Z", producto_id: "a2", bodega_id: VENTA, delta: -1, tipo: "venta", ticket_ref: "TK-20261202-2058", propietario: "consignacion" },
+      { id: 4, fecha: "2026-12-04T16:00:00Z", producto_id: "h7", bodega_id: VENTA, delta: -1, tipo: "venta", nota: "Registro conciliación 04/12/2026 · b) venta del ticket TK-SO-1714", propietario: "consignacion" },
+      { id: 5, fecha: "2026-12-05T18:00:00Z", producto_id: "h7", bodega_id: VENTA, delta: -1, tipo: "venta", ticket_ref: "TK-20261205-2102", propietario: "consignacion" },
+    ]);
+    const now = new Date("2026-12-16T15:00:00Z");
+    const asDic = await borradorConsig(db, now, { proveedor_id: "p1", familia: "AS", anio: 2026, mes: 12, quincena: 1, soloConsig: true });
+    const asNov = await borradorConsig(db, now, { proveedor_id: "p1", familia: "AS", anio: 2026, mes: 11, quincena: 2, soloConsig: true });
+    const htDic = await borradorConsig(db, now, { proveedor_id: "ph", familia: "HT", anio: 2026, mes: 12, quincena: 1, soloConsig: true });
+    const htOct = await borradorConsig(db, now, { proveedor_id: "ph", familia: "HT", anio: 2026, mes: 10, quincena: 2, soloConsig: true });
+    const u = (r: Record<string, unknown>, sku: string) => (r.fact as { sku: string; vendido: number }[]).find((x) => x.sku === sku)?.vendido || 0;
+    assert.equal(u(asDic, "AS-002"), 1, "diciembre solo la venta real");
+    assert.equal(u(asNov, "AS-002"), 1, "noviembre: el ticket viejo, una sola vez");
+    assert.equal((asNov.totales as { subtotal: number }).subtotal, 11.26);
+    assert.equal(u(htDic, "HT-007"), 1);
+    assert.equal(u(htOct, "HT-007"), 1, "el registro tardío vuelve a octubre y no se duplica");
+    assert.equal((htDic.totales as { total: number }).total, 30.8); // 26.78 + IVA 4.017 → 4.02; 30.80
+  });
+
+  it("el kardex con el SKU corrido no crea una venta fantasma: manda el ticket", async () => {
+    const db = base("VK", "Maira Fernanda Moya Rojas");
+    db.tables.set("erp_productos", [
+      { id: "v13", sku: "VK-013", nombre: "Trece", costo_promedio: 17.48, activo: true, uso: "venta" },
+      { id: "v15", sku: "VK-015", nombre: "Quince", costo_promedio: 19.83, activo: true, uso: "venta" },
+    ]);
+    db.tables.set("beta_consig_precios", [{ familia: "VK", sku: "VK-013", precio: 17.48, fuente: "oc" }, { familia: "VK", sku: "VK-015", precio: 19.83, fuente: "oc" }]);
+    db.tables.set("tickets", [
+      { id: 9, so_num: "TK-SO-1918", timestamp: "2026-11-18T18:00:00Z", origin: "sheet", vk_015: 1, orig: { "VK-013": 1 } },
+    ]);
+    db.tables.set("erp_movimientos", [
+      { id: 1, fecha: "2026-12-04T16:00:00Z", producto_id: "v15", bodega_id: VENTA, delta: -1, tipo: "venta", ticket_ref: "TK-SO-1918", propietario: "consignacion", nota: "Registro conciliación 04/12/2026 · b) venta del ticket TK-SO-1918" },
+    ]);
+    const now = new Date("2026-12-16T15:00:00Z");
+    const dic = await borradorConsig(db, now, { proveedor_id: "p1", familia: "VK", anio: 2026, mes: 12, quincena: 1, soloConsig: true });
+    const nov = await borradorConsig(db, now, { proveedor_id: "p1", familia: "VK", anio: 2026, mes: 11, quincena: 2, soloConsig: true });
+    const skus = (r: Record<string, unknown>) => (r.fact as { sku: string; vendido: number }[]).map((x) => x.sku + ":" + x.vendido);
+    assert.deepEqual(skus(dic), []);
+    assert.deepEqual(skus(nov), ["VK-013:1"]);
+  });
+});
+
+describe("DEV-102 · Migo en unidades, vínculo manual y quincena cerrada", () => {
+  it("el vínculo manual cubre el SKU del ticket aunque Migo traiga otro código, y no lo duplica si el código sí coincide", () => {
+    const fac = [
+      { factura: "001-001-000003147", fecha: "2026-12-10", lineas: [{ codigo: "SUNSU-HT-014", cantidad: 1, total: 40 }, { codigo: "SUNSU-VK-007", cantidad: 1, total: 20 }] },
+    ];
+    const tickets = [
+      { fecha: "2026-12-10", skus: [{ sku: "VK-010", qty: 1 }], exento: false, factura: "001-001-000003147", manual: true },
+      { fecha: "2026-12-10", skus: [{ sku: "VK-007", qty: 1 }], exento: false, factura: "001-001-000003147", manual: true },
+    ];
+    const m = cruceMigo(fac, tickets, "2026-12-01", "2026-12-15", (c) => c, new Map());
+    assert.equal(m.qty.get("VK-010"), 1);
+    assert.equal(m.qty.get("VK-007"), 1, "la línea que sí dice VK-007 no se suma otra vez");
+    assert.equal(m.qty.get("HT-014"), 1);
+    const r = evaluarLinea("VK-010", 1, 10, 0, m.qty.get("VK-010") || 0, 0);
+    assert.equal(r.rojo, false);
+    const falta = evaluarLinea("VK-009", 2, 10, 0, 0, 0);
+    assert.match(falta.motivo, /Sin unidades/);
+    assert.equal(/factura\(s\)/.test(falta.motivo), false);
+  });
+
+  it("una factura de una quincena ya cerrada no entra por la ventana de ±3 días", () => {
+    const cerradas = periodosCerradosConsig(
+      [{ numorden: "OC-2026-091", json: JSON.stringify({ prov: { familia: "VK" }, qLabel: "16-fin Nov 2026", fact: [{ sku: "VK-014", vendido: 1 }] }) }],
+      [],
+    );
+    assert.equal(quincenaDeEtiqueta("16-fin Nov 2026")?.ini, "2026-11-16");
+    assert.equal(cerradas.get("VK")?.has("2026-11-16|2026-11-30"), true);
+    const fac = [
+      { factura: "001-001-000003051", fecha: "2026-11-28", lineas: [{ codigo: "SUNSU-VK-014", cantidad: 1, total: 25 }] },
+      { factura: "001-001-000003149", fecha: "2026-12-11", lineas: [{ codigo: "SUNSU-VK-014", cantidad: 1, total: 25 }] },
+    ];
+    const m = cruceMigo(fac, [], "2026-12-01", "2026-12-15", (c) => c, cerradas);
+    assert.equal(m.qty.get("VK-014"), 1);
+    assert.deepEqual(m.facturas.get("VK-014"), ["003149"]);
+  });
+
+  it("el consumo interno (RUC de Sunsu) se debe y no pone la línea en rojo; la dueña sin factura sí", () => {
+    const m = cruceMigo([], [
+      { fecha: "2026-12-09", skus: [{ sku: "ML-001", qty: 1 }], exento: true, factura: "", manual: false },
+    ], "2026-12-01", "2026-12-15", (c) => c, new Map());
+    assert.equal(m.exento.get("ML-001"), 1);
+    const interno = evaluarLinea("ML-001", 7, 20, 0, 6, 0, m.exento.get("ML-001") || 0);
+    assert.equal(interno.faltaMigo, 0);
+    assert.equal(interno.rojo, false);
+    const duena = evaluarLinea("ML-007", 2, 20, 0, 1, 0, 0);
+    assert.equal(duena.rojo, true);
+    assert.match(duena.motivo, /1 unidad\(es\)/);
+  });
+});
+
+describe("DEV-102 · tope recibido − ya cobrado", () => {
+  it("las OC viejas de la misma quincena cuentan una sola vez (la de número más alto)", () => {
+    const ordenes = [
+      { numorden: "OC-2026-048", json: JSON.stringify({ prov: { familia: "HT" }, qLabel: "16-fin Jul 2026", fact: [{ sku: "HT-007", vendido: 50 }] }) },
+      { numorden: "OC-2026-049", json: JSON.stringify({ prov: { familia: "HT" }, qLabel: "16-fin Jul 2026", fact: [{ sku: "HT-007", vendido: 50 }] }) },
+      { numorden: "OC-2026-041", json: JSON.stringify({ prov: { familia: "AS" }, qLabel: "1-15 Jul 2026", fact: [{ sku: "AS-002", vendido: 3 }] }) },
+      { numorden: "OC-2026-042", json: JSON.stringify({ prov: { familia: "AS" }, qLabel: "1-15 Jul 2026", fact: [{ sku: "AS-002", vendido: 4 }] }) },
+      { numorden: "OC-2026-044", json: JSON.stringify({ prov: { familia: "AS" }, qLabel: "1-15 Jul 2026", fact: [{ sku: "AS-002", vendido: 8 }] }) },
+      { numorden: "OC-2026-080", json: JSON.stringify({ prov: { familia: "HT" }, qLabel: "16-fin Oct 2026", fact: [{ sku: "HT-007", vendido: 8 }] }) },
+    ];
+    const de = (id: string) => id;
+    const ht = cobradoPorSku(ordenes, [], [], de);
+    assert.equal(ht.total.get("HT-007"), 58, "049 (no 048) + 080");
+    assert.equal(ht.total.get("AS-002"), 8, "solo 044");
+    assert.deepEqual(ht.detalle.get("HT-007")?.map((x) => x.oc).sort(), ["OC-2026-049", "OC-2026-080"]);
+  });
+
+  it("un conteo físico suma a recibido; un ajuste suelto no", () => {
+    const sku = (m: Record<string, unknown>) => String(m.sku);
+    const movs = [
+      { sku: "AS-009", tipo: "recepcion", doc_tipo: "recepcion", delta: 10 },
+      { sku: "AS-009", tipo: "ajuste", doc_tipo: "ajuste", delta: 7, nota: "AJ-002 · Conteo físico" },
+      { sku: "AS-009", tipo: "ajuste", doc_tipo: "ajuste", delta: 1 },
+      { sku: "VK-015", tipo: "ajuste", doc_tipo: "ajuste", delta: 1 },
+    ];
+    assert.equal(recibidoPorSku(movs, sku).get("AS-009"), 17);
+    assert.equal(recibidoPorSku(movs, sku).get("VK-015"), undefined);
+  });
+
+  it("cns_calc marca en rojo solo la falta real de unidades y no bloquea por el duplicado de julio", async () => {
+    const db = new MemoryDb();
+    db.tables.set("sesiones", [{ token: "adm", uid: "admin", rol: "super_admin", name: "Emilia", exp: "2099-01-01T00:00:00.000Z" }]);
+    db.tables.set("usuarios", [{ id: "admin", nombre: "Emilia", rol: "super_admin" }]);
+    db.tables.set("erp_bodegas", [{ id: VENTA, codigo: "VENTA", nombre: "Venta", tipo: "venta", activa: true }]);
+    db.tables.set("erp_proveedores", [{ id: "p1", nombre: "Maira Fernanda Moya Rojas", activo: true, legacy_sheet_row: 9 }]);
+    db.tables.set("proveedores", [{ sheet_row: 9, nombre: "Maira Fernanda Moya Rojas", familia: "VK" }]);
+    db.tables.set("erp_productos", [{ id: "v10", sku: "VK-010", nombre: "Diez", costo_promedio: 24.52, activo: true, uso: "venta" }]);
+    db.tables.set("erp_stock", [{ producto_id: "v10", bodega_id: VENTA, cantidad: 3 }]);
+    db.tables.set("beta_proveedores_ficha", [{ familia: "VK", consignacion: true }]);
+    db.tables.set("erp_movimientos", [
+      { id: 1, producto_id: "v10", bodega_id: VENTA, tipo: "recepcion", doc_tipo: "entrada", delta: 4, fecha: "2026-10-21T19:00:00Z" },
+      { id: 2, producto_id: "v10", bodega_id: VENTA, tipo: "venta", delta: -1, fecha: "2026-12-10T18:00:00Z", ticket_ref: "TK-20261210-1813", propietario: "consignacion" },
+    ]);
+    db.tables.set("tickets", [{ id: 81, so_num: "TK-SO-2160", beta_num: "TK-20261210-1813", timestamp: "2026-12-10T18:00:00Z", origin: "beta", vk_010: 1, orig: { beta: true, "VK-010": 1 }, nombre: "Flor", apellido: "Núñez", estimado: 40 }]);
+    db.tables.set("beta_cuadre_link", [{ ticket_id: 81, factura: "001-001-000003147", tipo: "manual", estado: "diferencia" }]);
+    db.tables.set("beta_migo_facturas_vivo", [{ factura: "001-001-000003147", fecha: "2026-12-10", lineas: [{ codigo: "SUNSU-HT-014", cantidad: 1, total: 40 }] }]);
+    db.tables.set("ordenes_compra", [
+      { numorden: "OC-2026-070", json: JSON.stringify({ prov: { familia: "VK" }, qLabel: "1-15 Nov 2026", fact: [{ sku: "VK-010", vendido: 1 }] }) },
+    ]);
+    for (const t of ["erp_oc", "erp_oc_lineas", "beta_consig_precios", "erp_consignacion_consumo"]) db.tables.set(t, []);
+    const c = await handle("cns_calc", { token: "adm", proveedor_id: "p1", anio: 2026, mes: 12, quincena: 1 }, { db, now: new Date("2026-12-16T15:00:00Z"), env: {}, fetchImpl: fetch, legacyLogin: async () => ({}), token: "adm" } as never) as Record<string, unknown>;
+    assert.equal(c.ok, true, JSON.stringify(c));
+    const it = (c.items as { sku: string; vendido: number; control?: { rojo: boolean; migo: number; motivo: string } }[]).find((x) => x.sku === "VK-010");
+    assert.equal(it?.vendido, 1);
+    assert.equal(it?.control?.migo, 1);
+    assert.equal(it?.control?.rojo, false, it?.control?.motivo);
+  });
+});
