@@ -29,6 +29,7 @@ import { comisionUnidad, preciosDe, tipoDe, utilidadProducto } from "./productos
 import { aplicarSnapsATicket, cargarPreciosOc, snapsPorClave } from "./costos_reales.ts";
 import { claveDe } from "./ticket_beta.ts";
 import { extraerCodigosGc, fechaVenta as fechaVentaGift, giftReactivable, leerNotas, normCod as normCodGc, parseCodigoGc, proponerCodigoFisico, siguientesGift, sufijoNumerico, validoPorDefecto, vendidaGift as vendidaGc } from "./gift_beta.ts";
+import { corregirCajasGiftPayload } from "./caja_gift_ticket.ts";
 import { buscarPaquetesEn } from "./paq_buscar.ts";
 import { lineasRecepDe, periodoLabel as periodoRecepLabel, recepcionDeCiclo } from "./comision_recepcion.ts";
 
@@ -982,6 +983,10 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
     const det = detectarIdentificacion(p.cedula || "1793219469001", tipoDoc);
     p = { ...p, tipo_identificacion: det.tipo || tipoDoc, tipo_identificacion_sri: det.sri };
   }
+  // La pantalla sumaba T.paq2gcSlots (alias de la lista activa) y cobraba dos cajas por
+  // cada gift física. Al crear, INV-123 sale de las físicas de la conversión más la caja
+  // marcada en la venta. No reescribe tickets ya guardados ni mueve stock (INV-123 sigue sin control).
+  corregirCajasGiftPayload(p);
   if (!p.esSunsu && !p.forzar_duplicado) {
     try {
       const cedVars = cedVariantes([p.cedula]);
