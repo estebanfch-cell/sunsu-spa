@@ -171,6 +171,8 @@ extend("cns_crear_oc", "any", async (p, ctx, ses) => {
     lineas: fact.map((it) => ({ sku: it.sku, cantidad: n(it.vendido), precio: n(it.compra) })),
     snap: {
       periodo: r.qLabel, familia: prov.familia,
+      // Stock al crear la OC: el PDF de la orden lo reimprime aunque después cambie la bodega.
+      stock: ((r.items || []) as Row[]).map((it) => ({ sku: skuCode(s(it.sku)), nombre: s(it.nombre), tipo: "CONSIG", stockCorte: n(it.stock) })),
       ...(desc && n(desc.porcentaje) > 0 ? { descuento: { porcentaje: n(desc.porcentaje), desde: s(desc.desde), hasta: s(desc.hasta), etiqueta: s(desc.etiqueta) || etiquetaDescuento(n(desc.porcentaje)) }, preciosNormales } : {}),
     },
   });

@@ -12,6 +12,7 @@ import { runErp } from "./erp.ts";
 import { consultar } from "./query.ts";
 import { actasDeOc } from "./actas_api.ts";
 import { familiaDeFila } from "./ventas.ts";
+import { stockDe } from "./productos.ts";
 import { estadoOc, estadoPago, siguienteAnual, siguienteOc, totales } from "./compras_beta.ts";
 import { controlConsig } from "./consig_tope.ts";
 
@@ -98,8 +99,87 @@ extend("cmpb_get", "any", async (p, ctx, ses) => {
   out.puedeCancelar = admin && (out.estado === "Por recibir" || out.estado === "Aprobada");
   out.actas = await actasDeOc(ctx, s(o.id));
   out.puedePagar = admin && out.estado !== "Cancelada" && out.pago !== "Pagada" && !out.legacy;
+  // La orden de pedido sale del detalle ya cargado (sin otra pantalla de carga).
+  // Restock: el pedido enlazado. Stock: el guardado en el snap; si la OC no lo guardó, el de venta actual.
+  if (s(o.tipo) === "consignacion") {
+    const pedido = pedidoConsignacion(o, await todas(ctx, "beta_consig_restock"), b.prods);
+    if (!(pedido.stock as Row[]).length) pedido.stock = await stockVentaActual(ctx, o, snapOc(o));
+    out.pedido = pedido;
+  }
   return { ok: true, admin, oc: out };
 });
+
+const MESES_Q = ["", "Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
+function filasJson(v: unknown): Row[] {
+  if (Array.isArray(v)) return v as Row[];
+  if (typeof v === "string") { try { const p = JSON.parse(v); return Array.isArray(p) ? p as Row[] : []; } catch { return []; } }
+  return [];
+}
+function snapOc(o: Row): Row {
+  const snap = o.snap;
+  if (snap && typeof snap === "object") return snap as Row;
+  if (typeof snap === "string") { try { const p = JSON.parse(snap); return p && typeof p === "object" ? p as Row : {}; } catch { return {}; } }
+  return {};
+}
+/** Un acta de recepción sin orden (mismo día, sin OC) no es el repedido de la quincena. */
+function actaSolaRst(x: Row): boolean {
+  const d = s(x.desde).slice(0, 10), h = s(x.hasta).slice(0, 10);
+  return !!d && d === h && !s(x.oc_id);
+}
+function qLabelPedido(snap: Row, qLabel: string): string {
+  if (s(snap.periodo)) return s(snap.periodo);
+  const m = s(qLabel).match(/Consignación\s+([^·]+)/);
+  if (m && m[1].trim()) return m[1].trim();
+  const desde = s(snap.desde).slice(0, 10);
+  const ymd = /^(\d{4})-(\d{2})-(\d{2})$/.exec(desde);
+  if (ymd) return (Number(ymd[3]) <= 15 ? "1-15 " : "16-fin ") + (MESES_Q[Number(ymd[2])] || ymd[2]) + " " + ymd[1];
+  return s(qLabel);
+}
+/** Restock enlazado a la OC y stock guardado en el snap. El stock vivo, si falta el snap, lo pone quien llama. */
+export function pedidoConsignacion(o: Row, restocks: Row[], prods: Row[] = []): Row {
+  const snap = snapOc(o);
+  const desde = s(snap.desde).slice(0, 10), hasta = s(snap.hasta).slice(0, 10);
+  const porId = new Map(prods.map((p) => [s(p.id), p]));
+  const delPeriodo = restocks.filter((x) => {
+    if (s(x.estado) === "anulada" || actaSolaRst(x)) return false;
+    if (s(x.oc_id) && s(x.oc_id) === s(o.id)) return true;
+    return !!desde && s(x.proveedor_id) === s(o.proveedor_id) && s(x.desde).slice(0, 10) === desde && s(x.hasta).slice(0, 10) === hasta;
+  }).sort((a, b) => s(b.created_at).localeCompare(s(a.created_at)));
+  const rst = delPeriodo.find((x) => s(x.oc_id) === s(o.id)) || delPeriodo[0];
+  const restock = filasJson(rst?.lineas).map((l) => {
+    const pr = porId.get(s(l.producto_id));
+    const sku = skuCode(s(l.sku) || s(pr?.sku));
+    return { sku, nombre: s(l.nombre) || s(pr?.nombre) || sku, cant: n(l.cantidad ?? l.cant) };
+  }).filter((l) => l.sku);
+  const stock = filasJson(snap.stock).map((l) => ({
+    sku: skuCode(s(l.sku)), nombre: s(l.nombre), tipo: s(l.tipo) || "CONSIG",
+    stockCorte: n(l.stockCorte != null ? l.stockCorte : l.stock),
+  })).filter((l) => l.sku);
+  const directa = filasJson(snap.directa).map((l) => ({
+    sku: skuCode(s(l.sku)), nombre: s(l.nombre), cant: n(l.cantidad ?? l.cant), compra: n(l.compra ?? l.precio),
+  })).filter((l) => l.sku);
+  return { qLabel: qLabelPedido(snap, s(o.q_label)), restock, stock, directa };
+}
+
+/** Stock de venta actual (erp_stock de la bodega Venta, la misma cifra de Productos). No escribe nada. Incluye los ceros. */
+export async function stockVentaActual(ctx: Ctx, o: Row, snap: Row): Promise<Row[]> {
+  const [prods, stockRows, bodegas, provs, hoja] = await Promise.all([
+    todas(ctx, "erp_productos"), todas(ctx, "erp_stock"), todas(ctx, "erp_bodegas"), todas(ctx, "erp_proveedores"), hojaProveedores(ctx.db),
+  ]);
+  const prov = provs.find((p) => p.id === o.proveedor_id);
+  const familia = s(snap.familia) || (prov ? familiaDeFila(prov, hoja) : "");
+  if (!familia) return [];
+  const out: Row[] = [];
+  for (const p of prods) {
+    const sku = skuCode(s(p.sku));
+    if (!sku.startsWith(familia + "-") || s(p.beta_eliminado_at) || s(p.tipo) === "servicio") continue;
+    const grupos = stockDe({ erpStock: stockRows.filter((r) => s(r.producto_id) === s(p.id)), bodegas });
+    const venta = n(grupos.find((g) => g.grupo === "CONSIGNACION")?.cantidad);
+    out.push({ sku, nombre: s(p.nombre) || sku, tipo: "CONSIG", stockCorte: venta });
+  }
+  out.sort((a, b) => s(a.sku).localeCompare(s(b.sku)));
+  return out;
+}
 
 /** Crea una OC aprobada (sin borrador) con número OC-AAAA-NNNN. Desde cero o desde una cotización. */
 export async function crearOc(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {

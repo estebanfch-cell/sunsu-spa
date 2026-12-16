@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { MemoryDb } from "./db.ts";
 import { handle } from "./handlers.ts";
@@ -330,5 +331,130 @@ describe("precio de consignación (TK70)", () => {
     assert.equal(m?.legacy_ref, `rst:${r.id}:k1:a`);
     const rst = (db.tables.get("beta_consig_restock") || []).find((z) => z.id === r.id);
     assert.equal(((rst?.lineas as Record<string, unknown>[])[0]).recibido, 3);
+  });
+});
+
+describe("PDF orden de pedido completa", () => {
+  it("el detalle trae restock y stock guardados, conserva el cero y no mete tickets", async () => {
+    const db = semilla();
+    db.tables.get("erp_productos")!.push({ id: "b", sku: "HT-002", nombre: "Tónico", costo_promedio: 8, activo: true, uso: "venta" });
+    const c = await h(db, "cns_calc", { proveedor_id: "p1", anio: 2026, mes: 11, quincena: 1 });
+    const oc = await h(db, "cns_crear_oc", { proveedor_id: "p1", anio: 2026, mes: 11, quincena: 1 });
+    assert.equal(oc.ok, true, JSON.stringify(oc));
+    const g0 = await h(db, "cmpb_get", { id: oc.id });
+    assert.equal(g0.oc.pedido.qLabel, c.label);
+    const st = g0.oc.pedido.stock as Record<string, unknown>[];
+    assert.equal(st.find((x) => x.sku === "HT-001")!.stockCorte, 7);
+    assert.equal(st.find((x) => x.sku === "HT-002")!.stockCorte, 0, "el cero se guarda, no se omite");
+    assert.deepEqual(g0.oc.pedido.restock, []);
+    assert.equal(JSON.stringify(g0.oc.pedido).includes("TK-"), false);
+    assert.equal("tickets" in g0.oc.pedido, false);
+    db.tables.get("beta_consig_restock")!.push(
+      { id: "acta", numero: "RST-ACTA", proveedor_id: "p1", oc_id: null, desde: "2026-11-10", hasta: "2026-11-10", estado: "abierta", created_at: "2026-11-10T00:00:00Z", lineas: [{ sku: "HT-008", nombre: "Acta", cantidad: 9 }] },
+      { id: "anul", numero: "RST-ANUL", proveedor_id: "p1", oc_id: oc.id, desde: "2026-11-01", hasta: "2026-11-15", estado: "anulada", created_at: "2026-11-16T00:00:00Z", lineas: [{ sku: "HT-007", nombre: "Anulada", cantidad: 5 }] },
+      { id: "otra", numero: "RST-OTRA", proveedor_id: "p1", oc_id: null, desde: "2026-10-01", hasta: "2026-10-15", estado: "abierta", created_at: "2026-10-16T00:00:00Z", lineas: [{ sku: "HT-003", nombre: "Otra", cantidad: 2 }] },
+    );
+    const r = await h(db, "cns_restock_guardar", { proveedor_id: "p1", desde: c.desde, hasta: c.hasta, lineas: [{ producto_id: "a", cantidad: 3 }, { producto_id: "b", cantidad: 0 }] });
+    const g = await h(db, "cmpb_get", { id: oc.id });
+    assert.deepEqual(g.oc.pedido.restock.map((x: Record<string, unknown>) => [x.sku, x.cant]), [["HT-001", 3]]);
+    assert.equal(g.oc.pedido.restock.some((x: Record<string, unknown>) => x.sku === "HT-008" || x.sku === "HT-007" || x.sku === "HT-003"), false);
+    assert.equal(r.numero.startsWith("RST-"), true);
+    const row = db.tables.get("erp_oc")!.find((x) => x.id === oc.id)!;
+    (row.snap as Record<string, unknown>).stock = [{ sku: "HT-009", nombre: "Vacío", tipo: "CONSIG", stockCorte: 0 }];
+    (row.snap as Record<string, unknown>).directa = [];
+    const g2 = await h(db, "cmpb_get", { id: oc.id });
+    assert.deepEqual(g2.oc.pedido.stock, [{ sku: "HT-009", nombre: "Vacío", tipo: "CONSIG", stockCorte: 0 }]);
+    const compra = await h(db, "cmpb_crear", { proveedor_id: "p1", lineas: [{ producto_id: "a", cantidad: 1 }] });
+    assert.equal((await h(db, "cmpb_get", { id: compra.id })).oc.pedido, undefined);
+  });
+  it("una OC vieja sin restock ni stock igual trae las tres listas vacías", async () => {
+    const db = semilla();
+    db.tables.get("erp_oc")!.push({
+      id: "oc-vieja", numero: "OC-2026-092", proveedor_id: "p1", fecha: "2026-12-16", tipo: "consignacion",
+      flujo: "Aprobada", estado: "abierta", q_label: "Consignación 1-15 Dic 2026 · 2026-12-01 al 2026-12-15",
+      subtotal: 434.09, iva: 65.11, total: 499.2, pagado: 0, saldo: 499.2,
+      snap: { tipo: "consignacion", conIva: true, desde: "2026-12-01", hasta: "2026-12-15", periodo: "1-15 Dic 2026", familia: "HT" },
+    });
+    db.tables.get("erp_oc_lineas")!.push({ id: "l1", oc_id: "oc-vieja", producto_id: "a", cantidad: 1, precio: 16.63, orden: 0 });
+    const g = await h(db, "cmpb_get", { id: "oc-vieja" });
+    assert.equal(g.oc.numero, "OC-2026-092");
+    assert.equal(g.oc.pedido.qLabel, "1-15 Dic 2026");
+    assert.deepEqual(g.oc.pedido.restock, []);
+    assert.deepEqual(g.oc.pedido.directa, []);
+    assert.equal(g.oc.pedido.stock.find((x: Record<string, unknown>) => x.sku === "HT-001")!.stockCorte, 7, "sin snap.stock usa el de venta");
+    assert.equal(g.oc.lineas[0].pedido, 1);
+    assert.equal(g.oc.lineas[0].precio, 16.63);
+  });
+  it("el restock enlazado entra y el de otro proveedor no; sin snap el stock de venta incluye el cero", async () => {
+    const db = semilla();
+    db.tables.get("erp_productos")!.push({ id: "b", sku: "HT-002", nombre: "Tónico", costo_promedio: 8, activo: true, uso: "venta" });
+    db.tables.get("erp_oc")!.push({
+      id: "oc092", numero: "OC-2026-092", proveedor_id: "p1", fecha: "2026-12-16", tipo: "consignacion",
+      flujo: "Aprobada", estado: "abierta", subtotal: 16.63, iva: 2.49, total: 19.12, pagado: 0,
+      snap: { tipo: "consignacion", conIva: true, desde: "2026-12-01", hasta: "2026-12-15", periodo: "1-15 Dic 2026", familia: "HT",
+        descuento: { porcentaje: 5, etiqueta: "5% descuento" }, preciosNormales: { "HT-001": 17.51 } },
+    });
+    db.tables.get("erp_oc_lineas")!.push({ id: "l92", oc_id: "oc092", producto_id: "a", cantidad: 1, precio: 16.63, orden: 0 });
+    db.tables.get("beta_consig_restock")!.push(
+      { id: "r10", numero: "RST-2026-0010", proveedor_id: "p1", oc_id: "oc092", desde: "2026-12-01", hasta: "2026-12-15", estado: "abierta", created_at: "2026-12-16T12:00:00Z",
+        lineas: [{ producto_id: "a", sku: "HT-001", nombre: "Sérum", cantidad: 4 }, { producto_id: "b", sku: "HT-002", nombre: "Tónico", cantidad: 20 }] },
+      { id: "r12", numero: "RST-2026-0012", proveedor_id: "otro", oc_id: "oc-ht", desde: "2026-12-01", hasta: "2026-12-15", estado: "abierta", created_at: "2026-12-16T18:00:00Z",
+        lineas: [{ sku: "HT-014", nombre: "Ajeno", cantidad: 9 }] },
+    );
+    const g = await h(db, "cmpb_get", { id: "oc092" });
+    assert.deepEqual(g.oc.pedido.restock.map((x: Record<string, unknown>) => [x.sku, x.cant]), [["HT-001", 4], ["HT-002", 20]]);
+    assert.equal(g.oc.pedido.stock.find((x: Record<string, unknown>) => x.sku === "HT-001")!.stockCorte, 7);
+    assert.equal(g.oc.pedido.stock.find((x: Record<string, unknown>) => x.sku === "HT-002")!.stockCorte, 0);
+    assert.equal(g.oc.lineas[0].precioNormal, 17.51);
+    assert.equal(g.oc.lineas[0].descuentoPct, 5);
+    assert.equal(g.oc.lineas[0].descuentoEtiqueta, "5% descuento");
+    assert.equal(JSON.stringify(db.tables.get("erp_stock")), JSON.stringify([{ id: 1, producto_id: "a", bodega_id: "11111111-1111-4111-8111-111111111111", cantidad: 7 }]), "no escribe stock");
+  });
+  it("Aphlora sin restock y con la venta en cero imprime cero, no un físico distinto", async () => {
+    const db = semilla();
+    db.tables.set("erp_proveedores", [{ id: "ph", nombre: "Aphlora", activo: true, legacy_sheet_row: 9 }]);
+    db.tables.set("proveedores", [{ sheet_row: 9, nombre: "Aphlora", familia: "PH" }]);
+    db.tables.set("erp_productos", ["PH-001", "PH-002", "PH-003", "PH-004", "PH-005", "PH-007", "PH-008"].map((sku, i) => ({ id: "ph" + i, sku, nombre: sku, activo: true, uso: "venta" })));
+    db.tables.set("erp_stock", []);
+    db.tables.get("erp_oc")!.push({
+      id: "oc094", numero: "OC-2026-094", proveedor_id: "ph", fecha: "2026-12-16", tipo: "consignacion",
+      flujo: "Aprobada", estado: "abierta", subtotal: 0, iva: 0, total: 0, pagado: 0,
+      snap: { tipo: "consignacion", desde: "2026-12-01", hasta: "2026-12-15", periodo: "1-15 Dic 2026", familia: "PH" },
+    });
+    const g = await h(db, "cmpb_get", { id: "oc094" });
+    assert.deepEqual(g.oc.pedido.restock, []);
+    assert.deepEqual(g.oc.pedido.stock.map((x: Record<string, unknown>) => [x.sku, x.stockCorte]), [
+      ["PH-001", 0], ["PH-002", 0], ["PH-003", 0], ["PH-004", 0], ["PH-005", 0], ["PH-007", 0], ["PH-008", 0],
+    ]);
+  });
+  it("el botón nuevo está en Documentos y el PDF de la OC sigue igual", () => {
+    const root = new URL("../../../", import.meta.url);
+    const oc = readFileSync(new URL("mc-compras.js", root), "utf8");
+    const beta = readFileSync(new URL("beta-screens.js", root), "utf8");
+    assert.match(oc, /id="mcoc-pdf">📄 PDF de la OC/);
+    assert.match(oc, /MCDocPdf\.ver\(o\.numero, specOc\(o\)\)/);
+    assert.match(oc, /o\.tipo === "consignacion" \? '<button type="button" id="mcoc-pdf-orden"/);
+    assert.match(oc, /Orden de pedido completa/);
+    const fn = oc.slice(oc.indexOf("function pdfOrdenCompleta"), oc.indexOf("function dlg"));
+    assert.match(fn, /_pdfOCFondo\(/);
+    assert.match(fn, /GCD_PAG3_URL/);
+    assert.match(fn, /precioNormal/);
+    assert.match(fn, /descuentoEtiqueta/);
+    assert.doesNotMatch(fn, /_pdfOC\(/);
+    assert.doesNotMatch(fn, /Cargando|Generando|cmpb_get|cns_calc/);
+    const pdf = beta.slice(beta.indexOf("function _pdfOCFondo"), beta.indexOf("function renderEntradas"));
+    const iBar = pdf.indexOf("barra('STOCK EN SUNSU')");
+    const iIf = pdf.indexOf("if(itemsStock&&itemsStock.length)");
+    assert.ok(iBar > 0 && iIf > iBar, "la barra de stock se dibuja aunque no haya filas");
+    assert.match(pdf, /Sin stock registrado en esta orden/);
+    assert.match(pdf, /precioNormal/);
+    assert.match(pdf, /% descuento/);
+    assert.match(pdf, /ORDEN DE RESTOCK — REPEDIDO/);
+    assert.match(pdf, /FACTURACIÓN — VENDIDO EN /);
+    assert.match(pdf, /_fondoA4Sunsu\(fondo\|\|null\)/);
+    const firmas = pdf.slice(pdf.lastIndexOf("// Firmas"), pdf.indexOf("_entregarPDF(doc, numOrden"));
+    assert.doesNotMatch(firmas, /salto\(70\)/, "las firmas no saltan de página si todavía caben");
+    assert.match(firmas, /y\+altoFirma>piso/);
+    assert.match(pdf, /splitTextToSize\(String\(it\.nombre/);
   });
 });

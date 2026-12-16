@@ -158,7 +158,7 @@ describe("DEV-98 el teléfono no se queda con un stock viejo", () => {
   it("caché de la app y del service worker iguales y nuevas (para que el teléfono baje el JS corregido)", () => {
     const sw = (file("sw.js").match(/const CACHE = "([^"]+)"/) || [])[1];
     const pg = (html.match(/window\.SUNSU_CACHE = "([^"]+)"/) || [])[1];
-    assert.equal(sw, "sunsu-2026-12-16-DEV102-CONSIG");
+    assert.equal(sw, "sunsu-2026-12-16-OC-PDF4");
     assert.equal(pg, sw);
     assert.match(html, /beta-screens\.js\?v=20261215dev98iva/);
   });

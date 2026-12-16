@@ -122,7 +122,7 @@
     var cancel = o.estado === "Cancelada" ? '<div class="mcoc-canc"><b>🚫 OC cancelada</b>' + (o.nota && /Cancelada:/.test(o.nota) ? "<br>" + e(o.nota.split("Cancelada:").pop().trim()) : "") + "</div>" : "";
     return '<div id="mcoc-root">' +
       '<div class="mcoc-bar"><button class="btn ghost small" type="button" data-go="#/m/compras">← Lista</button><span style="flex:1"></span>' +
-      (adm ? '<div class="mcoc-menu"><button class="btn ghost small" type="button" id="mcoc-docs">Documentos ▾</button><div class="mcoc-dd" id="mcoc-dd" hidden><button type="button" id="mcoc-pdf">📄 PDF de la OC</button></div></div>' : "") +
+      (adm ? '<div class="mcoc-menu"><button class="btn ghost small" type="button" id="mcoc-docs">Documentos ▾</button><div class="mcoc-dd" id="mcoc-dd" hidden><button type="button" id="mcoc-pdf">📄 PDF de la OC</button>' + (o.tipo === "consignacion" ? '<button type="button" id="mcoc-pdf-orden" title="Liquidación, restock y stock, en el formato de la orden de pedido">📄 Orden de pedido completa</button>' : "") + "</div></div>" : "") +
       (adm && P.email ? '<button class="btn ghost small" type="button" id="mcoc-mail" title="Abre tu correo con el PDF descargado para adjuntar">✉️ Email</button>' : "") +
       (o.puedePagar ? '<button class="btn ghost small" type="button" id="mcoc-pagar">💵 Registrar pago</button>' : "") +
       (o.puedeCancelar ? '<button class="btn ghost small mcoc-cancel" type="button" id="mcoc-cancelar">🚫 Cancelar OC</button>' : "") + "</div>" + cancel +
@@ -214,6 +214,33 @@
       }],
     };
   }
+  // Orden de pedido completa (liquidación + restock + stock) con el fondo de _pdfOCFondo.
+  // Usa lo que ya vino en el detalle: no pide nada más y no abre la previa «Generando…».
+  function pdfOrdenCompleta(o) {
+    var P = o.prov || {}, ped = o.pedido || {};
+    var qLabel = ped.qLabel || (o.desde ? (f(o.desde) + " al " + f(o.hasta)) : "");
+    var fact = (o.lineas || []).map(function (l) {
+      return { sku: l.sku || "", nombre: l.nombre || l.sku || "", vendido: Number(l.pedido) || 0, compra: Number(l.precio) || 0, precioNormal: Number(l.precioNormal) || 0, descuentoPct: Number(l.descuentoPct) || 0, descuentoEtiqueta: l.descuentoEtiqueta || "" };
+    });
+    var restock = (ped.restock || []).map(function (l) { return { sku: l.sku || "", nombre: l.nombre || l.sku || "", cant: Number(l.cant != null ? l.cant : l.cantidad) || 0 }; });
+    var directa = (ped.directa || []).map(function (l) { return { sku: l.sku || "", nombre: l.nombre || "", cant: Number(l.cant != null ? l.cant : l.cantidad) || 0, compra: Number(l.compra != null ? l.compra : l.precio) || 0 }; });
+    var stock = (ped.stock || []).map(function (l) {
+      var corte = l.stockCorte != null ? l.stockCorte : l.stock;
+      return { sku: l.sku || "", nombre: l.nombre || "", tipo: l.tipo || "CONSIG", stockCorte: Number(corte) || 0 };
+    });
+    window._ocConIVA = o.con_iva !== false;
+    var prov = { nombre: P.nombre || o.proveedor || "", ruc: P.ruc || "", telefono: P.telefono || "", direccion: P.direccion || "" };
+    function armar(img) {
+      if (typeof _pdfOCFondo !== "function") { toast2("No se pudo armar el PDF", true); return; }
+      _pdfOCFondo(o.numero, f(o.fecha), prov, qLabel, restock, fact, directa, stock, img || null);
+    }
+    if (window._fondoA4Cache) { armar(window._fondoA4Img || null); return; }
+    var img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = function () { window._fondoA4Img = img; armar(img); };
+    img.onerror = function () { armar(null); };
+    img.src = typeof GCD_PAG3_URL === "string" ? GCD_PAG3_URL : "";
+  }
   function dlg(html) {
     var d = document.createElement("div"); d.className = "mcoc-dlg"; d.innerHTML = '<div class="mcoc-box">' + html + "</div>";
     document.body.appendChild(d);
@@ -228,6 +255,7 @@
     if (bd) bd.onclick = function (ev) { ev.stopPropagation(); dd.hidden = !dd.hidden; };
     document.addEventListener("click", function () { if (dd) dd.hidden = true; }, { once: true });
     var bp = main.querySelector("#mcoc-pdf"); if (bp) bp.onclick = function () { window.MCDocPdf.ver(o.numero, specOc(o)); };
+    var bpo = main.querySelector("#mcoc-pdf-orden"); if (bpo) bpo.onclick = function () { pdfOrdenCompleta(o); };
     var bm = main.querySelector("#mcoc-mail"); if (bm) bm.onclick = function () {
       var P = o.prov || {};
       window.MCDocPdf.bajar(specOc(o)).then(function () {
