@@ -1223,6 +1223,20 @@ export function fechaLiqConsig(mov: Row, ticket: Row | null): string {
 export function acotarVentaTicket(qtyKardex: number, qtyTicket: number): number {
   return qtyKardex > qtyTicket ? qtyTicket : qtyKardex;
 }
+/** Productos guardados en beta_ticket_lineas (TK-SO-2108 no tiene columnas). Null si el ticket no tiene líneas. */
+export function qtysGuardadasTicket(t: Row, lineas: Row[]): { sku: string; qty: number }[] | null {
+  const claves = new Set([...refsTicketConsig(t), s(t.id), s(t.beta_num), s(t.so_num)].map((x) => x.trim().toUpperCase()).filter(Boolean));
+  const lin = lineas.filter((l) => claves.has(s(l.ticket_clave).trim().toUpperCase()));
+  if (!lin.length) return null;
+  const acc = new Map<string, number>();
+  for (const l of lin) {
+    if (s(l.tipo) && s(l.tipo) !== "producto") continue;
+    const sku = skuCode(s(l.sku));
+    const q = n(l.cantidad);
+    if (sku && q > 0) acc.set(sku, (acc.get(sku) || 0) + q);
+  }
+  return [...acc.entries()].map(([sku, qty]) => ({ sku, qty }));
+}
 
 export async function borradorConsig(db: Db, now: Date, p: Row): Promise<Row> {
   const provs = await db.all("erp_proveedores");
@@ -1275,13 +1289,17 @@ export async function borradorConsig(db: Db, now: Date, p: Row): Promise<Row> {
     if (t.borrado_at) continue;
     for (const r of refsTicketConsig(t)) if (!porRef.has(r)) porRef.set(r, t);
   }
+  let lineasBeta: Row[] = [];
+  try { lineasBeta = await db.all("beta_ticket_lineas"); } catch { lineasBeta = []; }
   const lineasPago = new Map<string, { sku: string; qty: number }[]>();
   const skusDeTicket = (t: Row): { sku: string; qty: number }[] => {
     const id = s(t.id) || refsTicketConsig(t).join(",");
     const hit = lineasPago.get(id);
     if (hit) return hit;
     const acc = new Map<string, number>();
-    for (const pr of productQtys(t)) {
+    const guardadas = qtysGuardadasTicket(t, lineasBeta);
+    const fuente = guardadas || productQtys(t).map((pr) => ({ sku: skuCode(pr.sku), qty: pr.qty }));
+    for (const pr of fuente) {
       const raw = skuCode(pr.sku);
       const sku0 = porSkuProd.has(raw) ? raw : canonDe(raw);
       const prod = porSkuProd.get(sku0) || prods.find((r) => skuCode(s(r.sku_proveedor)) === raw || skuCode(s(r.codigo_interno)) === raw);

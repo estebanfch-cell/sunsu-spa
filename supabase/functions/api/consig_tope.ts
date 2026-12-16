@@ -8,7 +8,7 @@ import { normalizarLineaFactura } from "./migo_lineas.ts";
 import { exentoFaltaFactura } from "./sin_cobro.ts";
 import { esBodegaVenta } from "./inventario_modelo.ts";
 import { baseConteoVenta, evaluarConConteo, familiaSkuConteo, saldoDesdeConteo } from "./consig_conteo_venta.ts";
-import { fechaLiqConsig, quincenaDe, ticketDeMovConsig, ymdEcConsig } from "./ventas.ts";
+import { fechaLiqConsig, qtysGuardadasTicket, quincenaDe, ticketDeMovConsig, ymdEcConsig } from "./ventas.ts";
 
 export const VENTANA_MIGO_DIAS = 3;
 /** Documentos de entrada al stock: la recepción y sus reversos (anulación / ajuste del mismo documento). */
@@ -384,11 +384,17 @@ export async function controlConsig(db: Db, lineas: { sku: string; cantidad: num
   const bodegasVenta = new Set<string>(["11111111-1111-4111-8111-111111111111", "66666666-6666-4666-8666-666666666666"]);
   for (const b of bodegas) if (esBodegaVenta(b.codigo, b.tipo)) bodegasVenta.add(s(b.id));
   const hasta = fin + "T23:59:59.999Z";
-  const bases = baseConteoVenta(conteos, conteoLineas, skuDeProducto, hasta, prods.map((p) => skuCode(s(p.sku))));
+  const skuDeMov = (m: Row) => skuDeProducto(s(m.producto_id)) || skuCode(s(m.sku));
+  const bases = baseConteoVenta(conteos, conteoLineas, skuDeProducto, hasta, prods.map((p) => skuCode(s(p.sku))), movs, bodegasVenta);
   const fechaVenta = (m: Row) => fechaLiqConsig(m, ticketDeMovConsig(m, porRef));
   // Unidades de tickets en blanco: ya revisadas. No se pintan en rojo por falta de factura Migo
   // (consumo interno, pago directo, o ticket blanco con su factura). El tope de conteo sigue mandando.
   const blancos = await (await import("./consig_ticket_blanco.ts")).ticketsEnBlanco(db, tickets);
+  let lineasBeta: Row[] = [];
+  try { lineasBeta = await db.all("beta_ticket_lineas"); } catch { lineasBeta = []; }
+  let fichas: Row[] = [];
+  try { fichas = await db.all("beta_proveedores_ficha"); } catch { fichas = []; }
+  const famOn = new Set(fichas.filter((r) => r.consignacion === true).map((r) => s(r.familia).toUpperCase()));
   const exentoBlanco = new Map<string, number>();
   for (const t of tickets) {
     if (t.borrado_at || esCancelado(t)) continue;
@@ -396,9 +402,10 @@ export async function controlConsig(db: Db, lineas: { sku: string; cantidad: num
     if (!fecha || fecha < ini || fecha > fin) continue;
     const refs = [s(t.id), s(t.so_num), s(t.beta_num)].filter(Boolean);
     if (!refs.some((r) => blancos.has(r))) continue;
-    for (const pr of productQtys(t)) {
+    const fuente = qtysGuardadasTicket(t, lineasBeta) || productQtys(t).map((pr) => ({ sku: pr.sku, qty: pr.qty }));
+    for (const pr of fuente) {
       const sku = canon(skuCode(pr.sku));
-      if (!sku || !(pr.qty > 0)) continue;
+      if (!sku || !(pr.qty > 0) || !famOn.has(familiaSkuConteo(sku))) continue;
       exentoBlanco.set(sku, round2((exentoBlanco.get(sku) || 0) + pr.qty));
     }
   }
@@ -408,7 +415,8 @@ export async function controlConsig(db: Db, lineas: { sku: string; cantidad: num
   for (const [sku, q] of agg) {
     if (!(q > 0)) continue;
     const migoQty = mg.hayDatos ? (mg.qty.get(sku) || 0) : null;
-    const exento = round2((mg.exento.get(sku) || 0) + (exentoBlanco.get(sku) || 0));
+    // Solo se exime lo que de verdad se cobra de tickets en blanco. El resto (un ticket rojo del mismo SKU) sigue pidiendo Migo.
+    const exento = round2(Math.max(mg.exento.get(sku) || 0, Math.min(q, exentoBlanco.get(sku) || 0)));
     const base = bases.get(sku);
     let c: Control;
     if (base && familiaSkuConteo(sku)) {

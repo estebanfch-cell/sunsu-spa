@@ -385,4 +385,99 @@ describe("DEV-102 · ticket blanco solo si el proveedor tiene consignación ON",
     assert.equal(deMas.bloqueos.length, 1);
     assert.match(deMas.error || "", /AS-009/);
   });
+
+  it("un conteo posterior en el kardex reemplaza el ancla del 04/12; el cuadre no", async () => {
+    const db = new MemoryDb();
+    db.tables.set("erp_productos", [
+      { id: "a9", sku: "AS-009", nombre: "Nueve", activo: true },
+      { id: "a2", sku: "AS-002", nombre: "Dos", activo: true },
+      { id: "ph", sku: "PH-001", nombre: "Aphlora", activo: true },
+    ]);
+    db.tables.set("erp_bodegas", [{ id: VENTA, codigo: "VENTA", tipo: "venta" }]);
+    db.tables.set("tickets", []);
+    db.tables.set("erp_movimientos", [
+      { id: 1, producto_id: "a9", bodega_id: VENTA, tipo: "venta", delta: -2, fecha: "2026-12-12T15:00:00Z", propietario: "sunsu", legacy_ref: "tk-sync:dic2" },
+      { id: 2, producto_id: "a9", bodega_id: VENTA, tipo: "recepcion", doc_tipo: "recepcion", delta: 4, fecha: "2026-12-18T15:00:00Z" },
+      { id: 3, producto_id: "a9", bodega_id: VENTA, tipo: "ajuste", delta: -1, fecha: "2026-12-20T18:00:00Z", saldo: 6, nota: "Registro conciliación 20/12/2026 · cierre", legacy_ref: "reg1220:AS-009" },
+      { id: 4, producto_id: "a2", bodega_id: VENTA, tipo: "ajuste", delta: -1, fecha: "2026-12-20T18:00:00Z", nota: "Registro conciliación 20/12/2026 · AS-002", legacy_ref: "reg1220:AS-002" },
+      { id: 5, producto_id: "a9", bodega_id: VENTA, tipo: "conteo", doc_tipo: "cuadre", delta: 9, fecha: "2026-12-21T12:00:00Z", nota: "DEV-99 no cambia el stock", legacy_ref: "dev99-cuadre:x" },
+      { id: 6, producto_id: "ph", bodega_id: VENTA, tipo: "ajuste", delta: 3, fecha: "2026-12-20T18:00:00Z", nota: "Registro conciliación 20/12/2026 · PH sin saldo", legacy_ref: "reg1220:PH-001" },
+    ]);
+    for (const t of ["ordenes_compra", "erp_oc", "erp_oc_lineas", "beta_migo_facturas_vivo", "erp_stock", "beta_cuadre_link", "beta_ajustes", "beta_ajuste_lineas", "beta_conteos", "beta_conteo_lineas"]) db.tables.set(t, []);
+    const antes = await controlConsig(db, [{ sku: "AS-009", cantidad: 1 }], "2026-12-01", "2026-12-15");
+    assert.equal(antes.lineas[0].tope, 5, "el conteo del 20/12 todavía no manda en la quincena 1–15");
+    const despues = await controlConsig(db, [{ sku: "AS-009", cantidad: 6 }, { sku: "AS-002", cantidad: 4 }, { sku: "PH-001", cantidad: 1 }], "2026-12-16", "2026-12-31");
+    const a9 = despues.lineas.find((x) => x.sku === "AS-009");
+    const a2 = despues.lineas.find((x) => x.sku === "AS-002");
+    const ph = despues.lineas.find((x) => x.sku === "PH-001");
+    assert.equal(a9?.tope, 6, "el saldo guardado del registro (6) es la cantidad contada, no el delta");
+    assert.equal(a9?.bloquea, false);
+    assert.equal(a2?.tope, 4, "sin saldo: ancla 5 + deltas hasta el registro (−1) = 4");
+    assert.equal(a2?.bloquea, false);
+    assert.equal(ph?.tope, 0, "PH no tenía ancla ni saldo: el delta 3 no se convierte en conteo");
+    assert.equal(ph?.bloquea, true);
+    const deMas = await controlConsig(db, [{ sku: "AS-009", cantidad: 7 }], "2026-12-16", "2026-12-31");
+    assert.equal(deMas.bloqueos.length, 1);
+  });
+});
+
+describe("DEV-102 · topes de quincena y Migo que no se tapan", () => {
+  it("1–15 dic: AS-009 tope 8 y VK-007 tope 4; cobrar de más bloquea, y en 16–31 una unidad de AS-009, HT-007 o ML-007 bloquea", async () => {
+    const db = new MemoryDb();
+    db.tables.set("erp_productos", [
+      { id: "a9", sku: "AS-009", activo: true },
+      { id: "v7", sku: "VK-007", activo: true },
+      { id: "h7", sku: "HT-007", activo: true },
+      { id: "m7", sku: "ML-007", activo: true },
+    ]);
+    db.tables.set("erp_bodegas", [{ id: VENTA, codigo: "VENTA", tipo: "venta" }]);
+    const venta = (id: number, pid: string, delta: number, fecha: string) => ({ id, producto_id: pid, bodega_id: VENTA, tipo: "venta", delta, fecha, propietario: "sunsu" });
+    db.tables.set("erp_movimientos", [
+      venta(1, "a9", -3, "2026-12-02T15:00:00Z"), venta(2, "a9", -5, "2026-12-10T15:00:00Z"),
+      venta(3, "v7", -1, "2026-12-02T15:00:00Z"), venta(4, "v7", -2, "2026-12-10T15:00:00Z"),
+      venta(5, "h7", -6, "2026-12-10T15:00:00Z"),
+      venta(6, "m7", -2, "2026-12-10T15:00:00Z"),
+    ]);
+    for (const t of ["tickets", "ordenes_compra", "erp_oc", "erp_oc_lineas", "beta_migo_facturas_vivo", "erp_stock", "beta_cuadre_link", "beta_ajustes", "beta_ajuste_lineas", "beta_conteos", "beta_conteo_lineas"]) db.tables.set(t, []);
+    const as = await controlConsig(db, [{ sku: "AS-009", cantidad: 8 }], "2026-12-01", "2026-12-15");
+    assert.equal(as.lineas[0].tope, 8);
+    assert.equal(as.bloqueos.length, 0);
+    assert.equal((await controlConsig(db, [{ sku: "AS-009", cantidad: 9 }], "2026-12-01", "2026-12-15")).bloqueos.length, 1);
+    const vk = await controlConsig(db, [{ sku: "VK-007", cantidad: 3 }], "2026-12-01", "2026-12-15");
+    assert.equal(vk.lineas[0].tope, 4);
+    assert.equal((await controlConsig(db, [{ sku: "VK-007", cantidad: 5 }], "2026-12-01", "2026-12-15")).bloqueos.length, 1);
+    for (const sku of ["AS-009", "HT-007", "ML-007"]) {
+      const r = await controlConsig(db, [{ sku, cantidad: 1 }], "2026-12-16", "2026-12-31");
+      assert.equal(r.bloqueos.length, 1, sku + " en 16–31");
+    }
+  });
+
+  it("el ticket blanco no tapa el Migo que falta en un ticket rojo del mismo SKU, y las líneas beta se cobran", async () => {
+    const db = base("ML", "Atencio");
+    db.tables.set("beta_proveedores_ficha", [{ familia: "ML", consignacion: true }]);
+    db.tables.set("erp_productos", [{ id: "m1", sku: "ML-001", nombre: "Uno", costo_promedio: 10, activo: true, uso: "venta" }]);
+    db.tables.set("beta_consig_precios", [{ familia: "ML", sku: "ML-001", precio: 10, fuente: "oc" }]);
+    db.tables.set("tickets", [
+      { id: 1784, so_num: "TK-SO-1784", timestamp: "2026-12-09T18:00:00Z", origin: "beta", nombre: "Sunsu", apellido: "Spa", estimado: 0 },
+      { id: 99, so_num: "TK-SO-ROJO", timestamp: "2026-12-10T18:00:00Z", origin: "beta", ml_001: 1, orig: { beta: true, "ML-001": 1 }, estimado: 40 },
+      { id: 2108, so_num: "TK-SO-2108", timestamp: "2026-12-11T18:00:00Z", origin: "beta", nombre: "Sunsu", apellido: "Spa", estimado: 0 },
+    ]);
+    db.tables.set("beta_ticket_lineas", [
+      { id: "l1", ticket_clave: "TK-SO-1784", tipo: "producto", sku: "ML-001", cantidad: 1 },
+      { id: "l2", ticket_clave: "TK-SO-2108", tipo: "producto", sku: "ML-001", cantidad: 1 },
+      { id: "l3", ticket_clave: "TK-SO-2108", tipo: "facial", sku: "01", cantidad: 1 },
+    ]);
+    db.tables.set("beta_migo_facturas_vivo", [{ factura: "001-001-000009999", fecha: "2026-12-10", lineas: [{ codigo: "SUNSU-HT-014", cantidad: 1, total: 10 }] }]);
+    db.tables.set("erp_movimientos", [
+      { id: 1, producto_id: "m1", bodega_id: VENTA, tipo: "venta", delta: -1, fecha: "2026-12-09T18:00:00Z", ticket_ref: "TK-SO-1784", propietario: "consignacion" },
+      { id: 2, producto_id: "m1", bodega_id: VENTA, tipo: "venta", delta: -1, fecha: "2026-12-10T18:00:00Z", ticket_ref: "TK-SO-ROJO", propietario: "consignacion" },
+      { id: 3, producto_id: "m1", bodega_id: VENTA, tipo: "venta", delta: -1, fecha: "2026-12-11T18:00:00Z", ticket_ref: "TK-SO-2108", propietario: "sunsu", legacy_ref: "tk-sync:2108" },
+    ]);
+    const r = await borradorConsig(db, new Date("2026-12-16T15:00:00Z"), { proveedor_id: "p1", familia: "ML", anio: 2026, mes: 12, quincena: 1, soloConsig: true });
+    const vendido = (r.fact as { sku: string; vendido: number }[]).find((x) => x.sku === "ML-001")?.vendido;
+    assert.equal(vendido, 3, "1784 y el rojo por kardex consignación, más 2108 que solo está en líneas beta");
+    const ctl = await controlConsig(db, [{ sku: "ML-001", cantidad: 3 }], "2026-12-01", "2026-12-15");
+    assert.equal(ctl.lineas[0].faltaMigo, 1, "el rojo sigue pidiendo la unidad que no cubre el ticket blanco");
+    assert.equal(ctl.lineas[0].rojo, true);
+  });
 });
