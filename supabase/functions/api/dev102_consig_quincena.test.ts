@@ -386,38 +386,86 @@ describe("DEV-102 · ticket blanco solo si el proveedor tiene consignación ON",
     assert.match(deMas.error || "", /AS-009/);
   });
 
-  it("un conteo posterior en el kardex reemplaza el ancla del 04/12; el cuadre no", async () => {
+  it("una conciliación posterior, registrada como la del 04/12, deja el stock de después del conteo", async () => {
     const db = new MemoryDb();
+    const CONS = "66666666-6666-4666-8666-666666666666";
+    const CAB = "22222222-2222-4222-8222-222222222222";
     db.tables.set("erp_productos", [
-      { id: "a9", sku: "AS-009", nombre: "Nueve", activo: true },
-      { id: "a2", sku: "AS-002", nombre: "Dos", activo: true },
-      { id: "ph", sku: "PH-001", nombre: "Aphlora", activo: true },
+      { id: "a9", sku: "AS-009", activo: true },
+      { id: "v7", sku: "VK-007", activo: true },
+      { id: "v5", sku: "VK-005", activo: true },
+      { id: "m1", sku: "ML-001", activo: true },
+      { id: "m2", sku: "ML-002", activo: true },
     ]);
-    db.tables.set("erp_bodegas", [{ id: VENTA, codigo: "VENTA", tipo: "venta" }]);
-    db.tables.set("tickets", []);
+    db.tables.set("erp_bodegas", [
+      { id: VENTA, codigo: "VENTA", tipo: "venta" },
+      { id: CONS, codigo: "CONSIGNACION", tipo: "consignacion" },
+      { id: CAB, codigo: "CABINA", tipo: "cabina" },
+    ]);
+    // «23:10:00+00» ordena después que «23:10:00.001+00» como texto, y es un milisegundo antes en hora real.
+    const antesTxt = "2026-12-20T23:10:00+00";
+    const ajusteTxt = "2026-12-20T23:10:00.001+00";
+    assert.equal(antesTxt.localeCompare(ajusteTxt) > 0, true);
     db.tables.set("erp_movimientos", [
-      { id: 1, producto_id: "a9", bodega_id: VENTA, tipo: "venta", delta: -2, fecha: "2026-12-12T15:00:00Z", propietario: "sunsu", legacy_ref: "tk-sync:dic2" },
-      { id: 2, producto_id: "a9", bodega_id: VENTA, tipo: "recepcion", doc_tipo: "recepcion", delta: 4, fecha: "2026-12-18T15:00:00Z" },
-      { id: 3, producto_id: "a9", bodega_id: VENTA, tipo: "ajuste", delta: -1, fecha: "2026-12-20T18:00:00Z", saldo: 6, nota: "Registro conciliación 20/12/2026 · cierre", legacy_ref: "reg1220:AS-009" },
-      { id: 4, producto_id: "a2", bodega_id: VENTA, tipo: "ajuste", delta: -1, fecha: "2026-12-20T18:00:00Z", nota: "Registro conciliación 20/12/2026 · AS-002", legacy_ref: "reg1220:AS-002" },
-      { id: 5, producto_id: "a9", bodega_id: VENTA, tipo: "conteo", doc_tipo: "cuadre", delta: 9, fecha: "2026-12-21T12:00:00Z", nota: "DEV-99 no cambia el stock", legacy_ref: "dev99-cuadre:x" },
-      { id: 6, producto_id: "ph", bodega_id: VENTA, tipo: "ajuste", delta: 3, fecha: "2026-12-20T18:00:00Z", nota: "Registro conciliación 20/12/2026 · PH sin saldo", legacy_ref: "reg1220:PH-001" },
+      // AS-009: ancla 5, vendido 5 en la quincena anterior (stock 0) y el conteo encuentra 2.
+      { id: 1, producto_id: "a9", bodega_id: VENTA, tipo: "venta", delta: -5, fecha: "2026-12-10T15:00:00Z", propietario: "sunsu" },
+      { id: 2, producto_id: "a9", bodega_id: VENTA, tipo: "transferencia_out", delta: -0, fecha: antesTxt, nota: "Registro conciliación 20/12/2026 · consolida", legacy_ref: "reg1220:a9:out", saldo: 0 },
+      { id: 3, producto_id: "a9", bodega_id: CONS, tipo: "conteo", doc_tipo: "conteo_fisico", delta: 2, fecha: ajusteTxt, nota: "Registro conciliación 20/12/2026 · conteo", legacy_ref: "reg1220:a9:aj", saldo: 2 },
+      // VK-007: ancla 3, venta 2 (quedaría 1) y el conteo lo deja en 3.
+      { id: 4, producto_id: "v7", bodega_id: VENTA, tipo: "venta", delta: -2, fecha: "2026-12-11T15:00:00Z", propietario: "sunsu" },
+      { id: 5, producto_id: "v7", bodega_id: CONS, tipo: "ajuste", delta: 0, fecha: antesTxt, nota: "Registro conciliación 20/12/2026 · consolida", legacy_ref: "reg1220:v7:c", saldo: 1 },
+      { id: 6, producto_id: "v7", bodega_id: CONS, tipo: "conteo", doc_tipo: "conteo_fisico", delta: 2, fecha: ajusteTxt, nota: "Registro conciliación 20/12/2026 · conteo", legacy_ref: "reg1220:v7:aj", saldo: 3 },
     ]);
-    for (const t of ["ordenes_compra", "erp_oc", "erp_oc_lineas", "beta_migo_facturas_vivo", "erp_stock", "beta_cuadre_link", "beta_ajustes", "beta_ajuste_lineas", "beta_conteos", "beta_conteo_lineas"]) db.tables.set(t, []);
-    const antes = await controlConsig(db, [{ sku: "AS-009", cantidad: 1 }], "2026-12-01", "2026-12-15");
-    assert.equal(antes.lineas[0].tope, 5, "el conteo del 20/12 todavía no manda en la quincena 1–15");
-    const despues = await controlConsig(db, [{ sku: "AS-009", cantidad: 6 }, { sku: "AS-002", cantidad: 4 }, { sku: "PH-001", cantidad: 1 }], "2026-12-16", "2026-12-31");
-    const a9 = despues.lineas.find((x) => x.sku === "AS-009");
-    const a2 = despues.lineas.find((x) => x.sku === "AS-002");
-    const ph = despues.lineas.find((x) => x.sku === "PH-001");
-    assert.equal(a9?.tope, 6, "el saldo guardado del registro (6) es la cantidad contada, no el delta");
-    assert.equal(a9?.bloquea, false);
-    assert.equal(a2?.tope, 4, "sin saldo: ancla 5 + deltas hasta el registro (−1) = 4");
-    assert.equal(a2?.bloquea, false);
-    assert.equal(ph?.tope, 0, "PH no tenía ancla ni saldo: el delta 3 no se convierte en conteo");
-    assert.equal(ph?.bloquea, true);
-    const deMas = await controlConsig(db, [{ sku: "AS-009", cantidad: 7 }], "2026-12-16", "2026-12-31");
-    assert.equal(deMas.bloqueos.length, 1);
+    for (const t of ["tickets", "ordenes_compra", "erp_oc", "erp_oc_lineas", "beta_migo_facturas_vivo", "erp_stock", "beta_cuadre_link", "beta_ajustes", "beta_ajuste_lineas", "beta_conteos", "beta_conteo_lineas"]) db.tables.set(t, []);
+    const q1 = await controlConsig(db, [{ sku: "AS-009", cantidad: 1 }, { sku: "VK-007", cantidad: 1 }], "2026-12-01", "2026-12-15");
+    assert.equal(q1.lineas.find((x) => x.sku === "AS-009")?.tope, 5, "el conteo del 20/12 no entra en 1–15");
+    assert.equal(q1.lineas.find((x) => x.sku === "VK-007")?.tope, 3);
+    assert.equal(q1.bloqueos.length, 0);
+    const q2 = await controlConsig(db, [{ sku: "AS-009", cantidad: 2 }, { sku: "VK-007", cantidad: 3 }], "2026-12-16", "2026-12-31");
+    assert.equal(q2.lineas.find((x) => x.sku === "AS-009")?.tope, 2, "stock después de todo el registro, no el saldo de antes");
+    assert.equal(q2.lineas.find((x) => x.sku === "VK-007")?.tope, 3);
+    assert.equal(q2.bloqueos.length, 0);
+    assert.equal((await controlConsig(db, [{ sku: "AS-009", cantidad: 3 }], "2026-12-16", "2026-12-31")).bloqueos.length, 1);
+  });
+
+  it("un conteo parcial no mueve al resto de la familia, y uno mezclado o sin ser de Venta no es base", async () => {
+    const { baseConteoVenta, CORTE_CONTEO_VENTA_20261204 } = await import("./consig_conteo_venta.ts");
+    const CONS = "66666666-6666-4666-8666-666666666666";
+    const CAB = "22222222-2222-4222-8222-222222222222";
+    const bodegas = new Set([VENTA, CONS]);
+    const skuDe = (id: string) => ({ a9: "AS-009", v5: "VK-005", v7: "VK-007", m1: "ML-001", m2: "ML-002" }[id] || "");
+    const deMov = (m: { producto_id?: string; sku?: string }) => skuDe(String(m.producto_id || "")) || String(m.sku || "");
+    const movs = [
+      { id: 1, producto_id: "v7", bodega_id: VENTA, tipo: "venta", delta: -2, fecha: "2026-12-11T15:00:00Z" },
+      { id: 2, producto_id: "v5", bodega_id: VENTA, tipo: "conteo", doc_tipo: "conteo_fisico", delta: -1, fecha: "2026-12-20T18:00:00Z", nota: "Registro conciliación 20/12/2026 · solo VK-005", legacy_ref: "reg1220:v5" },
+      { id: 3, producto_id: "m1", bodega_id: VENTA, tipo: "conteo", doc_tipo: "conteo_fisico", delta: -7, fecha: "2026-12-21T18:00:00Z", doc_id: "mixto", nota: "conteo" },
+      { id: 4, producto_id: "m2", bodega_id: CAB, tipo: "conteo", doc_tipo: "conteo_fisico", delta: -3, fecha: "2026-12-21T18:00:00Z", doc_id: "mixto", nota: "conteo" },
+      { id: 6, producto_id: "a9", bodega_id: VENTA, tipo: "conteo", doc_tipo: "conteo_fisico", delta: 4, fecha: "2026-12-05T00:40:00Z", nota: "Registro conciliación 04/12/2026 · h", legacy_ref: "reg1204:a9" },
+      { id: 7, producto_id: "m1", bodega_id: CAB, tipo: "conteo", doc_tipo: "conteo_fisico", delta: -5, fecha: "2026-12-22T18:00:00Z" },
+    ];
+    const b = baseConteoVenta([], [], (id) => skuDe(id), "2026-12-31T23:59:59.999Z", ["AS-009", "VK-005", "VK-007", "ML-001", "ML-002"], movs, bodegas);
+    assert.equal(b.get("VK-005")?.contado, 7, "ancla 8 + el ajuste −1 del conteo que sí lo trae");
+    assert.equal(b.get("VK-007")?.contado, 3, "no estaba en el conteo: sigue el ancla, no el stock de hoy");
+    assert.equal(b.get("VK-007")?.corte, CORTE_CONTEO_VENTA_20261204);
+    assert.equal(b.get("VK-007")?.conteo, "reg1204");
+    const soloSuelto = baseConteoVenta([], [], (id) => skuDe(id), "2026-12-31T23:59:59.999Z", [], [
+      { id: 1, producto_id: "v7", bodega_id: VENTA, tipo: "conteo", doc_tipo: "conteo_fisico", delta: -1, fecha: "2026-12-06T18:00:00Z" },
+    ], bodegas);
+    assert.equal(soloSuelto.get("VK-007")?.contado, 2, "conteo_fisico de Venta sin doc_id");
+    assert.equal(b.get("ML-001")?.contado, 11, "el documento con una fila de Cabina no es conteo de Venta");
+    assert.equal(b.get("ML-002")?.contado, 10);
+    assert.equal(b.get("AS-009")?.contado, 5, "el conteo_fisico del propio 04/12 no se suma otra vez");
+    const hoja = baseConteoVenta(
+      [{ id: "cf", numero: "CF-9", estado: "aprobado", bodega: "VENTA", stock_aplicado_at: "2026-12-20T18:00:00Z" }],
+      [{ conteo_id: "cf", producto_id: "v5", contado: 9 }],
+      (id) => skuDe(id),
+      "2026-12-31T23:59:59.999Z",
+      ["VK-005", "VK-007"],
+      [],
+      bodegas,
+    );
+    assert.equal(hoja.get("VK-005")?.contado, 9);
+    assert.equal(hoja.get("VK-007")?.contado, 3, "un conteo aprobado parcial no pone en 0 al SKU que no trajo");
   });
 });
 

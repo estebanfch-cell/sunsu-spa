@@ -3,14 +3,14 @@
 // y se restan ventas confirmadas (también las que el kardex marcó propietario «sunsu»).
 // Una OC bloquea solo si se cobrarían unidades que nunca hubo.
 //
-// El conteo del 04/12/2026 no está en beta_conteos. Sus filas de kardex (reg1204:*, «Registro
-// conciliación 04/12/2026») son deltas de la conciliación, no la cantidad contada: esa cantidad
-// verificada queda como ancla. Un conteo posterior se recupera de los datos, sin inventar:
-// el saldo que dejó el último movimiento de ese registro, o —si no hay saldo— el ancla más
-// los deltas del kardex hasta ese registro (la recepción, la venta y el ajuste del propio conteo).
-// Un cuadre que dice «no cambia el stock» no entra. Un conteo aprobado de Venta/Consignación
-// (beta_conteos) también reemplaza el ancla. Si un conteo nuevo no trae saldo y el SKU no tenía
-// ancla, la cantidad no se puede saber y se deja la regla anterior.
+// El conteo del 04/12/2026 no está en beta_conteos. Sus filas (reg1204:*, «Registro conciliación
+// 04/12/2026», y el conteo_fisico de esa misma pasada) son deltas: la cantidad contada, verificada
+// contra la hoja, queda como ancla y no se recalcula. erp_movimientos.saldo no sirve: está a medias
+// y es el saldo de una sola bodega, no de Venta + Consignación.
+// Un conteo posterior de la bodega de venta (otra conciliación, un regNNNN:, o un conteo_fisico
+// en Venta aunque no traiga doc_id) deja como cantidad el stock de ese SKU en Venta+Consignación
+// justo después de todo el registro, en hora real. Un SKU que el conteo no trae conserva su base.
+// Un documento mezclado con Cabina u otra bodega no es un conteo de Venta.
 import { n, round2, s, skuCode, type Row } from "./domain.ts";
 
 export type BaseConteo = { sku: string; contado: number; corte: string; conteo: string };
@@ -53,10 +53,20 @@ export function cuadreSinStock(m: Row): boolean {
   return s(m.doc_tipo) === "cuadre" || /no cambia el stock/i.test(s(m.nota));
 }
 
-/** Identidad de un conteo escrito en el kardex como la conciliación del 04/12, pero posterior.
- *  El 04/12 (reg1204 / fecha 04/12/2026) es el ancla y no se recalcula desde sus deltas. */
+/** Hora real del movimiento. «23:10:00+00» es anterior a «23:10:00.001+00»; ordenar el texto al revés. */
+export function tiempoMov(v: unknown): number {
+  let x = s(v).trim();
+  if (!x) return NaN;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(x)) x += "T00:00:00Z";
+  else x = x.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00").replace(/([+-]\d{2})(\d{2})$/, "$1:$2");
+  const t = Date.parse(x);
+  return Number.isFinite(t) ? t : NaN;
+}
+
+/** Identidad de un conteo escrito en el kardex. El 04/12 (reg1204 o esa fecha en la nota) es el ancla. */
 export function claveConteoKardex(m: Row): string | null {
   if (cuadreSinStock(m)) return null;
+  if (/^reg1204:/i.test(s(m.legacy_ref))) return null;
   const conc = s(m.nota).match(CONC_RE);
   if (conc) {
     const ymd = `${conc[3]}-${conc[2]}-${conc[1]}`;
@@ -64,16 +74,19 @@ export function claveConteoKardex(m: Row): string | null {
     return "conciliacion:" + ymd;
   }
   const leg = s(m.legacy_ref).match(/^(reg\d+):/i);
-  if (leg) {
-    if (leg[1].toLowerCase() === "reg1204") return null;
-    return "legacy:" + leg[1].toLowerCase();
-  }
+  if (leg) return "legacy:" + leg[1].toLowerCase();
   const tipo = s(m.tipo), doc = s(m.doc_tipo);
   if (tipo === "conteo" || doc === "conteo" || doc === "conteo_fisico") {
     const id = s(m.doc_numero) || s(m.doc_id);
-    return id ? "conteo:" + id : null;
+    if (id) return "conteo:" + id;
+    const t = tiempoMov(m.fecha);
+    return Number.isFinite(t) ? "conteo-venta:" + String(t) : null;
   }
   return null;
+}
+
+function documentoMezclado(clave: string): boolean {
+  return clave.startsWith("conciliacion:") || clave.startsWith("legacy:") || clave.startsWith("conteo:");
 }
 
 type Evento = { corte: string; conteo: string; lineas: Map<string, number>; parcial?: boolean; ms?: Row[] };
@@ -85,35 +98,23 @@ function eventoConfig(hasta: string): Evento | null {
   return { corte: CORTE_CONTEO_VENTA_20261204, conteo: CONTEO_VENTA_20261204, lineas };
 }
 
-function corteIso(v: string): string {
-  const t = Date.parse(v);
-  return Number.isFinite(t) ? new Date(t).toISOString() : v;
-}
-
-/** Cantidad que dejó un conteo de kardex. Primero el saldo guardado en el movimiento; si no hay,
- *  el conteo anterior más los deltas posteriores (incluido el ajuste de esta conciliación). */
-export function contadoTrasConteoKardex(sku: string, corte: string, movsDelConteo: Row[], prev: BaseConteo | undefined, movs: Row[], skuDe: (m: Row) => string, bodegas: Set<string>): number | null {
-  const propios = movsDelConteo.filter((m) => skuDe(m) === sku && bodegas.has(s(m.bodega_id)) && m.saldo != null && s(m.saldo) !== "" && Number.isFinite(Number(m.saldo)));
-  if (propios.length) {
-    propios.sort((a, b) => s(a.fecha).localeCompare(s(b.fecha)) || s(a.id).localeCompare(s(b.id), undefined, { numeric: true }));
-    return round2(n(propios[propios.length - 1].saldo));
-  }
-  if (!prev) return null;
-  const desde = Date.parse(prev.corte);
-  const hastaMs = Date.parse(corte);
-  let extra = 0;
+/** Stock en la bodega de venta (Venta + Consignación) justo después del registro.
+ *  Parte del conteo anterior y suma los deltas hasta el último movimiento del registro, en hora real.
+ *  Sin conteo anterior, la suma del kardex hasta ese instante es el stock que el registro dejó. */
+export function contadoTrasConteoKardex(sku: string, corteMs: number, prev: BaseConteo | undefined, movs: Row[], skuDe: (m: Row) => string, bodegas: Set<string>): number {
+  const desde = prev ? tiempoMov(prev.corte) : Number.NEGATIVE_INFINITY;
+  let qty = prev ? prev.contado : 0;
   for (const m of movs) {
     if (skuDe(m) !== sku || !bodegas.has(s(m.bodega_id)) || cuadreSinStock(m)) continue;
-    const t = Date.parse(s(m.fecha));
-    if (!Number.isFinite(t) || !(t > desde && t <= hastaMs)) continue;
-    extra += n(m.delta);
+    const t = tiempoMov(m.fecha);
+    if (!Number.isFinite(t) || !(t > desde && t <= corteMs)) continue;
+    qty += n(m.delta);
   }
-  return round2(prev.contado + extra);
+  return round2(qty);
 }
 
-/** Último conteo que manda, por SKU. Manda el más nuevo entre el ancla del 04/12, un conteo aprobado
- *  y una conciliación posterior escrita en el kardex. En un conteo de hoja (beta_conteos), el SKU de
- *  una familia contada que no aparece quedó en 0. En uno de kardex no se inventa esa cantidad. */
+/** Último conteo que manda, por SKU. Solo cambian los SKU que el conteo trae. Uno que no está
+ *  conserva su base: no pasa a 0 ni al stock de hoy. */
 export function baseConteoVenta(conteos: Row[], lineas: Row[], skuDeProducto: (id: string) => string, hasta: string, skusConocidos: string[] = [], movs: Row[] = [], bodegas: Set<string> = BODEGAS_VENTA_DEF): Map<string, BaseConteo> {
   const eventos: Evento[] = [];
   const cfg = eventoConfig(hasta);
@@ -135,56 +136,37 @@ export function baseConteoVenta(conteos: Row[], lineas: Row[], skuDeProducto: (i
   const grupos = new Map<string, Row[]>();
   for (const m of movs) {
     const k = claveConteoKardex(m);
-    if (!k || !s(m.fecha)) continue;
+    if (!k || !Number.isFinite(tiempoMov(m.fecha))) continue;
     const arr = grupos.get(k) || [];
     arr.push(m);
     grupos.set(k, arr);
   }
+  const hastaMs = tiempoMov(hasta);
   for (const [id, ms] of grupos) {
-    const corte = corteIso(ms.map((m) => s(m.fecha)).sort().at(-1) || "");
-    if (!corte || corte <= CORTE_CONTEO_VENTA_20261204 || corte > hasta) continue;
-    const skusEv = ms.some((m) => { const sku = skuDe(m); return !!sku && bodegas.has(s(m.bodega_id)); });
-    if (skusEv) eventos.push({ corte, conteo: id, lineas: new Map(), parcial: true, ms });
+    if (documentoMezclado(id) && ms.some((m) => !bodegas.has(s(m.bodega_id)))) continue;
+    const enVenta = ms.filter((m) => bodegas.has(s(m.bodega_id)));
+    if (!enVenta.length) continue;
+    const corteMs = Math.max(...enVenta.map((m) => tiempoMov(m.fecha)));
+    if (!Number.isFinite(corteMs) || corteMs <= tiempoMov(CORTE_CONTEO_VENTA_20261204) || corteMs > hastaMs) continue;
+    eventos.push({ corte: new Date(corteMs).toISOString(), conteo: id, lineas: new Map(), parcial: true, ms: enVenta });
   }
-  eventos.sort((a, b) => a.corte.localeCompare(b.corte) || (a.parcial ? 1 : 0) - (b.parcial ? 1 : 0));
+  eventos.sort((a, b) => tiempoMov(a.corte) - tiempoMov(b.corte) || (a.parcial ? 1 : 0) - (b.parcial ? 1 : 0));
   const out = new Map<string, BaseConteo>();
-  const famCorte = new Map<string, string>();
   for (const ev of eventos) {
     if (ev.parcial && ev.ms) {
       const skusEv = new Set<string>();
       for (const m of ev.ms) {
         const sku = skuDe(m);
-        if (sku && bodegas.has(s(m.bodega_id))) skusEv.add(sku);
+        if (sku) skusEv.add(sku);
       }
-      const fams = new Set([...skusEv].map(familiaSkuConteo).filter(Boolean));
-      const candidatos = new Set<string>(skusEv);
-      for (const sku of skusConocidos) if (fams.has(familiaSkuConteo(sku))) candidatos.add(sku);
-      for (const sku of out.keys()) if (fams.has(familiaSkuConteo(sku))) candidatos.add(sku);
-      for (const sku of candidatos) {
-        const q = contadoTrasConteoKardex(sku, ev.corte, ev.ms, out.get(sku), movs, skuDe, bodegas);
-        if (q == null) continue;
+      const corteMs = tiempoMov(ev.corte);
+      for (const sku of skusEv) {
+        const q = contadoTrasConteoKardex(sku, corteMs, out.get(sku), movs, skuDe, bodegas);
         out.set(sku, { sku, contado: q, corte: ev.corte, conteo: ev.conteo });
       }
       continue;
     }
-    const fams = new Set<string>();
-    for (const sku of ev.lineas.keys()) {
-      const f = familiaSkuConteo(sku);
-      if (f) fams.add(f);
-    }
-    for (const [sku, base] of out) {
-      if (fams.has(familiaSkuConteo(sku)) && base.corte < ev.corte) out.delete(sku);
-    }
-    for (const f of fams) famCorte.set(f, ev.corte);
     for (const [sku, q] of ev.lineas) out.set(sku, { sku, contado: q, corte: ev.corte, conteo: ev.conteo });
-  }
-  for (const sku of skusConocidos) {
-    const f = familiaSkuConteo(sku);
-    const corteFam = famCorte.get(f);
-    if (!f || !corteFam || out.has(sku)) continue;
-    const muestra = [...out.values()].find((b) => familiaSkuConteo(b.sku) === f && b.corte === corteFam);
-    if (!muestra) continue;
-    out.set(sku, { sku, contado: 0, corte: muestra.corte, conteo: muestra.conteo });
   }
   return out;
 }
