@@ -38,10 +38,10 @@
     var fact = c.fact || [];
     var tf = fact.map(function (it) {
       var src = it.precioFuente === "manual" ? "editado" : it.ocNumero ? e(it.ocNumero) : (it.precioFuente === "costo" ? "costo ficha" : "");
-      // DEV-88: rojo = se cobraría más que recibido − ya cobrado, o falta factura Migo del producto en el periodo (±3 días).
+      // DEV-88 / DEV-102: rojo = se cobraría más que recibido − ya cobrado, o faltan unidades Migo del producto en el periodo (±3 días).
       var ct = it.control || null, rojo = !!(ct && ct.rojo), aviso = ct && !ct.rojo && ct.historialOk === false;
       var marca = ct && (rojo || aviso) ? '<div class="mccf-sub" style="color:' + (rojo ? "#c0392b" : "#9a6a00") + ';font-weight:700">' + (ct.bloquea ? "⛔ " : rojo ? "🔴 " : "⚠️ ") + e(ct.motivo) + "</div>" : "";
-      var migoTxt = ct && ct.migo != null ? '<div class="mccf-sub">Migo: ' + e(ct.migo) + (ct.facturasMigo && ct.facturasMigo.length ? " (" + e(ct.facturasMigo.join(", ")) + ")" : "") + "</div>" : "";
+      var migoTxt = ct && ct.migo != null ? '<div class="mccf-sub">Migo: ' + e(ct.migo) + " unidad(es)" + (ct.facturasMigo && ct.facturasMigo.length ? " (" + e(ct.facturasMigo.join(", ")) + ")" : "") + "</div>" : "";
       return "<tr" + (rojo ? ' style="background:#fdecea"' : "") + "><td>" + e(it.sku) + "</td><td>" + e(it.nombre) + marca + '</td><td class="num"' + (rojo ? ' style="color:#c0392b;font-weight:700"' : "") + ">" + e(it.vendido) + migoTxt + '</td><td class="num">' + e(it.consumido || 0) + '</td><td class="num"><input class="mcoc-in q" data-pc="' + e(it.sku) + '" data-orig="' + e(it.compra) + '" type="text" inputmode="decimal" value="' + e(it.compra) + '" style="max-width:88px;text-align:right"' + (it.compra ? "" : "") + ">" + (src ? '<div class="mccf-sub">' + src + "</div>" : "") + '</td><td class="num">' + $m(it.subtotal) + "</td></tr>";
     }).join("") || '<tr><td colspan="6" class="mccf-sub">Sin ventas de productos en consignación en este periodo</td></tr>';
     var stk = {}; (c.stock || []).forEach(function (s) { stk[s.producto_id] = s; });

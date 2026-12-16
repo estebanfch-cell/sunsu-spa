@@ -1192,6 +1192,36 @@ export function refsTicketConsig(t: Row): string[] {
   const out = [s(t.beta_num), s(t.so_num), t.sheet_row != null && s(t.sheet_row) ? "TK-ROW-" + s(t.sheet_row) : ""];
   return [...new Set(out.map((x) => x.trim().toUpperCase()).filter(Boolean))];
 }
+const REF_TK_CONSIG = /TK-(?:SO-\d+|ROW-\d+|\d{8}-\d+)/gi;
+/** Referencias escritas en el movimiento (ticket_ref o la nota «venta del ticket TK-SO-…»). */
+export function refsMovConsig(m: Row): string[] {
+  const out = [s(m.ticket_ref)];
+  REF_TK_CONSIG.lastIndex = 0;
+  for (const x of s(m.nota).match(REF_TK_CONSIG) || []) out.push(x);
+  return [...new Set(out.map((x) => x.trim().toUpperCase()).filter(Boolean))];
+}
+export function ticketDeMovConsig(m: Row, porRef: Map<string, Row>): Row | null {
+  for (const r of refsMovConsig(m)) {
+    const t = porRef.get(r);
+    if (t) return t;
+  }
+  return null;
+}
+/** Una venta ligada a un ticket se liquida en la quincena de la fecha real del ticket (atención),
+ *  no en la fecha en que el kardex la registró. Así una venta ya cobrada en una quincena anterior
+ *  no vuelve a entrar en una liquidación posterior. Sin ticket, manda la fecha del movimiento. */
+export function fechaLiqConsig(mov: Row, ticket: Row | null): string {
+  const tipo = s(mov.tipo);
+  if ((tipo === "venta" || tipo === "anulacion") && ticket) {
+    const f = ymdEcConsig(ticket.timestamp);
+    if (f) return f;
+  }
+  return ymdEcConsig(mov.fecha);
+}
+/** El kardex de un mismo ticket no cobra más unidades que las del ticket: un registro tardío repetido no se suma otra vez. */
+export function acotarVentaTicket(qtyKardex: number, qtyTicket: number): number {
+  return qtyKardex > qtyTicket ? qtyTicket : qtyKardex;
+}
 
 export async function borradorConsig(db: Db, now: Date, p: Row): Promise<Row> {
   const provs = await db.all("erp_proveedores");
@@ -1223,26 +1253,79 @@ export async function borradorConsig(db: Db, now: Date, p: Row): Promise<Row> {
   // TK-OC1630 (Emilia t1017u): el kardex manda solo para el ticket que SÍ tiene movimiento de ese producto.
   // Antes, si un producto tenía cualquier venta en kardex en el periodo, se descartaban todos sus tickets
   // (y los del 17–18 nov 2026, previos al kardex de ventas, se perdían de la OC).
+  // DEV-102 (Emilia 16/12/2026): la venta ligada a un ticket cae en la quincena de la fecha del ticket,
+  // para todos los proveedores. Un ticket ya liquidado en una OC anterior no se vuelve a cobrar.
+  // Si el kardex trae otro SKU que el del ticket (columnas corridas, antes de DEV-88), no crea una venta nueva:
+  // mandan las unidades del ticket. Y el kardex de ese ticket no suma más unidades que las del ticket.
   const conMov = new Set<string>();
+  let tickets: Row[] = [];
+  try { tickets = await db.all("tickets"); } catch { tickets = []; }
+  const porRef = new Map<string, Row>();
+  for (const t of tickets) {
+    if (t.borrado_at) continue;
+    for (const r of refsTicketConsig(t)) if (!porRef.has(r)) porRef.set(r, t);
+  }
+  const lineasPago = new Map<string, { sku: string; qty: number }[]>();
+  const skusDeTicket = (t: Row): { sku: string; qty: number }[] => {
+    const id = s(t.id) || refsTicketConsig(t).join(",");
+    const hit = lineasPago.get(id);
+    if (hit) return hit;
+    const acc = new Map<string, number>();
+    for (const pr of productQtys(t)) {
+      const raw = skuCode(pr.sku);
+      const sku0 = porSkuProd.has(raw) ? raw : canonDe(raw);
+      const prod = porSkuProd.get(sku0) || prods.find((r) => skuCode(s(r.sku_proveedor)) === raw || skuCode(s(r.codigo_interno)) === raw);
+      const skuPago = skuCode(s(prod?.sku_proveedor) || sku0 || raw);
+      if (!skuPago || !(pr.qty > 0)) continue;
+      acc.set(skuPago, (acc.get(skuPago) || 0) + pr.qty);
+    }
+    const arr = [...acc.entries()].map(([sku, qty]) => ({ sku, qty }));
+    lineasPago.set(id, arr);
+    return arr;
+  };
   try {
+    type Acum = { sku: string; qty: number; tope: number | null };
+    const porTk = new Map<string, Acum>();
+    const sueltos = new Map<string, number>();
     for (const m of await db.all("erp_movimientos")) {
-      const fecha = ymdEcConsig(m.fecha);
+      const tipo = s(m.tipo);
+      const esVenta = tipo === "venta" || tipo === "anulacion";
+      const tk = esVenta ? ticketDeMovConsig(m, porRef) : null;
+      const fechaMov = ymdEcConsig(m.fecha);
+      const fecha = fechaLiqConsig(m, tk);
       if (!fecha || fecha < q.ini || fecha > q.fin) continue;
       const pr = prods.find((r) => s(r.id) === s(m.producto_id));
       const sku = skuPagoDe(s(m.producto_id), skuCode(s(pr?.sku) || s(m.sku)));
-      // El ticket que ya bajó kardex (de cualquier familia) no se vuelve a contar por ticket.
-      if ((s(m.tipo) === "venta" || s(m.tipo) === "anulacion") && s(m.ticket_ref)) conMov.add(s(m.ticket_ref).toUpperCase() + "|" + (s(m.producto_id) || sku));
-      const fam = sku.startsWith(familia + "-") || skuCode(s(pr?.sku)).startsWith(familia + "-") || skuCode(s(pr?.sku_proveedor)).startsWith(familia + "-");
-      if (!fam) continue;
-      if (vendeDesdeCabina(pr || porSkuProd.get(sku), sku)) continue;
+      const lineasTk = tk ? skusDeTicket(tk) : [];
+      const tope = lineasTk.length ? (lineasTk.find((x) => x.sku === sku)?.qty ?? 0) : null;
+      // SKU que el ticket no trae: el movimiento no liquida (ni tapa) ese producto. El ticket, en su fecha, sí.
+      const skuOk = tope == null || tope > 0;
       const qPag = qtyPagableProveedor(m, bodDe.get(String(m.bodega_id)));
-      if (!qPag && s(m.tipo) !== "venta" && s(m.tipo) !== "anulacion") continue;
-      if (s(m.tipo) === "venta" || s(m.tipo) === "anulacion") {
-        if (qPag) vendido.set(sku, round2((vendido.get(sku) || 0) + qPag));
+      // Un registro tardío que no se le paga al proveedor no tapa el ticket de su quincena (esa venta ya se contó por el ticket).
+      const registradoAqui = !!fechaMov && fechaMov >= q.ini && fechaMov <= q.fin;
+      if (esVenta && skuOk && (qPag || registradoAqui) && (s(m.ticket_ref) || tk)) {
+        const refs = new Set<string>([...refsMovConsig(m), ...(tk ? refsTicketConsig(tk) : [])]);
+        for (const r of refs) {
+          conMov.add(r + "|" + (s(m.producto_id) || sku));
+          conMov.add(r + "|" + sku);
+        }
       }
+      const fam = sku.startsWith(familia + "-") || skuCode(s(pr?.sku)).startsWith(familia + "-") || skuCode(s(pr?.sku_proveedor)).startsWith(familia + "-");
+      if (!fam || !skuOk) continue;
+      if (vendeDesdeCabina(pr || porSkuProd.get(sku), sku)) continue;
+      if (!esVenta || !qPag) continue;
+      if (tk && tope != null) {
+        const k = (s(tk.id) || refsTicketConsig(tk)[0] || "?") + "|" + sku;
+        const cur = porTk.get(k) || { sku, qty: 0, tope };
+        cur.qty = round2(cur.qty + qPag);
+        porTk.set(k, cur);
+      } else sueltos.set(sku, round2((sueltos.get(sku) || 0) + qPag));
     }
+    const sumar = (sku: string, qtd: number) => { if (qtd) vendido.set(sku, round2((vendido.get(sku) || 0) + qtd)); };
+    for (const cur of porTk.values()) sumar(cur.sku, cur.tope != null ? acotarVentaTicket(cur.qty, cur.tope) : cur.qty);
+    for (const [sku, qtd] of sueltos) sumar(sku, qtd);
   } catch { /* sin kardex se usa el fallback de tickets */ }
-  for (const t of await db.all("tickets")) {
+  for (const t of tickets) {
     if (t.borrado_at || esCancelado(t)) continue;
     const fecha = ymdEcConsig(t.timestamp);
     if (!fecha || fecha < q.ini || fecha > q.fin) continue;
