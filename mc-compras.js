@@ -199,8 +199,16 @@
         titulo: "Orden de compra", numero: o.numero, subt: esCons && o.periodo ? "Vendido en consignación · periodo " + o.periodo : "",
         info: [["Proveedor", P.nombre || o.proveedor || ""], ["RUC", P.ruc || ""], ["Email", P.email || ""], ["Teléfono", P.telefono || ""], ["Fecha", f(o.fecha)], ["Entrega", f(o.fecha_esperada) || "—"], ["Estado", o.estado], ["Comprador", "Sunsu Spa"]],
         aviso: esCons ? "Vendido en consignación" + (o.periodo ? " — periodo " + o.periodo : "") + ". Factúrese lo vendido en el periodo." : "",
-        tabla: { cols: [{ t: "#", w: 0.4 }, { t: "SKU", w: 1.1 }, { t: "Producto", w: 3.4 }, { t: "Cant.", w: 0.8, al: "r" }, { t: "Precio", w: 1, al: "r" }, { t: "Subtotal", w: 1.1, al: "r" }],
-          filas: (o.lineas || []).map(function (l, i) { return [i + 1, l.sku, l.nombre || l.sku, l.pedido, $m(l.precio), $m(l.subtotal)]; }) },
+        tabla: (function () {
+          var hay = (o.lineas || []).some(function (l) { return Number(l.descuentoPct) > 0 && Number(l.precioNormal) > 0; });
+          if (!hay) return { cols: [{ t: "#", w: 0.4 }, { t: "SKU", w: 1.1 }, { t: "Producto", w: 3.4 }, { t: "Cant.", w: 0.8, al: "r" }, { t: "Precio", w: 1, al: "r" }, { t: "Subtotal", w: 1.1, al: "r" }],
+            filas: (o.lineas || []).map(function (l, i) { return [i + 1, l.sku, l.nombre || l.sku, l.pedido, $m(l.precio), $m(l.subtotal)]; }) };
+          return { cols: [{ t: "#", w: 0.35 }, { t: "SKU", w: 0.9 }, { t: "Producto", w: 2.4 }, { t: "Cant.", w: 0.65, al: "r" }, { t: "Precio", w: 0.95, al: "r" }, { t: "Descuento", w: 1.15 }, { t: "Valor unitario", w: 1.15, al: "r" }, { t: "Valor", w: 0.95, al: "r" }],
+            filas: (o.lineas || []).map(function (l, i) {
+              var pct = Number(l.descuentoPct) > 0 && Number(l.precioNormal) > 0;
+              return [i + 1, l.sku, l.nombre || l.sku, l.pedido, pct ? { v: $m(l.precioNormal), strike: true } : $m(l.precio), pct ? (l.descuentoEtiqueta || (l.descuentoPct + "% descuento")) : "", pct ? $m(l.precio) : $m(l.precio), $m(l.subtotal)];
+            }) };
+        })(),
         totales: [["Subtotal", Number(o.subtotal) || 0], ["IVA", Number(o.iva) || 0]].concat(o.flete ? [["Flete", Number(o.flete)]] : []).concat([["Total", Number(o.total) || 0, true]]),
         notas: [o.nota ? "Nota: " + o.nota : "", "Por favor incluir el número " + o.numero + " en la factura."].filter(Boolean),
       }],

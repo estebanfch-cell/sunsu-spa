@@ -20,6 +20,7 @@ import { agruparActasPorOrden, crearActa } from "./actas_api.ts";
 import { listaProductos } from "./productos_api.ts";
 import { consigEfectiva, duenoConsig, famsConsig } from "./consig_config.ts";
 import { cargarPreciosConsig, ocLegacyDelPeriodo } from "./consig_precios.ts";
+import { etiquetaDescuento, parseDescuento } from "./consig_descuento.ts";
 import { controlConsig } from "./consig_tope.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
@@ -131,6 +132,8 @@ extend("cns_calc", "any", async (p, ctx, ses) => {
     ok: true, proveedor: prov, familia: prov.familia, desde: r.ini, hasta: r.fin, label: r.qLabel,
     items, fact: items.filter((it) => n(it.vendido) + n(it.consumido) > 0), totales: r.totales,
     control: { bloqueos: ctl.bloqueos.length, rojas: ctl.rojas.length, migoDatos: ctl.migoDatos, error: ctl.error || "" },
+    descuento: r.descuento || null,
+    descuentos: r.descuentos || [],
     oc: oc ? { id: s(oc.id), numero: s(oc.numero), total: n(oc.total) } : null,
     ocLegacy: ocLegacy ? { numero: s(ocLegacy.numero), fecha: s(ocLegacy.fecha), total: n(ocLegacy.total), subtotal: n(ocLegacy.subtotal) } : null,
     precios: [...precios.values()].sort((a, b) => a.sku.localeCompare(b.sku)),
@@ -156,11 +159,20 @@ extend("cns_crear_oc", "any", async (p, ctx, ses) => {
   if (yaLegacy) return { error: `Ya existe ${s(yaLegacy.numero)} para este periodo (enviada el ${s(yaLegacy.fecha)})`, numero: s(yaLegacy.numero) };
   const fact = ((r.fact || []) as Row[]);
   if (!fact.length) return { error: "No hay ventas de productos en consignación en este periodo" };
+  const desc = (r.descuento || null) as Row | null;
+  const preciosNormales: Row = {};
+  for (const it of fact) {
+    const normal = n(it.precioNormal);
+    if (normal > 0) preciosNormales[skuCode(s(it.sku))] = normal;
+  }
   const out = await crearOc(ctx, ses, {
     proveedor_id: prov.id, tipo: "consignacion", desde: r.ini, hasta: r.fin, q_label: `Consignación ${r.qLabel} · ${r.ini} al ${r.fin}`,
     nota: `Vendido desde stock de consignación del proveedor, periodo ${r.qLabel} (${r.ini} al ${r.fin})`,
     lineas: fact.map((it) => ({ sku: it.sku, cantidad: n(it.vendido), precio: n(it.compra) })),
-    snap: { periodo: r.qLabel, familia: prov.familia },
+    snap: {
+      periodo: r.qLabel, familia: prov.familia,
+      ...(desc && n(desc.porcentaje) > 0 ? { descuento: { porcentaje: n(desc.porcentaje), desde: s(desc.desde), hasta: s(desc.hasta), etiqueta: s(desc.etiqueta) || etiquetaDescuento(n(desc.porcentaje)) }, preciosNormales } : {}),
+    },
   });
   if (out.ok) {
     await upsertPreciosDeFact(ctx, actorOf(ses), s(prov.familia), prov.id, s(out.numero), fact);
@@ -483,7 +495,8 @@ async function upsertPreciosDeFact(ctx: Ctx, actor: string, familia: string, pro
   try { rows = await todas(ctx, "beta_consig_precios"); } catch { return; }
   for (const it of fact) {
     const sku = skuCode(s(it.sku));
-    const precio = n(it.compra);
+    // El precio que se guarda es el normal. El % del periodo no se convierte en el precio de siempre.
+    const precio = n(it.precioNormal) > 0 ? n(it.precioNormal) : n(it.compra);
     if (!sku || !(precio > 0)) continue;
     const prev = rows.find((r) => s(r.familia).toUpperCase() === familia.toUpperCase() && skuCode(s(r.sku)) === sku);
     if (prev && s(prev.fuente) === "manual") continue;
@@ -492,6 +505,34 @@ async function upsertPreciosDeFact(ctx: Ctx, actor: string, familia: string, pro
     else await ctx.db.write(actor, "beta_consig_precios", "insert", {}, { id: crypto.randomUUID(), ...row, created_at: ctx.now.toISOString() });
   }
 }
+
+extend("cns_descuento_guardar", "any", async (p, ctx, ses) => {
+  const no = soloAdmin(ses); if (no) return no;
+  const actor = actorOf(ses);
+  const prov = (await provsConsig(ctx)).find((x) => x.id === s(p.proveedor_id));
+  if (!prov) return { error: "Elige un proveedor en consignación" };
+  const pct = n(p.porcentaje);
+  if (!(pct > 0 && pct < 100)) return { error: "El descuento va entre 0 y 100 %, sin contar el 0 ni el 100" };
+  const desde = s(p.desde).slice(0, 10), hasta = s(p.hasta).slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(desde) || !/^\d{4}-\d{2}-\d{2}$/.test(hasta) || desde > hasta) return { error: "Las fechas del descuento no son válidas" };
+  let rows: Row[] = [];
+  try { rows = await todas(ctx, "beta_consig_descuentos"); } catch { return { error: "Falta la tabla de descuentos de consignación (20261216_consig_descuento_allskin.sql)" }; }
+  const fam = s(prov.familia).toUpperCase();
+  const prev = rows.find((r) => s(r.id) === s(p.id)) || rows.find((r) => s(r.familia).toUpperCase() === fam && s(r.desde).slice(0, 10) === desde && s(r.hasta).slice(0, 10) === hasta);
+  const row = {
+    familia: fam, porcentaje: pct, desde, hasta, activo: p.activo === false ? false : true,
+    precios_base: prev ? (prev.precios_base ?? null) : null,
+    precios_aplicados: prev ? (prev.precios_aplicados ?? null) : null,
+    nota: (s(p.nota) || (prev ? s(prev.nota) : "")).slice(0, 300),
+    actualizado_por: actor, updated_at: ctx.now.toISOString(),
+  };
+  const saved = prev
+    ? await ctx.db.write(actor, "beta_consig_descuentos", "update", { id: prev.id }, row)
+    : await ctx.db.write(actor, "beta_consig_descuentos", "insert", {}, { id: crypto.randomUUID(), ...row, created_at: ctx.now.toISOString() });
+  await logAccion(ctx.db, actor, "CONSIG DESCUENTO", `${s(prov.nombre)} · ${pct}% · ${desde} → ${hasta}`);
+  const pub = parseDescuento((saved || { ...row, id: prev ? s(prev.id) : "" }) as Row);
+  return { ok: true, descuento: { id: pub.id, familia: pub.familia, porcentaje: pub.porcentaje, desde: pub.desde, hasta: pub.hasta, etiqueta: etiquetaDescuento(pub.porcentaje) } };
+});
 
 extend("cns_precios_guardar", "any", async (p, ctx, ses) => {
   const no = soloAdmin(ses); if (no) return no;

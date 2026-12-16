@@ -33,16 +33,42 @@
       P.map(function (x) { return "<tr><td>" + e(x.rst) + '<div class="mccf-sub">' + e(f(x.fecha)) + "</div></td><td>" + e(x.sku) + "</td><td>" + e(x.nombre) + '</td><td class="num">' + e(x.pedido) + '</td><td class="num">' + e(x.recibido) + '</td><td class="num"><b>' + e(x.pendiente) + "</b></td></tr>"; }).join("") +
       '</tbody></table></div><p class="mcoc-sub">Va en la página 2 del PDF como pendiente; no se suma al pedido nuevo.</p></div>';
   }
+  function descDe(c) {
+    var rows = c.descuentos || [];
+    var vig = rows.find(function (d) { return c.desde >= d.desde && c.hasta <= d.hasta; });
+    return vig || rows[0] || null;
+  }
+  function descHtml(c) {
+    var d = descDe(c) || {};
+    var vig = d.desde && c.desde >= d.desde && c.hasta <= d.hasta;
+    return '<div class="mccf-card"><div class="mcoc-top"><div><b>Descuento del proveedor</b><div class="mccf-sub">' + (vig ? e(d.etiqueta || (d.porcentaje + "% descuento")) + " en este periodo (" + e(f(d.desde)) + " → " + e(f(d.hasta)) + "). Después de esa fecha el precio vuelve al normal solo." : "Sin descuento en este periodo. Si guardas uno, aplica solo a las quincenas que caen entre las fechas.") + '</div></div></div>' +
+      '<div class="mcoc-form" style="margin-top:8px"><div><label>%</label><input class="mcoc-in" id="cn-desc-pct" type="text" inputmode="decimal" value="' + e(d.porcentaje != null ? d.porcentaje : "") + '" style="max-width:80px"></div>' +
+      '<div><label>Desde</label><input class="mcoc-in" id="cn-desc-desde" type="date" value="' + e(d.desde || "") + '"></div>' +
+      '<div><label>Hasta</label><input class="mcoc-in" id="cn-desc-hasta" type="date" value="' + e(d.hasta || "") + '"></div></div>' +
+      '<input type="hidden" id="cn-desc-id" value="' + e(d.id || "") + '"><div class="mcoc-acts"><button class="btn ghost small" type="button" id="cn-desc-save">Guardar descuento</button></div></div>';
+  }
+  function precioCelda(it) {
+    var src = it.precioFuente === "manual" ? "editado" : it.ocNumero ? e(it.ocNumero) : (it.precioFuente === "costo" ? "costo ficha" : "");
+    var normal = it.precioNormal != null ? it.precioNormal : it.compra;
+    if (!(Number(it.descuentoPct) > 0)) {
+      return '<input class="mcoc-in q" data-pc="' + e(it.sku) + '" data-orig="' + e(it.compra) + '" type="text" inputmode="decimal" value="' + e(it.compra) + '" style="max-width:88px;text-align:right">' + (src ? '<div class="mccf-sub">' + src + "</div>" : "");
+    }
+    return '<div><s>' + $m(normal) + "</s></div>" +
+      '<div>' + e(it.descuentoEtiqueta || (it.descuentoPct + "% descuento")) + "</div>" +
+      '<div><b>' + $m(it.compra) + '</b></div><div class="mccf-sub">valor unitario</div>' +
+      '<input class="mcoc-in q" data-pc="' + e(it.sku) + '" data-orig="' + e(normal) + '" type="text" inputmode="decimal" value="' + e(normal) + '" title="Precio normal, sin el descuento" style="max-width:88px;text-align:right">' +
+      (src ? '<div class="mccf-sub">precio normal' + (src ? " · " + src : "") + "</div>" : '<div class="mccf-sub">precio normal</div>');
+  }
   function calcHtml() {
     var c = K.c; if (!c) return K.prov ? '<p class="mccf-sub">Calculando…</p>' : '<p class="note">Elige el proveedor y el periodo.</p>';
     var fact = c.fact || [];
+    var hayDesc = fact.some(function (it) { return Number(it.descuentoPct) > 0; });
     var tf = fact.map(function (it) {
-      var src = it.precioFuente === "manual" ? "editado" : it.ocNumero ? e(it.ocNumero) : (it.precioFuente === "costo" ? "costo ficha" : "");
       // DEV-88 / DEV-102: rojo = se cobraría más que recibido − ya cobrado, o faltan unidades Migo del producto en el periodo (±3 días).
       var ct = it.control || null, rojo = !!(ct && ct.rojo), aviso = ct && !ct.rojo && ct.historialOk === false;
       var marca = ct && (rojo || aviso) ? '<div class="mccf-sub" style="color:' + (rojo ? "#c0392b" : "#9a6a00") + ';font-weight:700">' + (ct.bloquea ? "⛔ " : rojo ? "🔴 " : "⚠️ ") + e(ct.motivo) + "</div>" : "";
       var migoTxt = ct && ct.migo != null ? '<div class="mccf-sub">Migo: ' + e(ct.migo) + " unidad(es)" + (ct.facturasMigo && ct.facturasMigo.length ? " (" + e(ct.facturasMigo.join(", ")) + ")" : "") + "</div>" : "";
-      return "<tr" + (rojo ? ' style="background:#fdecea"' : "") + "><td>" + e(it.sku) + "</td><td>" + e(it.nombre) + marca + '</td><td class="num"' + (rojo ? ' style="color:#c0392b;font-weight:700"' : "") + ">" + e(it.vendido) + migoTxt + '</td><td class="num">' + e(it.consumido || 0) + '</td><td class="num"><input class="mcoc-in q" data-pc="' + e(it.sku) + '" data-orig="' + e(it.compra) + '" type="text" inputmode="decimal" value="' + e(it.compra) + '" style="max-width:88px;text-align:right"' + (it.compra ? "" : "") + ">" + (src ? '<div class="mccf-sub">' + src + "</div>" : "") + '</td><td class="num">' + $m(it.subtotal) + "</td></tr>";
+      return "<tr" + (rojo ? ' style="background:#fdecea"' : "") + "><td>" + e(it.sku) + "</td><td>" + e(it.nombre) + marca + '</td><td class="num"' + (rojo ? ' style="color:#c0392b;font-weight:700"' : "") + ">" + e(it.vendido) + migoTxt + '</td><td class="num">' + e(it.consumido || 0) + '</td><td class="num">' + precioCelda(it) + '</td><td class="num">' + $m(it.subtotal) + "</td></tr>";
     }).join("") || '<tr><td colspan="6" class="mccf-sub">Sin ventas de productos en consignación en este periodo</td></tr>';
     var stk = {}; (c.stock || []).forEach(function (s) { stk[s.producto_id] = s; });
     var rq = c.restock && c.restock.lineas ? c.restock.lineas.reduce(function (a, l) { a[l.producto_id] = l.cantidad; return a; }, {}) : null;
@@ -57,8 +83,8 @@
       return "<tr><td>" + e(it.sku) + "</td><td>" + e(it.nombre) + '</td><td class="num">' + e(en) + (det.length ? '<div class="mccf-sub">' + det.join(" · ") + "</div>" : "") + '</td><td class="num">' + e(Number(it.vendido || 0) + Number(it.consumido || 0)) + '</td><td class="num">' + e(it.sugerido || 0) + '</td><td class="num"><input class="mcoc-in q" data-rq="' + e(it.producto_id) + '" type="text" inputmode="decimal" value="' + e(v) + '"></td></tr>';
     }).join("");
     var restAb = !c.restock || c.restock.estado === "abierta";
-    return '<div class="mccf-card"><div class="mcoc-top"><div><b>1 · Vendido en consignación</b><div class="mccf-sub">' + e(c.proveedor.nombre) + " · " + e(c.label) + " (" + e(f(c.desde)) + " → " + e(f(c.hasta)) + ')</div></div><div class="mcoc-pills">' + (c.oc ? '<a class="btn ghost small" href="#/m/compras/oc/' + encodeURIComponent(c.oc.id) + '">' + e(c.oc.numero) + " →</a>" : "") + "</div></div>" +
-      '<div class="sheet-scroll" style="margin-top:8px"><table class="mcoc-t"><thead><tr><th>SKU</th><th>Producto</th><th class="num">Vendido</th><th class="num" title="📦 Abrir producto o pasado a cabina: se paga a costo como vendido">Consumo interno</th><th class="num">Precio compra</th><th class="num">Subtotal</th></tr></thead><tbody>' + tf + "</tbody></table></div>" + consumosHtml(c) +
+    return descHtml(c) + '<div class="mccf-card"><div class="mcoc-top"><div><b>1 · Vendido en consignación</b><div class="mccf-sub">' + e(c.proveedor.nombre) + " · " + e(c.label) + " (" + e(f(c.desde)) + " → " + e(f(c.hasta)) + ")" + (hayDesc && c.descuento ? " · " + e(c.descuento.etiqueta || (c.descuento.porcentaje + "% descuento")) : "") + '</div></div><div class="mcoc-pills">' + (c.oc ? '<a class="btn ghost small" href="#/m/compras/oc/' + encodeURIComponent(c.oc.id) + '">' + e(c.oc.numero) + " →</a>" : "") + "</div></div>" +
+      '<div class="sheet-scroll" style="margin-top:8px"><table class="mcoc-t"><thead><tr><th>SKU</th><th>Producto</th><th class="num">Vendido</th><th class="num" title="📦 Abrir producto o pasado a cabina: se paga a costo como vendido">Consumo interno</th><th class="num">' + (hayDesc ? "Precio" : "Precio compra") + '</th><th class="num">' + (hayDesc ? "Valor" : "Subtotal") + '</th></tr></thead><tbody>' + tf + "</tbody></table></div>" + consumosHtml(c) +
       '<div class="mcoc-foot"><dl class="mcoc-tot"><dt>Subtotal</dt><dd>' + $m(c.totales.subtotal) + "</dd><dt>IVA</dt><dd>" + $m(c.totales.iva) + '</dd><dt class="big">Total</dt><dd class="big">' + $m(c.totales.total) + "</dd></dl></div>" +
       (c.control && c.control.error ? '<p class="err" style="margin-top:8px">⛔ ' + e(c.control.error) + ". Revisa los tickets de esas líneas antes de crear la OC.</p>" : "") + (c.control && c.control.rojas && !c.control.error ? '<p class="mccf-sub" style="color:#c0392b;margin-top:8px">🔴 ' + e(c.control.rojas) + " línea(s) en rojo: revisa contra Migo antes de pagar.</p>" : "") +
       '<div class="mcoc-acts">' + (c.oc ? '<span class="mccf-sub">OC del periodo: ' + e(c.oc.numero) + "</span>" : c.ocLegacy ? '<span class="mccf-sub">Ya enviada: ' + e(c.ocLegacy.numero) + (c.ocLegacy.fecha ? " · " + e(c.ocLegacy.fecha) : "") + " · " + $m(c.ocLegacy.total) + "</span>" : '<button class="btn small" type="button" id="cn-oc"' + (fact.length && !(c.control && c.control.error) ? "" : " disabled") + ">Crear OC de consignación</button>") + ' <button class="btn ghost small" type="button" id="cn-psave">Guardar precios de consignación</button></div></div>' +
@@ -192,9 +218,13 @@
     var P = c.proveedor;
     var info = [["Proveedor", P.nombre], ["RUC", P.ruc || ""], ["Email", P.email || ""], ["Teléfono", P.telefono || ""], ["Periodo", c.label], ["Del", f(c.desde) + " al " + f(c.hasta)]];
     var nombres = {}; (c.items || []).forEach(function (it) { nombres[it.producto_id] = it; });
+    var hayDesc = (c.fact || []).some(function (it) { return Number(it.descuentoPct) > 0 && it.precioNormal != null; });
     var p1 = oc ? window.MCCompras._specOc(oc).paginas[0] : {
       titulo: "Orden de compra", numero: "(sin crear)", info: info,
-      tabla: { cols: [{ t: "#", w: 0.4 }, { t: "SKU", w: 1.1 }, { t: "Producto", w: 3.4 }, { t: "Cant.", w: 0.8, al: "r" }, { t: "Precio", w: 1, al: "r" }, { t: "Subtotal", w: 1.1, al: "r" }], filas: (c.fact || []).map(function (it, i) { return [i + 1, it.sku, it.nombre, Number(it.vendido || 0) + Number(it.consumido || 0), $m(it.compra), $m(it.subtotal)]; }) },
+      tabla: hayDesc
+        ? { cols: [{ t: "#", w: 0.35 }, { t: "SKU", w: 0.9 }, { t: "Producto", w: 2.4 }, { t: "Cant.", w: 0.65, al: "r" }, { t: "Precio", w: 0.95, al: "r" }, { t: "Descuento", w: 1.15 }, { t: "Valor unitario", w: 1.15, al: "r" }, { t: "Valor", w: 0.95, al: "r" }],
+          filas: (c.fact || []).map(function (it, i) { return [i + 1, it.sku, it.nombre, Number(it.vendido || 0) + Number(it.consumido || 0), { v: $m(it.precioNormal), strike: true }, it.descuentoEtiqueta || (it.descuentoPct + "% descuento"), $m(it.compra), $m(it.subtotal)]; }) }
+        : { cols: [{ t: "#", w: 0.4 }, { t: "SKU", w: 1.1 }, { t: "Producto", w: 3.4 }, { t: "Cant.", w: 0.8, al: "r" }, { t: "Precio", w: 1, al: "r" }, { t: "Subtotal", w: 1.1, al: "r" }], filas: (c.fact || []).map(function (it, i) { return [i + 1, it.sku, it.nombre, Number(it.vendido || 0) + Number(it.consumido || 0), $m(it.compra), $m(it.subtotal)]; }) },
       totales: [["Subtotal", c.totales.subtotal], ["IVA", c.totales.iva], ["Total", c.totales.total, true]],
     };
     p1.aviso = "Vendido en consignación — periodo " + c.label + " (" + f(c.desde) + " al " + f(c.hasta) + "). Factúrese lo vendido en el periodo.";
@@ -214,6 +244,15 @@
     var bo = main.querySelector("#cn-oc"); if (bo) bo.onclick = async function () {
       var p = per(); if (!confirm("¿Crear la OC de consignación de " + c.label + " por " + $m(c.totales.total) + "?")) return; bo.disabled = true;
       try { var r = await A("cns_crear_oc", { proveedor_id: K.prov, anio: p.anio, mes: p.mes, quincena: p.quincena }); toast2(r.numero + " creada"); await calcular(main); } catch (x) { bo.disabled = false; toast2(x.message || x, true); }
+    };
+    var bd = main.querySelector("#cn-desc-save"); if (bd) bd.onclick = async function () {
+      var pct = num(main.querySelector("#cn-desc-pct").value), desde = main.querySelector("#cn-desc-desde").value, hasta = main.querySelector("#cn-desc-hasta").value;
+      if (!(pct > 0)) { toast2("Escribe el porcentaje de descuento", true); return; }
+      bd.disabled = true;
+      try {
+        await A("cns_descuento_guardar", { proveedor_id: K.prov, id: main.querySelector("#cn-desc-id").value, porcentaje: pct, desde: desde, hasta: hasta });
+        toast2("Descuento guardado"); await calcular(main);
+      } catch (x) { bd.disabled = false; toast2(x.message || x, true); }
     };
     var bps = main.querySelector("#cn-psave"); if (bps) bps.onclick = async function () {
       var L = [];
