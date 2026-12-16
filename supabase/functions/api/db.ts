@@ -1,3 +1,36 @@
+
+/* DEV-103 (Comisiones «El servidor está ocupado», 15/12/2026): cada lectura de la memoria del pedido devolvía
+   structuredClone(filas). Con tablas grandes (tickets ≈ 2 400 filas × ~110 columnas) eso era ~20 % del CPU de la precarga
+   (bootstrap), y el worker de Supabase se apaga al pasar 2 s de CPU acumulados («CPU Time exceeded», respuesta 546).
+   copiaFilas hace la MISMA copia profunda (objetos, arreglos y escalares de JSON; Date aparte) con menos CPU. Cada lector
+   sigue recibiendo su propia copia: tk_historial, por ejemplo, escribe «comprobante» en las filas que recibe. */
+function copiaValor(v: any): any {
+  if (v === null || typeof v !== "object") return v;
+  if (Array.isArray(v)) {
+    const a = new Array(v.length);
+    for (let i = 0; i < v.length; i++) a[i] = copiaValor(v[i]);
+    return a;
+  }
+  if (v instanceof Date) return new Date(v.getTime());
+  const proto = Object.getPrototypeOf(v);
+  if (proto !== Object.prototype && proto !== null) return structuredClone(v);
+  const o: any = {};
+  for (const k in v) o[k] = copiaValor(v[k]);
+  return o;
+}
+export function copiaFilas<T>(rows: T[]): T[] {
+  const out = new Array(rows.length);
+  for (let i = 0; i < rows.length; i++) {
+    const x: any = rows[i];
+    if (x === null || typeof x !== "object" || Array.isArray(x)) { out[i] = copiaValor(x); continue; }
+    const proto = Object.getPrototypeOf(x);
+    if (proto !== Object.prototype && proto !== null) { out[i] = structuredClone(x); continue; }
+    const o: any = {};
+    for (const k in x) o[k] = copiaValor(x[k]);
+    out[i] = o;
+  }
+  return out;
+}
 import type { Row } from "./domain.ts";
 import { type Consulta, type Resultado, urlConsulta } from "./query.ts";
 import { armarLote, ColumnaInexistente, cubrir, servir, type Lote, type LoteDef, type RangoRed } from "./lote.ts";
@@ -229,7 +262,7 @@ export class SupabaseDb implements Db {
       pr.catch(() => { this.memo?.delete(table); });
     }
     const rows = await pr;
-    return structuredClone(rows);
+    return copiaFilas(rows);
   }
   /* DEV-99 (Emilia 12/12/2026, «la app es lenta»): antes las páginas de 1000 filas se pedían UNA DETRÁS DE OTRA (asistencia_marcajes
      = 9 viajes seguidos, app_archivos = 36). Ahora la primera página trae el total (count=exact) y el resto se pide EN PARALELO. */
@@ -297,7 +330,7 @@ export class SupabaseDb implements Db {
       pr.catch(() => { if (this.memoQ?.get(k) === pr) this.memoQ.delete(k); });
     }
     const r = await pr;
-    return { rows: structuredClone(r.rows), total: r.total };
+    return { rows: copiaFilas(r.rows), total: r.total };
   }
   private async consultarRed(table: string, q: Consulta): Promise<Resultado> {
     // Sin límite: PostgREST corta en 1000 filas (max-rows), así que se pide por bloques hasta el final.

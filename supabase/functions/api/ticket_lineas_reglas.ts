@@ -55,16 +55,44 @@ export function armarLineasMigo(L: Row[]): LineaMigo[] {
  * (por fac_7 o por cruce estricto clienta + fecha + total) manda sobre las líneas cuando su total cuadra con lo cobrado (±$1).
  * Solo usa beta_migo_facturas_vivo (con líneas). Devuelve el total de las líneas de la factura o null.
  */
+
+/* DEV-103: totalFacturaMigoTicket recorría TODAS las facturas Migo por cada ticket y recalculaba los dígitos de cada número de
+   factura en cada comparación (≈15 % del CPU de la precarga). Se guardan los dígitos por número y un índice por los últimos 9
+   dígitos (débil, por arreglo de facturas del pedido). Devuelve EXACTAMENTE la misma factura que Array.find: la primera que cumple. */
+const DIGS = new Map<string, string>();
+function digsCacheado(f: unknown): string {
+  const k = s(f);
+  let v = DIGS.get(k);
+  if (v === undefined) { v = k.replace(/\D/g, ""); if (DIGS.size > 20000) DIGS.clear(); DIGS.set(k, v); }
+  return v;
+}
+const INDICE_FAC = new WeakMap<Row[], Map<string, Row[]>>();
+function buscarFactura(facturas: Row[], dig: string, pad: string): Row | undefined {
+  let idx = INDICE_FAC.get(facturas);
+  if (!idx) {
+    idx = new Map();
+    for (const x of facturas) {
+      const d9 = digsCacheado(x.factura).slice(-9);
+      const l = idx.get(d9);
+      if (l) l.push(x); else idx.set(d9, [x]);
+    }
+    INDICE_FAC.set(facturas, idx);
+  }
+  const cand = idx.get(pad);
+  if (!cand) return undefined;
+  for (const x of cand) if (digsCacheado(x.factura).replace(/^0+/, "").endsWith(dig)) return x;
+  return undefined;
+}
 export function totalFacturaMigoTicket(r: Row, facturas: Row[] | undefined): number | null {
   if (!facturas || !facturas.length) return null;
   const cobrado = n(r.estimado);
   const lineasDe = (f: Row): LineaMigo[] => Array.isArray(f.lineas) && (f.lineas as Row[]).length ? armarLineasMigo(f.lineas as Row[]) : [];
-  const digs = (f: unknown) => s(f).replace(/\D/g, "");
+  const digs = digsCacheado;
   const porFac = (fac: string): LineaMigo[] | null => {
     const dig = s(fac).replace(/\.0+$/, "").replace(/\D/g, "").replace(/^0+/, "");
     if (!dig) return null;
     const pad = dig.padStart(9, "0");
-    const f = facturas.find((x) => digs(x.factura).replace(/^0+/, "").endsWith(dig) && digs(x.factura).slice(-9) === pad);
+    const f = buscarFactura(facturas, dig, pad);
     const L = f ? lineasDe(f) : [];
     return L.length ? L : null;
   };
@@ -72,7 +100,7 @@ export function totalFacturaMigoTicket(r: Row, facturas: Row[] | undefined): num
   let totalFac = 0;
   const fac = s(r.fac_7);
   if (b(r.fac) || fac) {
-    const f = facturas.find((x) => { const dig = s(fac).replace(/\.0+$/, "").replace(/\D/g, "").replace(/^0+/, ""); return !!dig && digs(x.factura).replace(/^0+/, "").endsWith(dig) && digs(x.factura).slice(-9) === dig.padStart(9, "0"); });
+    const f = (() => { const dig = s(fac).replace(/\.0+$/, "").replace(/\D/g, "").replace(/^0+/, ""); return dig ? buscarFactura(facturas, dig, dig.padStart(9, "0")) : undefined; })();
     L = porFac(fac);
     if (L && f) totalFac = n(f.total);
   }

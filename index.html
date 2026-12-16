@@ -2654,6 +2654,16 @@ async function apiRed(accion, body = {}) {
     return { error: "No hay conexión con la función api. Inténtalo de nuevo; tu sesión se conserva.", red: true, transitorio: true };
   }
   if (tmo) clearTimeout(tmo);
+  // DEV-103 (Comisiones «El servidor está ocupado», 15/12/2026): un 546 (el worker se apagó por pasar 2 s de CPU) o un 5xx
+  // pasajero en una LECTURA se reintenta solo, hasta 3 veces con pausa creciente. Las escrituras nunca se reintentan aquí.
+  const esEscrituraRe = (typeof STOCK_MUEVE !== "undefined" && STOCK_MUEVE.has(String(accion))) || (!sunsuEsLectura(accion) && API_ESCRIBE.test(String(accion)));
+  if (res && res.status >= 500 && !esEscrituraRe && sunsuEsLectura(accion) && !(body && body._sinReintento)) {
+    const intento = Number(body && body._reintento) || 0;
+    if (intento < 3) {
+      await new Promise((r) => setTimeout(r, [900, 2200, 4500][intento]));
+      return apiRed(accion, { ...body, _reintento: intento + 1 });
+    }
+  }
   let data;
   try { data = await res.json(); } catch {
     const trans = !res || !res.ok || res.status >= 500;
@@ -2711,6 +2721,7 @@ const CACHE_PREFIJOS = ["sunsu.swr.", "sunsu.rc."];
 const rcMem = new Map();
 function sunsuCacheLimpiar() {
   rcMem.clear();
+  try { comUltimo.clear(); } catch {}
   try {
     const ks = [];
     for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && CACHE_PREFIJOS.some((p) => k.indexOf(p) === 0)) ks.push(k); }
@@ -5948,15 +5959,53 @@ async function renderConfiguracion() {
       <div class="list" id="cfg-tramo">${tramos}</div>${ix && ix.edita() ? ix.mas("com_tramo") : ""}</div>
     ${htmlCfgWhatsApp()}</div>`;
 }
+/* DEV-103: Comisiones nunca queda en una pantalla de error por un servidor ocupado. Si no hay dato guardado y el servidor
+   sigue ocupado tras los reintentos, se muestra un aviso pequeño y se vuelve a pedir sola (cada 5 s) hasta que llegue. */
+const comUltimo = new Map(); // por cuenta + ciclo + persona; SOLO memoria (las comisiones nunca se guardan en el teléfono)
+function comClaveUi(ciclo, persona) { return cuentaCache() + "|" + (ciclo || "") + "|" + (persona || ""); }
+let comReintentoT = 0;
+function comAvisoOcupado() {
+  return `<p class="note com-ocupado" role="status">El servidor está ocupado un momento; se vuelve a intentar solo.</p>`;
+}
+function comReintentarLuego(ciclo, persona) {
+  if (comReintentoT) return;
+  comReintentoT = setTimeout(async () => {
+    comReintentoT = 0;
+    const box = document.getElementById("com-tabla");
+    if (!box) return;
+    try {
+      const data = await api("getComisionesTabla", persona ? { persona, desde: ciclo, hasta: ciclo } : { desde: ciclo, hasta: ciclo });
+      if (!document.getElementById("com-tabla")) return;
+      if (data && !data.error) {
+        comUltimo.set(comClaveUi(ciclo, persona), data);
+        window._com = data;
+        document.querySelectorAll(".com-ocupado").forEach((n) => n.remove());
+        if (!persona) { await draw(); return; }
+        pintarCom();
+        return;
+      }
+    } catch {}
+    comReintentarLuego(ciclo, persona);
+  }, 5000);
+}
 async function renderComisiones() {
   const ciclos = opcionesCiclo();
   const desde = ciclos[0];
-  const data = await api("getComisionesTabla", { desde, hasta: desde });
+  let data = await api("getComisionesTabla", { desde, hasta: desde });
+  let avisoOcupado = "";
+  if (data.error && data.transitorio) {
+    const prev = comUltimo.get(comClaveUi(desde, ""));
+    comReintentarLuego(desde, "");
+    if (!prev) return comAvisoOcupado() + `<div id="com-tabla"></div>`;
+    data = prev;
+    avisoOcupado = comAvisoOcupado();
+  }
   if (data.error) return fail(data);
   window._com = data;
+  if (!avisoOcupado) comUltimo.set(comClaveUi(desde, ""), data);
   const opts = `<option value="Todas">Todas</option>` + (data.personas || []).map((n) => `<option value="${esc(n)}" ${n === data.persona ? "selected" : ""}>${esc(n)}</option>`).join("");
   const cicloOpts = ciclos.map((c, i) => `<option value="${esc(c)}">${esc(c)} → ${esc(cicloFinUi(c))}${i === 0 ? " · vigente" : ""}</option>`).join("");
-  return `<div class="ss-bar tools com-bar">
+  return avisoOcupado + `<div class="ss-bar tools com-bar">
       ${state.admin ? `<label class="com-lab">Persona <select id="com-persona" onchange="cargarComisiones()">${opts}</select></label>` : `<strong class="com-quien">${esc(data.persona || "")}</strong>`}
       <label class="com-lab">Ciclo <select id="com-ciclo" onchange="cargarComisiones()">${cicloOpts}</select></label>
       <button class="btn small" type="button" id="com-ver" onclick="cargarComisiones()">Ver</button>
@@ -8413,14 +8462,23 @@ async function cargarComisiones() {
   const box = document.getElementById("com-tabla");
   const persona = (document.getElementById("com-persona") || {}).value || "";
   const ciclo = (document.getElementById("com-ciclo") || {}).value || "";
-  if (box) box.innerHTML = '<div class="loading"><div class="spinner"></div></div>';
+  // DEV-103: sin spinner; se deja lo que se ve hasta que llegue lo nuevo.
   try {
     const data = await api("getComisionesTabla", { persona, desde: ciclo, hasta: ciclo });
     if (data.error) {
+      if (data.transitorio) {
+        const prev = comUltimo.get(comClaveUi(ciclo, persona));
+        if (prev) { window._com = prev; pintarCom(); }
+        if (box && !document.querySelector(".com-ocupado")) box.insertAdjacentHTML("beforebegin", comAvisoOcupado());
+        comReintentarLuego(ciclo, persona);
+        return;
+      }
       if (box) box.innerHTML = '<p class="err">' + esc(data.error) + "</p>";
       if (typeof toast === "function") toast(data.error);
       return;
     }
+    comUltimo.set(comClaveUi(ciclo, persona), data);
+    document.querySelectorAll(".com-ocupado").forEach((n) => n.remove());
     window._com = data;
     pintarCom();
   } catch (e) {
@@ -9690,7 +9748,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-15-DEV100-LEYENDA"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-15-DEV103-COMISIONES"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
