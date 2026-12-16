@@ -16,6 +16,11 @@
   function $m(v) { return "$" + (Math.round((Number(v) || 0) * 100) / 100).toFixed(2); }
   // jsPDF con helvetica solo dibuja WinAnsi: «→» y otros símbolos descuadran el texto.
   function txt(v) { return String(v == null ? "" : v).replace(/→/g, "–").replace(/[✓✔]/g, "OK").replace(/[^\x00-\xFF–—‘’“”•…€]/g, ""); }
+  // Celda de texto, o { v, strike:true } para tachar el precio normal.
+  function celda(v) {
+    if (v && typeof v === "object") return { t: txt(v.v != null ? v.v : v.t), strike: !!v.strike };
+    return { t: txt(v), strike: false };
+  }
 
   function pagina(doc, pg, lg, W, H) {
     var m = 40, y = 28;
@@ -74,12 +79,26 @@
       cab();
       doc.setFont("helvetica", "normal"); doc.setFontSize(9);
       (T.filas || []).forEach(function (f, k) {
-        var partes = f.map(function (v, i) { return T.cols[i].al === "r" ? [txt(v)] : doc.splitTextToSize(txt(v), xs[i + 1] - xs[i] - 12); });
-        var alto = Math.max.apply(null, partes.map(function (p) { return p.length; })) * 11 + 9;
+        var partes = f.map(function (v, i) {
+          var c = celda(v);
+          var lines = T.cols[i].al === "r" ? [c.t] : doc.splitTextToSize(c.t, xs[i + 1] - xs[i] - 12);
+          return { lines: lines, strike: c.strike && !!c.t };
+        });
+        var alto = Math.max.apply(null, partes.map(function (p) { return p.lines.length; })) * 11 + 9;
         if (y + alto > H - 60) { y = nueva(); cab(); doc.setFont("helvetica", "normal"); doc.setFontSize(9); }
         if (k % 2) { doc.setFillColor(ZEBRA[0], ZEBRA[1], ZEBRA[2]); doc.rect(m, y, ancho, alto, "F"); }
         doc.setTextColor(TXT[0], TXT[1], TXT[2]);
-        partes.forEach(function (p, i) { var r = T.cols[i].al === "r"; doc.text(p, r ? xs[i + 1] - 6 : xs[i] + 6, y + 13, { align: r ? "right" : "left" }); });
+        partes.forEach(function (p, i) {
+          var r = T.cols[i].al === "r";
+          var x = r ? xs[i + 1] - 6 : xs[i] + 6;
+          doc.text(p.lines, x, y + 13, { align: r ? "right" : "left" });
+          if (p.strike) {
+            var w = doc.getTextWidth(p.lines[0] || "");
+            var x1 = r ? x - w : x;
+            doc.setDrawColor(TXT[0], TXT[1], TXT[2]); doc.setLineWidth(0.7);
+            doc.line(x1, y + 10, x1 + w, y + 10);
+          }
+        });
         y += alto;
       });
       if (!(T.filas || []).length) { doc.setTextColor(GRIS[0], GRIS[1], GRIS[2]); doc.text(txt(T.vacio || "Sin líneas"), m + 6, y + 14); y += 22; }

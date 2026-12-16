@@ -402,6 +402,16 @@ export async function vistaOc(
     out.desde = s(snap.desde);
     out.hasta = s(snap.hasta);
     out.numero_prov = s(snap.numero_prov);
+    const desc = snap.descuento && typeof snap.descuento === "object" ? snap.descuento as Row : null;
+    const normales = snap.preciosNormales && typeof snap.preciosNormales === "object" ? snap.preciosNormales as Row : null;
+    if (desc && n(desc.porcentaje) > 0 && normales) {
+      const etiqueta = s(desc.etiqueta) || `${n(desc.porcentaje)}% descuento`;
+      out.descuento = { porcentaje: n(desc.porcentaje), desde: s(desc.desde), hasta: s(desc.hasta), etiqueta };
+      out.lineas = ((out.lineas || []) as Row[]).map((l) => {
+        const normal = n(normales[skuCode(s(l.sku))]);
+        return normal > 0 ? { ...l, precioNormal: normal, descuentoPct: n(desc.porcentaje), descuentoEtiqueta: etiqueta } : l;
+      });
+    }
     out.pagos = ps.map((p) => ({
       id: p.id, monto: n(p.monto), fecha: s(p.fecha), nota: s(p.nota), archivo_nombre: s(p.archivo_nombre),
     }));
