@@ -15269,7 +15269,7 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
     var bg=_fondoA4Sunsu(fondo||null);
     var pintar=function(){ if(bg) doc.addImage(bg,'JPEG',0,0,W,H); };
     pintar();
-    var y=150;
+    var y=108;
     doc.setTextColor(NAVY); doc.setFont('helvetica','bold'); doc.setFontSize(19);
     doc.text('ORDEN DE PEDIDO',W/2,y,{align:'center'}); y+=17;
     doc.setFontSize(9.5); doc.setFont('helvetica','normal'); doc.setTextColor(TXT);
@@ -15279,7 +15279,7 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
       if(!v) return;
       doc.setFont('helvetica','bold'); doc.setTextColor(NAVY); doc.text(l,xI,y);
       doc.setFont('helvetica',dest?'bold':'normal'); doc.setTextColor(dest?GOLD:TXT);
-      doc.text(v.toString(),xI+118,y); y+=14;
+      doc.text(v.toString(),xI+118,y); y+=12;
     };
     fila('# ORDEN:',numOrden,true);
     fila('FECHA:',fecha);
@@ -15292,46 +15292,46 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
     y+=6;
     var salto=function(need){ if(y+need>H-70){doc.addPage();pintar();y=140;} };
     var barra=function(titulo){
-      salto(40);
+      salto(36);
       doc.setFillColor(61,90,122);
-      doc.roundedRect(xI,y,ANCHO,20,4,4,'F');
-      doc.setTextColor('#FFFFFF'); doc.setFont('helvetica','bold'); doc.setFontSize(9.5);
-      doc.text(titulo,xI+8,y+13.5); y+=20;
+      doc.roundedRect(xI,y,ANCHO,16,3,3,'F');
+      doc.setTextColor('#FFFFFF'); doc.setFont('helvetica','bold'); doc.setFontSize(9);
+      doc.text(titulo,xI+8,y+11.5); y+=16;
     };
     var cabTabla=function(cLbl, conPrecios){
       doc.setFillColor(238,234,222);
-      doc.rect(xI,y,ANCHO,15,'F');
-      doc.setTextColor(NAVY); doc.setFont('helvetica','bold'); doc.setFontSize(7.8);
-      doc.text('SKU',xI+6,y+10.5); doc.text('PRODUCTO',xI+62,y+10.5);
+      doc.rect(xI,y,ANCHO,13,'F');
+      doc.setTextColor(NAVY); doc.setFont('helvetica','bold'); doc.setFontSize(7.4);
+      doc.text('SKU',xI+6,y+9.5); doc.text('PRODUCTO',xI+62,y+9.5);
       if(conPrecios){
-        doc.text(cLbl,xI+340,y+10.5,{align:'right'});
-        doc.text('P. COMPRA',xI+412,y+10.5,{align:'right'});
-        doc.text('TOTAL',xD-6,y+10.5,{align:'right'});
+        doc.text(cLbl,xI+340,y+9.5,{align:'right'});
+        doc.text('P. COMPRA',xI+412,y+9.5,{align:'right'});
+        doc.text('TOTAL',xD-6,y+9.5,{align:'right'});
       } else {
-        doc.text(cLbl,xD-6,y+10.5,{align:'right'});
+        doc.text(cLbl,xD-6,y+9.5,{align:'right'});
       }
-      y+=15;
+      y+=13;
     };
     var tabla=function(lista, campoCant, cLbl, conPrecios){
       cabTabla(cLbl, conPrecios);
       doc.setFontSize(8);
       var tot=0;
       lista.forEach(function(it,i){
-        salto(16);
-        if(i%2===1){doc.setFillColor(246,243,234);doc.rect(xI,y,ANCHO,14,'F');}
-        else{doc.setFillColor(255,255,255);doc.rect(xI,y,ANCHO,14,'F');}
+        salto(13);
+        if(i%2===1){doc.setFillColor(246,243,234);doc.rect(xI,y,ANCHO,11,'F');}
+        else{doc.setFillColor(255,255,255);doc.rect(xI,y,ANCHO,11,'F');}
         var cant=it[campoCant]||0, sub=cant*(it.compra||0); tot+=sub;
         doc.setFont('helvetica','normal'); doc.setTextColor(TXT);
-        doc.text(it.sku.replace('SUNSU-',''),xI+6,y+10);
-        doc.text(_pdfRecorta(doc, it.nombre, (conPrecios? (xI+340-26) : (xI+ANCHO-34)) - (xI+62)),xI+62,y+10);
+        doc.text(it.sku.replace('SUNSU-',''),xI+6,y+8.5);
+        doc.text(_pdfRecorta(doc, it.nombre, (conPrecios? (xI+340-26) : (xI+ANCHO-34)) - (xI+62)),xI+62,y+8.5);
         doc.setFont('helvetica','bold'); doc.setTextColor(NAVY);
-        doc.text(String(cant),(conPrecios?xI+340:xD-6),y+10,{align:'right'});
+        doc.text(String(cant),(conPrecios?xI+340:xD-6),y+8.5,{align:'right'});
         if(conPrecios){
           doc.setFont('helvetica','normal'); doc.setTextColor(TXT);
-          doc.text('$'+(it.compra||0).toFixed(2),xI+412,y+10,{align:'right'});
-          doc.text('$'+sub.toFixed(2),xD-6,y+10,{align:'right'});
+          doc.text('$'+(it.compra||0).toFixed(2),xI+412,y+8.5,{align:'right'});
+          doc.text('$'+sub.toFixed(2),xD-6,y+8.5,{align:'right'});
         }
-        y+=14;
+        y+=11;
       });
       return tot;
     };
@@ -15348,14 +15348,18 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
       doc.setFillColor(238,234,222);
       doc.rect(xI,y,ANCHO,15,'F');
       doc.setTextColor(NAVY); doc.setFont('helvetica','bold'); doc.setFontSize(hayDesc?6.4:7.2);
+      // Con descuento el nombre usa el ancho que sobre: el más largo de Allskin
+      // (Bloqueador…, 176pt a 7pt) entra entero. Si no cabe, baja a otra línea.
+      var xSku=xI+3, xNom=xI+34, xValor=xD-2, xUnit=xValor-38, xDesc=xUnit-86, xPrecio=xDesc-8, xCant=xPrecio-34;
+      var nomW=xCant-xNom-8;
       doc.text('SKU',xI+4,y+10.5);
-      doc.text('PRODUCTO',xI+(hayDesc?38:52),y+10.5);
+      doc.text('PRODUCTO',hayDesc?xNom:(xI+52),y+10.5);
       if(hayDesc){
-        doc.text('CANT.',xI+176,y+10.5,{align:'right'});
-        doc.text('PRECIO',xI+228,y+10.5,{align:'right'});
-        doc.text('DESCUENTO',xI+234,y+10.5);
-        doc.text('P. UNIT.',xI+400,y+10.5,{align:'right'});
-        doc.text('VALOR',xD-4,y+10.5,{align:'right'});
+        doc.text('CANT.',xCant,y+10.5,{align:'right'});
+        doc.text('PRECIO',xPrecio,y+10.5,{align:'right'});
+        doc.text('DESCUENTO',xDesc,y+10.5);
+        doc.text('P. UNIT.',xUnit,y+10.5,{align:'right'});
+        doc.text('VALOR',xValor,y+10.5,{align:'right'});
       } else {
         doc.text('CANT.',xI+242,y+10.5,{align:'right'});
         doc.text('P. UNIT.',xI+300,y+10.5,{align:'right'});
@@ -15363,37 +15367,48 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
         doc.text(IVA_PCT>0?'IVA 15%':'Sin IVA',xI+422,y+10.5,{align:'right'});
         doc.text('TOTAL',xD-6,y+10.5,{align:'right'});
       }
-      y+=15;
-      doc.setFontSize(hayDesc?6.6:7.4);
+      y+=13;
+      doc.setFontSize(hayDesc?7:7.4);
       var sumSub=0, sumIva=0, sumTot=0;
       fact.forEach(function(it,i){
-        salto(16);
-        if(i%2===1){doc.setFillColor(246,243,234);}else{doc.setFillColor(255,255,255);}
-        doc.rect(xI,y,ANCHO,13,'F');
         var pu=it.compra||0, sub=(it.vendido||0)*pu, iva=sub*IVA_PCT, tot=sub+iva;
         sumSub+=sub; sumIva+=iva; sumTot+=tot;
-        doc.setFont('helvetica','normal'); doc.setTextColor(TXT);
-        doc.text(String(it.sku||'').replace('SUNSU-',''),xI+4,y+9.5);
+        var nomLines=[''], altoFila=13;
+        if(hayDesc){
+          doc.setFont('helvetica','normal'); doc.setFontSize(7);
+          nomLines=doc.splitTextToSize(String(it.nombre||''), nomW);
+          if(nomLines.length>2){
+            doc.setFontSize(6.2);
+            nomLines=doc.splitTextToSize(String(it.nombre||''), nomW);
+          }
+          altoFila=Math.max(11, nomLines.length*8+3);
+        }
+        salto(altoFila+3);
+        if(i%2===1){doc.setFillColor(246,243,234);}else{doc.setFillColor(255,255,255);}
+        doc.rect(xI,y,ANCHO,altoFila,'F');
+        doc.setFont('helvetica','normal'); doc.setTextColor(TXT); doc.setFontSize(hayDesc?7:7.4);
+        doc.text(String(it.sku||'').replace('SUNSU-',''),hayDesc?xSku:xI+4,y+9.5);
         if(hayDesc){
           var pct=Number(it.descuentoPct)>0 && Number(it.precioNormal)>0;
-          doc.text(_pdfRecorta(doc, it.nombre, 108),xI+38,y+9.5);
+          var yNom=nomLines.length>1?y+8:y+9.5;
+          doc.text(nomLines,xNom,yNom);
           doc.setFont('helvetica','bold'); doc.setTextColor(NAVY);
-          doc.text(String(it.vendido),xI+176,y+9.5,{align:'right'});
+          doc.text(String(it.vendido),xCant,y+9.5,{align:'right'});
           doc.setFont('helvetica','normal');
           if(pct){
             var normal='$'+Number(it.precioNormal).toFixed(2);
             doc.setTextColor(150,150,150);
-            doc.text(normal,xI+228,y+9.5,{align:'right'});
+            doc.text(normal,xPrecio,y+9.5,{align:'right'});
             var nw=doc.getTextWidth(normal);
             doc.setDrawColor(150,150,150); doc.setLineWidth(0.45);
-            doc.line(xI+228-nw,y+7.2,xI+228,y+7.2);
+            doc.line(xPrecio-nw,y+7.2,xPrecio,y+7.2);
             doc.setTextColor(TXT);
-            doc.text(_pdfRecorta(doc, it.descuentoEtiqueta||(it.descuentoPct+'% descuento'), 78),xI+234,y+9.5);
+            doc.text(it.descuentoEtiqueta||(it.descuentoPct+'% descuento'),xDesc,y+9.5);
           }
           doc.setTextColor(TXT);
-          doc.text('$'+pu.toFixed(2),xI+400,y+9.5,{align:'right'});
+          doc.text('$'+pu.toFixed(2),xUnit,y+9.5,{align:'right'});
           doc.setFont('helvetica','bold'); doc.setTextColor(NAVY);
-          doc.text('$'+sub.toFixed(2),xD-4,y+9.5,{align:'right'});
+          doc.text('$'+sub.toFixed(2),xValor,y+9.5,{align:'right'});
         } else {
           doc.text(_pdfRecorta(doc, it.nombre, 164),xI+52,y+9.5);
           doc.setFont('helvetica','bold'); doc.setTextColor(NAVY);
@@ -15405,7 +15420,7 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
           doc.setFont('helvetica','bold');
           doc.text('$'+tot.toFixed(2),xD-6,y+9.5,{align:'right'});
         }
-        y+=13;
+        y+=altoFila;
       });
       // Sumas al pie: subtotal + IVA + total
       salto(52); y+=6;
@@ -15427,7 +15442,7 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
       subConsigPDF=sumSub;
       doc.setFontSize(7); doc.setFont('helvetica','normal'); doc.setTextColor(TXT);
       doc.text('Valor a pagar por Sunsu Spa según unidades vendidas en la quincena',xI,y+9);
-      y+=24;
+      y+=8;
     } else {
       doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(TXT);
       doc.text('Sin ventas en esta quincena',xI+6,y+13); y+=22;
@@ -15523,7 +15538,7 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
     }));
     if(restockTodo.length){
       tabla(restockTodo,'cant','CANT.',false); // restock: solo cantidades, sin precios
-      y+=14;
+      y+=6;
     } else {
       doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(TXT);
       doc.text('Sin repedido en esta orden',xI+6,y+13); y+=22;
@@ -15541,15 +15556,17 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
       tabla(stockTag,'stockCorte','STOCK',false);
       y+=4;
       doc.setFont('helvetica','normal'); doc.setFontSize(6.8); doc.setTextColor(TXT);
-      doc.text('Unidades en la bodega de venta',xI,y+6);
-      y+=16;
+      doc.text('Unidades en la bodega de venta',xI,y+4);
+      y+=8;
     } else {
       doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(TXT);
       doc.text('Sin stock registrado en esta orden',xI+6,y+13); y+=22;
     }
-    // Firmas
-    salto(70);
-    var yF=Math.min(y+45,H-55);
+    // Firmas en esta hoja si caben sobre las flores. El salto anterior pedía
+    // demasiado margen y las dejaba solas en la página siguiente.
+    var altoFirma=34, piso=H-148;
+    if(y+altoFirma>piso){ doc.addPage(); pintar(); y=140; }
+    var yF=Math.min(y+16,piso);
     doc.setDrawColor(90,110,140); doc.setLineWidth(0.8);
     doc.line(xI+20,yF,xI+190,yF); doc.line(xD-190,yF,xD-20,yF);
     doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(TXT);

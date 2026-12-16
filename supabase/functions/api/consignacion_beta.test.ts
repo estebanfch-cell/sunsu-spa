@@ -452,5 +452,9 @@ describe("PDF orden de pedido completa", () => {
     assert.match(pdf, /ORDEN DE RESTOCK — REPEDIDO/);
     assert.match(pdf, /FACTURACIÓN — VENDIDO EN /);
     assert.match(pdf, /_fondoA4Sunsu\(fondo\|\|null\)/);
+    const firmas = pdf.slice(pdf.lastIndexOf("// Firmas"), pdf.indexOf("_entregarPDF(doc, numOrden"));
+    assert.doesNotMatch(firmas, /salto\(70\)/, "las firmas no saltan de página si todavía caben");
+    assert.match(firmas, /y\+altoFirma>piso/);
+    assert.match(pdf, /splitTextToSize\(String\(it\.nombre/);
   });
 });
