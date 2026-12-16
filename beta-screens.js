@@ -15492,18 +15492,23 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
       doc.text('Sin repedido en esta orden',xI+6,y+13); y+=22;
     }
     // ── SECCIÓN 3: STOCK EN SUNSU — al CORTE de la quincena del reporte ──
+    // La sección sale siempre: sin dato guardado queda vacía, no desaparece.
+    salto(60);
+    barra('STOCK EN SUNSU');
     if(itemsStock&&itemsStock.length){
-      salto(60);
-      barra('STOCK EN SUNSU');
       var stockTag=(itemsStock||[]).map(function(it){
         var tag=(it.tipo==='SUNSU')?' · propio Sunsu':' · consignación';
-        return {sku:it.sku, nombre:(it.nombre||'').slice(0,60)+tag, stockCorte:it.stockCorte};
+        var corte=(it.stockCorte!==undefined&&it.stockCorte!==null)?it.stockCorte:((it.stock!==undefined&&it.stock!==null)?it.stock:0);
+        return {sku:it.sku, nombre:(it.nombre||'').slice(0,60)+tag, stockCorte:corte};
       });
       tabla(stockTag,'stockCorte','STOCK',false);
       y+=4;
       doc.setFont('helvetica','normal'); doc.setFontSize(6.8); doc.setTextColor(TXT);
       doc.text('Unidades en Sunsu al momento de generar la orden',xI,y+6);
       y+=16;
+    } else {
+      doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(TXT);
+      doc.text('Sin stock registrado en esta orden',xI+6,y+13); y+=22;
     }
     // Firmas
     salto(70);
