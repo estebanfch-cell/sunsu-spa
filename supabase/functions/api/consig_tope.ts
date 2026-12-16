@@ -6,7 +6,9 @@ import { esCancelado, n, productQtys, round2, s, skuCode, type Row } from "./dom
 import type { Db } from "./db.ts";
 import { normalizarLineaFactura } from "./migo_lineas.ts";
 import { exentoFaltaFactura } from "./sin_cobro.ts";
-import { quincenaDe, ymdEcConsig } from "./ventas.ts";
+import { esBodegaVenta } from "./inventario_modelo.ts";
+import { baseConteoVenta, evaluarConConteo, familiaSkuConteo, saldoDesdeConteo } from "./consig_conteo_venta.ts";
+import { fechaLiqConsig, quincenaDe, ticketDeMovConsig, ymdEcConsig } from "./ventas.ts";
 
 export const VENTANA_MIGO_DIAS = 3;
 /** Documentos de entrada al stock: la recepción y sus reversos (anulación / ajuste del mismo documento). */
@@ -346,7 +348,7 @@ export function cruceMigo(facturas: Row[], tickets: TicketCruce[], ini: string, 
 /** Carga lo necesario y evalúa las líneas [{sku, cantidad}] de una OC de consignación del periodo ini..fin. */
 export async function controlConsig(db: Db, lineas: { sku: string; cantidad: number }[], ini: string, fin: string, excluir: Set<string> = new Set()): Promise<{ lineas: Control[]; bloqueos: Control[]; rojas: Control[]; migoDatos: boolean; error?: string }> {
   const all = async (t: string) => { try { return await db.all(t); } catch { return [] as Row[]; } };
-  const [prods, movs, ordenes, ocs, ocl, migoRows, stock, tickets, links, ajustes, ajLineas] = await Promise.all([all("erp_productos"), all("erp_movimientos"), all("ordenes_compra"), all("erp_oc"), all("erp_oc_lineas"), all("beta_migo_facturas_vivo"), all("erp_stock"), all("tickets"), all("beta_cuadre_link"), all("beta_ajustes"), all("beta_ajuste_lineas")]);
+  const [prods, movs, ordenes, ocs, ocl, migoRows, stock, tickets, links, ajustes, ajLineas, conteos, conteoLineas, bodegas] = await Promise.all([all("erp_productos"), all("erp_movimientos"), all("ordenes_compra"), all("erp_oc"), all("erp_oc_lineas"), all("beta_migo_facturas_vivo"), all("erp_stock"), all("tickets"), all("beta_cuadre_link"), all("beta_ajustes"), all("beta_ajuste_lineas"), all("beta_conteos"), all("beta_conteo_lineas"), all("erp_bodegas")]);
   const porId = new Map(prods.map((p) => [s(p.id), p]));
   const porSku = new Set(prods.map((p) => skuCode(s(p.sku))));
   const alterno = new Map<string, string>();
@@ -371,19 +373,65 @@ export async function controlConsig(db: Db, lineas: { sku: string; cantidad: num
   const mg = cruceMigo(migoRows, cruce, ini, fin, canon, periodosCerradosConsig(ordenes, ocs));
   const stk = new Map<string, number>();
   for (const r of stock) { const k = skuDeProducto(s(r.producto_id)); if (k) stk.set(k, round2((stk.get(k) || 0) + n(r.cantidad))); }
+  const porRef = new Map<string, Row>();
+  for (const t of tickets) {
+    if (t.borrado_at) continue;
+    for (const r of [s(t.beta_num), s(t.so_num), t.sheet_row != null && s(t.sheet_row) ? "TK-ROW-" + s(t.sheet_row) : ""]) {
+      const k = r.trim().toUpperCase();
+      if (k && !porRef.has(k)) porRef.set(k, t);
+    }
+  }
+  const bodegasVenta = new Set<string>(["11111111-1111-4111-8111-111111111111", "66666666-6666-4666-8666-666666666666"]);
+  for (const b of bodegas) if (esBodegaVenta(b.codigo, b.tipo)) bodegasVenta.add(s(b.id));
+  const hasta = fin + "T23:59:59.999Z";
+  const bases = baseConteoVenta(conteos, conteoLineas, skuDeProducto, hasta, prods.map((p) => skuCode(s(p.sku))));
+  const fechaVenta = (m: Row) => fechaLiqConsig(m, ticketDeMovConsig(m, porRef));
+  // Unidades de tickets en blanco: ya revisadas. No se pintan en rojo por falta de factura Migo
+  // (consumo interno, pago directo, o ticket blanco con su factura). El tope de conteo sigue mandando.
+  const blancos = await (await import("./consig_ticket_blanco.ts")).ticketsEnBlanco(db, tickets);
+  const exentoBlanco = new Map<string, number>();
+  for (const t of tickets) {
+    if (t.borrado_at || esCancelado(t)) continue;
+    const fecha = ymdEcConsig(t.timestamp);
+    if (!fecha || fecha < ini || fecha > fin) continue;
+    const refs = [s(t.id), s(t.so_num), s(t.beta_num)].filter(Boolean);
+    if (!refs.some((r) => blancos.has(r))) continue;
+    for (const pr of productQtys(t)) {
+      const sku = canon(skuCode(pr.sku));
+      if (!sku || !(pr.qty > 0)) continue;
+      exentoBlanco.set(sku, round2((exentoBlanco.get(sku) || 0) + pr.qty));
+    }
+  }
   const out: Control[] = [];
   const agg = new Map<string, number>();
   for (const l of lineas) { const k = canon(skuCode(l.sku)); agg.set(k, round2((agg.get(k) || 0) + n(l.cantidad))); }
   for (const [sku, q] of agg) {
     if (!(q > 0)) continue;
-    const c = evaluarLinea(sku, q, rec.get(sku) || 0, cob.total.get(sku) || 0, mg.hayDatos ? (mg.qty.get(sku) || 0) : null, stk.get(sku) || 0, mg.exento.get(sku) || 0);
-    c.facturasMigo = mg.facturas.get(sku) || [];
+    const migoQty = mg.hayDatos ? (mg.qty.get(sku) || 0) : null;
+    const exento = round2((mg.exento.get(sku) || 0) + (exentoBlanco.get(sku) || 0));
+    const base = bases.get(sku);
+    let c: Control;
+    if (base && familiaSkuConteo(sku)) {
+      const saldo = saldoDesdeConteo(base, movs, (m) => skuDeProducto(s(m.producto_id)) || skuCode(s(m.sku)), ini, fin, fechaVenta, bodegasVenta);
+      const ev = evaluarConConteo(sku, q, saldo, base);
+      const exigido = round2(Math.max(0, q - Math.max(0, exento)));
+      const faltaMigo = migoQty == null ? 0 : round2(Math.max(0, exigido - migoQty));
+      const bits = [ev.motivo, faltaMigo > 0 ? (migoQty ? `Migo solo tiene ${migoQty} unidad(es) de este producto en el periodo (±3 días)` : "Sin unidades de este producto en Migo en el periodo (±3 días)") : ""].filter(Boolean);
+      c = {
+        sku, vendido: q, recibido: round2(base.contado + saldo.recepciones), yaCobrado: round2(Math.max(0, saldo.ventasAntesIni)),
+        tope: ev.tope, historialOk: true, exceso: ev.exceso, bloquea: ev.bloquea,
+        migo: migoQty, faltaMigo, rojo: ev.bloquea || faltaMigo > 0, facturasMigo: mg.facturas.get(sku) || [], motivo: bits.join(" · "),
+      };
+    } else {
+      c = evaluarLinea(sku, q, rec.get(sku) || 0, cob.total.get(sku) || 0, migoQty, stk.get(sku) || 0, exento);
+      c.facturasMigo = mg.facturas.get(sku) || [];
+    }
     out.push(c);
   }
   out.sort((a, b) => a.sku.localeCompare(b.sku));
   const bloqueos = out.filter((c) => c.bloquea);
   return {
     lineas: out, bloqueos, rojas: out.filter((c) => c.rojo), migoDatos: mg.hayDatos,
-    ...(bloqueos.length ? { error: "No se puede cobrar al proveedor más de lo recibido: " + bloqueos.map((c) => `${c.sku} (recibido ${c.recibido}, ya cobrado ${c.yaCobrado}, este periodo ${c.vendido})`).join("; ") } : {}),
+    ...(bloqueos.length ? { error: "No se puede cobrar al proveedor más de lo recibido: " + bloqueos.map((c) => `${c.sku}: ${c.motivo || `tope ${c.tope}, este periodo ${c.vendido}`}`).join("; ") } : {}),
   };
 }

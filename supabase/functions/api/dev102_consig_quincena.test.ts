@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MemoryDb } from "./db.ts";
 import { acotarVentaTicket, borradorConsig, fechaLiqConsig, refsMovConsig } from "./ventas.ts";
-import { cobradoPorSku, cruceMigo, evaluarLinea, periodosCerradosConsig, quincenaDeEtiqueta, recibidoPorSku } from "./consig_tope.ts";
+import { cobradoPorSku, controlConsig, cruceMigo, evaluarLinea, periodosCerradosConsig, quincenaDeEtiqueta, recibidoPorSku } from "./consig_tope.ts";
 import { handle } from "./handlers.ts";
 import "./compras_api.ts";
 import "./compras_beta_api.ts";
@@ -296,5 +296,93 @@ describe("DEV-102 · tope recibido − ya cobrado", () => {
     assert.equal(it?.vendido, 1);
     assert.equal(it?.control?.migo, 1);
     assert.equal(it?.control?.rojo, false, it?.control?.motivo);
+  });
+});
+
+describe("DEV-102 · ticket blanco solo si el proveedor tiene consignación ON", () => {
+  it("JN (ficha OFF) no suma los tickets blancos sunsu; VK (ficha ON) sí, y deja afuera rojo, propio, cabina y SU", async () => {
+    const db = base("VK", "Maira Fernanda Moya Rojas");
+    db.tables.get("erp_proveedores")!.push({ id: "jn", nombre: "Judith Ayala", activo: true, legacy_sheet_row: 8 });
+    db.tables.get("proveedores")!.push({ sheet_row: 8, nombre: "Judith Ayala", familia: "JN" });
+    db.tables.set("beta_proveedores_ficha", [
+      { familia: "AS", consignacion: true }, { familia: "HT", consignacion: true }, { familia: "ML", consignacion: true },
+      { familia: "PH", consignacion: true }, { familia: "VK", consignacion: true },
+      { familia: "JN", consignacion: false }, { familia: "SU", consignacion: false },
+    ]);
+    db.tables.set("erp_productos", [
+      { id: "j1", sku: "JN-001", nombre: "Uno", costo_promedio: 15, activo: true, uso: "venta" },
+      { id: "j8", sku: "JN-008", nombre: "Ocho", costo_promedio: 30, activo: true, uso: "venta" },
+      { id: "v7", sku: "VK-007", nombre: "Siete", costo_promedio: 10, activo: true, uso: "venta" },
+      { id: "v8", sku: "VK-008", nombre: "Propio vk", costo_promedio: 10, activo: true, uso: "venta", beta_origen: "propio" },
+      { id: "su", sku: "SU-009", nombre: "Propio", costo_promedio: 5, activo: true, uso: "venta" },
+      { id: "m11", sku: "ML-011", nombre: "Cabina", costo_promedio: 5, activo: true, uso: "venta", bodega_origen_venta: "22222222-2222-4222-8222-222222222222" },
+    ]);
+    db.tables.set("beta_consig_precios", [
+      { familia: "JN", sku: "JN-001", precio: 15, fuente: "oc" },
+      { familia: "JN", sku: "JN-008", precio: 30, fuente: "oc" },
+      { familia: "VK", sku: "VK-007", precio: 10, fuente: "oc" },
+      { familia: "VK", sku: "VK-008", precio: 10, fuente: "oc" },
+    ]);
+    db.tables.set("tickets", [
+      { id: 1, so_num: "TK-SO-2147", timestamp: "2026-12-09T18:00:00Z", origin: "beta", jn_001: 1, orig: { beta: true, "JN-001": 1 }, estimado: 20 },
+      { id: 2, so_num: "TK-SO-2158", timestamp: "2026-12-10T18:00:00Z", origin: "beta", jn_001: 1, orig: { beta: true, "JN-001": 1 }, estimado: 20 },
+      { id: 3, so_num: "TK-SO-2167", timestamp: "2026-12-10T19:00:00Z", origin: "beta", jn_001: 1, orig: { beta: true, "JN-001": 1 }, estimado: 20 },
+      { id: 4, so_num: "TK-SO-2173", timestamp: "2026-12-11T18:00:00Z", origin: "beta", jn_008: 2, orig: { beta: true, "JN-008": 2 }, estimado: 60 },
+      { id: 5, so_num: "TK-SO-2059", timestamp: "2026-12-01T18:00:00Z", origin: "beta", jn_008: 1, orig: { beta: true, "JN-008": 1 }, nombre: "Sunsu", apellido: "Spa", estimado: 0 },
+      { id: 9, so_num: "TK-SO-2200", timestamp: "2026-12-11T18:00:00Z", origin: "beta", vk_007: 1, orig: { beta: true, "VK-007": 1 }, nombre: "Sunsu", apellido: "Spa", estimado: 0 },
+      { id: 10, so_num: "TK-SO-2201", timestamp: "2026-12-12T18:00:00Z", origin: "beta", vk_007: 1, orig: { beta: true, "VK-007": 1 }, estimado: 40 },
+      { id: 11, so_num: "TK-SO-2202", timestamp: "2026-12-12T18:00:00Z", origin: "beta", vk_008: 1, orig: { beta: true, "VK-008": 1 }, estimado: 0 },
+    ]);
+    db.tables.set("beta_cuadre_link", [1, 2, 3, 4].map((id) => ({ ticket_id: id, factura: "001-001-00000320" + id, estado: "ok" })));
+    const venta = (id: number, pid: string, delta: number, ref: string, ticket: string, fecha: string, prop: string) =>
+      ({ id, producto_id: pid, bodega_id: VENTA, delta, tipo: "venta", propietario: prop, legacy_ref: ref, ticket_ref: ticket, fecha });
+    db.tables.set("erp_movimientos", [
+      venta(1, "j1", -1, "tk-sync:2147", "TK-SO-2147", "2026-12-09T18:00:00Z", "sunsu"),
+      venta(2, "j1", -1, "tk-sync:2158", "TK-SO-2158", "2026-12-10T18:00:00Z", "sunsu"),
+      venta(3, "j1", -1, "tk-sync:2167", "TK-SO-2167", "2026-12-10T19:00:00Z", "sunsu"),
+      venta(4, "j8", -2, "tk-sync:2173", "TK-SO-2173", "2026-12-11T18:00:00Z", "sunsu"),
+      venta(5, "j8", -1, "vta-beta:2059", "TK-SO-2059", "2026-12-01T18:00:00Z", "consignacion"),
+      venta(9, "v7", -1, "tk-sync:2200", "TK-SO-2200", "2026-12-11T18:00:00Z", "sunsu"),
+      venta(10, "v7", -1, "tk-sync:2201", "TK-SO-2201", "2026-12-12T18:00:00Z", "sunsu"),
+      venta(11, "v8", -1, "tk-sync:2202", "TK-SO-2202", "2026-12-12T18:00:00Z", "sunsu"),
+    ]);
+    const now = new Date("2026-12-16T15:00:00Z");
+    const jn = await borradorConsig(db, now, { proveedor_id: "jn", familia: "JN", anio: 2026, mes: 12, quincena: 1, soloConsig: true });
+    const uj = (sku: string) => (jn.fact as { sku: string; vendido: number }[]).find((x) => x.sku === sku)?.vendido || 0;
+    assert.equal(uj("JN-001"), 0, "los 3 tickets blancos sunsu de JN-001 no se le pagan a nadie");
+    assert.equal(uj("JN-008"), 1, "no se suman las 2 de TK-SO-2173; queda solo lo que el kardex de consignación ya cobraba");
+    const vk = await borradorConsig(db, now, { proveedor_id: "p1", familia: "VK", anio: 2026, mes: 12, quincena: 1, soloConsig: true });
+    const uv = (sku: string) => (vk.fact as { sku: string; vendido: number }[]).find((x) => x.sku === sku)?.vendido || 0;
+    assert.equal(uv("VK-007"), 1, "autoconsumo en ticket blanco, kardex sunsu, proveedor ON");
+    assert.equal(uv("VK-008"), 0, "producto propio no se paga");
+    assert.equal((vk.fact as { sku: string }[]).some((x) => x.sku.startsWith("JN-") || x.sku.startsWith("SU-")), false);
+  });
+
+  it("el tope del conteo resta la venta sunsu y no cuenta el cuadre ni el asiento del registro", async () => {
+    const db = new MemoryDb();
+    db.tables.set("erp_productos", [{ id: "a9", sku: "AS-009", nombre: "Nueve", activo: true }]);
+    db.tables.set("erp_bodegas", [{ id: VENTA, codigo: "VENTA", tipo: "venta" }]);
+    db.tables.set("tickets", [
+      { id: 1, so_num: "TK-SO-A", timestamp: "2026-12-02T15:00:00Z", as_009: 3 },
+      { id: 2, so_num: "TK-SO-B", timestamp: "2026-12-10T15:00:00Z", as_009: 5 },
+      { id: 3, so_num: "TK-SO-NOV", timestamp: "2026-11-20T15:00:00Z", as_009: 1 },
+    ]);
+    db.tables.set("erp_movimientos", [
+      { producto_id: "a9", sku: "AS-009", bodega_id: VENTA, tipo: "venta", delta: -3, fecha: "2026-12-02T15:00:00Z", ticket_ref: "TK-SO-A", propietario: "sunsu", legacy_ref: "tk-sync:a" },
+      { producto_id: "a9", sku: "AS-009", bodega_id: VENTA, tipo: "venta", delta: -5, fecha: "2026-12-10T15:00:00Z", ticket_ref: "TK-SO-B", propietario: "consignacion", legacy_ref: "vta-beta:b" },
+      { producto_id: "a9", sku: "AS-009", bodega_id: VENTA, tipo: "venta", delta: -1, fecha: "2026-12-06T15:00:00Z", ticket_ref: "TK-SO-NOV", propietario: "sunsu", legacy_ref: "tk-sync:nov" },
+      { producto_id: "a9", sku: "AS-009", bodega_id: VENTA, tipo: "conteo", doc_tipo: "cuadre", delta: 9, fecha: "2026-12-12T12:00:00Z", nota: "DEV-99 no cambia el stock", legacy_ref: "dev99-cuadre:as009" },
+      { producto_id: "a9", sku: "AS-009", bodega_id: VENTA, tipo: "ajuste", delta: 4, fecha: "2026-12-04T23:00:00Z", nota: "Registro conciliación 04/12/2026 · h) residuo", legacy_ref: "reg1204:h:AS-009" },
+    ]);
+    for (const t of ["ordenes_compra", "erp_oc", "erp_oc_lineas", "beta_migo_facturas_vivo", "erp_stock", "beta_cuadre_link", "beta_ajustes", "beta_ajuste_lineas", "beta_conteos", "beta_conteo_lineas"]) db.tables.set(t, []);
+    const ocho = await controlConsig(db, [{ sku: "AS-009", cantidad: 8 }], "2026-12-01", "2026-12-15");
+    const l = ocho.lineas[0];
+    assert.equal(l.tope, 7, "conteo 5 + 3 vendidas antes del corte − 1 de noviembre registrada después");
+    assert.equal(ocho.bloqueos.length, 1);
+    const siete = await controlConsig(db, [{ sku: "AS-009", cantidad: 7 }], "2026-12-01", "2026-12-15");
+    assert.equal(siete.bloqueos.length, 0);
+    const deMas = await controlConsig(db, [{ sku: "AS-009", cantidad: 9 }], "2026-12-01", "2026-12-15");
+    assert.equal(deMas.bloqueos.length, 1);
+    assert.match(deMas.error || "", /AS-009/);
   });
 });

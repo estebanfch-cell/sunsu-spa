@@ -1332,14 +1332,65 @@ export async function borradorConsig(db: Db, now: Date, p: Row): Promise<Row> {
       } else sueltos.set(sku, round2((sueltos.get(sku) || 0) + qPag));
     }
     const sumar = (sku: string, qtd: number) => { if (qtd) vendido.set(sku, round2((vendido.get(sku) || 0) + qtd)); };
-    for (const cur of porTk.values()) sumar(cur.sku, cur.tope != null ? acotarVentaTicket(cur.qty, cur.tope) : cur.qty);
+    const yaEnTicket = new Map<string, number>();
+    const anotar = (clave: string, sku: string, qtd: number) => {
+      if (!(qtd > 0)) return;
+      yaEnTicket.set(clave + "|" + sku, round2((yaEnTicket.get(clave + "|" + sku) || 0) + qtd));
+    };
+    for (const [clave, cur] of porTk) {
+      const qtd = cur.tope != null ? acotarVentaTicket(cur.qty, cur.tope) : cur.qty;
+      sumar(cur.sku, qtd);
+      anotar(clave.split("|")[0], cur.sku, qtd);
+    }
     for (const [sku, qtd] of sueltos) sumar(sku, qtd);
+    let blancos = new Set<string>();
+    let consigOn = (_p: Row | undefined, _sku: string) => false;
+    try {
+      blancos = await (await import("./consig_ticket_blanco.ts")).ticketsEnBlanco(db, tickets);
+      const cfg = await import("./consig_config.ts");
+      let fichas: Row[] = [];
+      try { fichas = await db.all("beta_proveedores_ficha"); } catch { fichas = []; }
+      // Solo una fila explícita con consignación ON. La lista vieja por defecto (incluye JN) no alcanza:
+      // sin ficha no se adivina, y JN quedó OFF el 18/11/2026.
+      const on = new Set(fichas.filter((r) => r.consignacion === true).map((r) => s(r.familia).toUpperCase()));
+      consigOn = (prod, sku) => cfg.consigEfectiva(prod || { sku }, on);
+    } catch { /* sin ficha no se suma el complemento del ticket blanco */ }
+    // Emilia 16/12/2026: un producto de un proveedor con consignación ON, en un ticket en blanco, se paga
+    // aunque el kardex diga propietario sunsu (tk-sync), y aunque no tenga factura Migo (autoconsumo de cabina).
+    // No se duplica lo que el kardex de consignación ya sumó. JN y SU (consignación OFF) no entran.
+    // Propio, venta desde cabina y ticket en rojo tampoco.
+    for (const t of tickets) {
+      if (t.borrado_at || esCancelado(t)) continue;
+      const refsTk = refsTicketConsig(t);
+      if (![s(t.id), ...refsTk].some((r) => blancos.has(r))) continue;
+      const fecha = ymdEcConsig(t.timestamp);
+      if (!fecha || fecha < q.ini || fecha > q.fin) continue;
+      const clave = s(t.id) || refsTk[0] || "?";
+      for (const pr of skusDeTicket(t)) {
+        const sku = pr.sku;
+        if (!sku.startsWith(familia + "-")) continue;
+        const prod = porSkuProd.get(sku);
+        if (!consigOn(prod, sku)) continue;
+        const ya = yaEnTicket.get(clave + "|" + sku) || 0;
+        const falta = round2(pr.qty - ya);
+        if (falta > 0) {
+          sumar(sku, falta);
+          anotar(clave, sku, falta);
+        }
+        // El ticket en blanco ya quedó en vendido: el fallback no lo vuelve a sumar.
+        for (const r of [s(t.id), ...refsTk]) {
+          if (!r) continue;
+          conMov.add(r + "|" + sku);
+          if (prod) conMov.add(r + "|" + s(prod.id));
+        }
+      }
+    }
   } catch { /* sin kardex se usa el fallback de tickets */ }
   for (const t of tickets) {
     if (t.borrado_at || esCancelado(t)) continue;
     const fecha = ymdEcConsig(t.timestamp);
     if (!fecha || fecha < q.ini || fecha > q.fin) continue;
-    const refs = refsTicketConsig(t);
+    const refs = [...refsTicketConsig(t), s(t.id)].filter(Boolean);
     for (const pr of productQtys(t)) {
       const raw = skuCode(pr.sku);
       // Si el código del ticket es un producto que existe, manda ese producto (un alias no lo pisa: VK-007 ≠ HT-003).

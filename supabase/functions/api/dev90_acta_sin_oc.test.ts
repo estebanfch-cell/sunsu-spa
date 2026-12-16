@@ -132,17 +132,21 @@ describe("DEV-90 acta de recepción sin orden de pago", () => {
     const ant = await h(db, "cns_restock_guardar", { proveedor_id: "pas", desde: "2026-11-01", hasta: "2026-11-15", lineas: [{ producto_id: "a2", cantidad: 7 }] });
     await h(db, "rcp_recibir", { oc_id: "rst:" + ant.id, grupos: [{ producto_id: "a2", accion: "no_recibido" }] });
     assert.equal((db.tables.get("erp_movimientos") || []).length, 0);
+    // Desde el conteo del 04/12 (AS-002 = 5) se puede cobrar lo contado sin una recepción nueva.
+    // Cobrar más que conteo + recepciones posteriores sigue bloqueado. El acta, creada y no contada, no suma.
     let ctl = await controlConsig(db, [{ sku: "AS-002", cantidad: 1 }], "2026-12-01", "2026-12-15");
-    assert.equal(ctl.lineas[0].recibido, 0); assert.equal(ctl.bloqueos.length, 1, "sin recibir no se puede cobrar");
-    // llega tarde: acta sin OC, recepción cuenta 7
+    assert.equal(ctl.lineas[0].tope, 5); assert.equal(ctl.bloqueos.length, 0, "el conteo de 5 alcanza para 1");
+    ctl = await controlConsig(db, [{ sku: "AS-002", cantidad: 6 }], "2026-12-01", "2026-12-15");
+    assert.equal(ctl.bloqueos.length, 1, "6 es más que el conteo 5");
     const ac = await h(db, "cns_acta_crear", { proveedor_id: "pas", lineas: [{ producto_id: "a2", cantidad: 7 }] });
-    ctl = await controlConsig(db, [{ sku: "AS-002", cantidad: 7 }], "2026-12-01", "2026-12-15");
-    assert.equal(ctl.lineas[0].recibido, 0, "creada pero sin contar: todavía no hay nada recibido para cobrar");
+    ctl = await controlConsig(db, [{ sku: "AS-002", cantidad: 6 }], "2026-12-01", "2026-12-15");
+    assert.equal(ctl.lineas[0].tope, 5, "creada pero sin contar: la recepción todavía no entra");
+    assert.equal(ctl.bloqueos.length, 1);
     await h(db, "rcp_recibir", { oc_id: "rst:" + ac.id, idem: "z", grupos: [{ producto_id: "a2", accion: "recibido", cantidad: 7 }] });
-    ctl = await controlConsig(db, [{ sku: "AS-002", cantidad: 7 }], "2026-12-01", "2026-12-15");
-    assert.equal(ctl.lineas[0].recibido, 7, "7 recibidos, contados una sola vez"); assert.equal(ctl.bloqueos.length, 0);
-    ctl = await controlConsig(db, [{ sku: "AS-002", cantidad: 8 }], "2026-12-01", "2026-12-15");
-    assert.equal(ctl.bloqueos.length, 1, "cobrar 8 con 7 recibidos sigue bloqueado");
+    ctl = await controlConsig(db, [{ sku: "AS-002", cantidad: 12 }], "2026-12-01", "2026-12-15");
+    assert.equal(ctl.lineas[0].tope, 12, "conteo 5 + recepción 7, una sola vez"); assert.equal(ctl.bloqueos.length, 0);
+    ctl = await controlConsig(db, [{ sku: "AS-002", cantidad: 13 }], "2026-12-01", "2026-12-15");
+    assert.equal(ctl.bloqueos.length, 1, "cobrar 13 con tope 12 sigue bloqueado");
   });
   it("interfaz: botón en Consignación, permisos y caché", () => {
     const js = readFileSync(new URL("../../../mc-consignacion.js", import.meta.url), "utf8");
