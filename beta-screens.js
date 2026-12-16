@@ -2792,7 +2792,15 @@ function _setCajaGift(q){
   T.productos[it.sku]=Math.max(0,Number(q)||0);
 }
 function _cajasPaq2gc(){
-  return (T.paq2gcSlots3||[]).concat(T.paq2gcSlots6||[], T.paq2gcSlots||[]).filter(function(s){return s&&s.tipo==='fisica';}).length;
+  // Cada gift card física de la conversión cobra UNA caja. Las digitales no.
+  // T.paq2gcSlots es la MISMA lista que paq2gcSlots3 o paq2gcSlots6 (alias de la activa):
+  // concatenarla otra vez cobraba dos cajas por tarjeta (3 físicas → 6, TK-SO-2126).
+  var vistos=[];
+  (T.paq2gcSlots3||[]).concat(T.paq2gcSlots6||[]).forEach(function(s){
+    if(!s||s.tipo!=='fisica'||vistos.indexOf(s)>=0) return;
+    vistos.push(s);
+  });
+  return vistos.length;
 }
 function _syncCajaGiftQty(){
   if(typeof _setCajaGift!=='function') return;
@@ -4115,6 +4123,7 @@ function enviarTicket(){
     justificacion_descuento: (T.justificacionDescuento||'').trim(),
     paq2gcSlots3:   (T.paq2gcSlots3||[]).filter(function(s){return s&&s.codigo;}),
     paq2gcSlots6:   (T.paq2gcSlots6||[]).filter(function(s){return s&&s.codigo;}),
+    gcCaja:         !!(T.gcVenta && T.gcVenta.caja),
     cobrado:        cobrado,
     cobTipo:        compTxt,
     colQ:           colQ,
