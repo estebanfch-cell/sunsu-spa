@@ -219,7 +219,9 @@
   function pdfOrdenCompleta(o) {
     var P = o.prov || {}, ped = o.pedido || {};
     var qLabel = ped.qLabel || (o.desde ? (f(o.desde) + " al " + f(o.hasta)) : "");
-    var fact = (o.lineas || []).map(function (l) { return { sku: l.sku || "", nombre: l.nombre || l.sku || "", vendido: Number(l.pedido) || 0, compra: Number(l.precio) || 0 }; });
+    var fact = (o.lineas || []).map(function (l) {
+      return { sku: l.sku || "", nombre: l.nombre || l.sku || "", vendido: Number(l.pedido) || 0, compra: Number(l.precio) || 0, precioNormal: Number(l.precioNormal) || 0, descuentoPct: Number(l.descuentoPct) || 0, descuentoEtiqueta: l.descuentoEtiqueta || "" };
+    });
     var restock = (ped.restock || []).map(function (l) { return { sku: l.sku || "", nombre: l.nombre || l.sku || "", cant: Number(l.cant != null ? l.cant : l.cantidad) || 0 }; });
     var directa = (ped.directa || []).map(function (l) { return { sku: l.sku || "", nombre: l.nombre || "", cant: Number(l.cant != null ? l.cant : l.cantidad) || 0, compra: Number(l.compra != null ? l.compra : l.precio) || 0 }; });
     var stock = (ped.stock || []).map(function (l) {
@@ -228,10 +230,16 @@
     });
     window._ocConIVA = o.con_iva !== false;
     var prov = { nombre: P.nombre || o.proveedor || "", ruc: P.ruc || "", telefono: P.telefono || "", direccion: P.direccion || "" };
-    var args = [o.numero, f(o.fecha), prov, qLabel, restock, fact, directa, stock];
-    if (window._fondoA4Cache && typeof _pdfOCFondo === "function") _pdfOCFondo(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], null);
-    else if (typeof _pdfOC === "function") _pdfOC(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7]);
-    else toast2("No se pudo armar el PDF", true);
+    function armar(img) {
+      if (typeof _pdfOCFondo !== "function") { toast2("No se pudo armar el PDF", true); return; }
+      _pdfOCFondo(o.numero, f(o.fecha), prov, qLabel, restock, fact, directa, stock, img || null);
+    }
+    if (window._fondoA4Cache) { armar(window._fondoA4Img || null); return; }
+    var img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = function () { window._fondoA4Img = img; armar(img); };
+    img.onerror = function () { armar(null); };
+    img.src = typeof GCD_PAG3_URL === "string" ? GCD_PAG3_URL : "";
   }
   function dlg(html) {
     var d = document.createElement("div"); d.className = "mcoc-dlg"; d.innerHTML = '<div class="mcoc-box">' + html + "</div>";

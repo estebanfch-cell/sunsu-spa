@@ -15233,18 +15233,24 @@ function _fondoA4Sunsu(fondo){
   var cv=document.createElement('canvas'); cv.width=CW; cv.height=CH;
   var ctx=cv.getContext('2d');
   ctx.fillStyle='rgb(253,250,241)'; ctx.fillRect(0,0,CW,CH);
+  var ok=false;
   try{
-    // Logo limpio, centrado arriba
-    var lw=340, lh=lw*(145/390);
-    ctx.drawImage(fondo, 480,50,390,145, (CW-lw)/2, 60, lw, lh);
-    // Florales inferiores
-    var fiW=330, fiH=fiW*(566/300);
-    ctx.drawImage(fondo, 0,330,300,566, 0, CH-fiH, fiW, fiH);
-    var fdW=240, fdH=fdW*(556/218);
-    ctx.drawImage(fondo, 1130,340,218,556, CW-fdW, CH-fdH, fdW, fdH);
-  }catch(eC){}
-  window._fondoA4Cache=cv.toDataURL('image/jpeg',0.85);
-  return window._fondoA4Cache;
+    if(fondo&&fondo.width){
+      // Logo limpio, centrado arriba
+      var lw=340, lh=lw*(145/390);
+      ctx.drawImage(fondo, 480,50,390,145, (CW-lw)/2, 60, lw, lh);
+      // Florales inferiores
+      var fiW=330, fiH=fiW*(566/300);
+      ctx.drawImage(fondo, 0,330,300,566, 0, CH-fiH, fiW, fiH);
+      var fdW=240, fdH=fdW*(556/218);
+      ctx.drawImage(fondo, 1130,340,218,556, CW-fdW, CH-fdH, fdW, fdH);
+      ok=true;
+    }
+  }catch(eC){ ok=false; }
+  var url=cv.toDataURL('image/jpeg',0.85);
+  // Sin el arte no se guarda la caché: la próxima vez, con la imagen, sí lleva logo y flores.
+  if(ok) window._fondoA4Cache=url;
+  return url;
 }
 
 function _pdfOC(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirecta, itemsStock){
@@ -15260,7 +15266,7 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
     var doc=new window.jspdf.jsPDF({unit:'pt',format:'a4'}); // A4 vertical: 595 x 842
     var W=595, H=842, NAVY='#3D5A7A', TXT='#4A5568', GOLD='#8A6D1A';
     var xI=55, ANCHO=485, xD=xI+ANCHO;
-    var bg=fondo?_fondoA4Sunsu(fondo):null;
+    var bg=_fondoA4Sunsu(fondo||null);
     var pintar=function(){ if(bg) doc.addImage(bg,'JPEG',0,0,W,H); };
     pintar();
     var y=150;
@@ -15337,19 +15343,28 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
     if(fact.length){
       var IVA_PCT=(window._ocConIVA===false)?0:0.15;
       var IVA_LBL=IVA_PCT>0?'IVA 15%':'Sin IVA (nota de venta)';
+      var hayDesc=fact.some(function(it){ return Number(it.precioNormal)>0 && Number(it.descuentoPct)>0; });
       // Cabecera de la tabla de factura
       doc.setFillColor(238,234,222);
       doc.rect(xI,y,ANCHO,15,'F');
-      doc.setTextColor(NAVY); doc.setFont('helvetica','bold'); doc.setFontSize(7.2);
-      doc.text('SKU',xI+6,y+10.5);
-      doc.text('PRODUCTO',xI+52,y+10.5);
-      doc.text('CANT.',xI+242,y+10.5,{align:'right'});
-      doc.text('P. UNIT.',xI+300,y+10.5,{align:'right'});
-      doc.text('SUBTOTAL',xI+365,y+10.5,{align:'right'});
-      doc.text(IVA_PCT>0?'IVA 15%':'Sin IVA',xI+422,y+10.5,{align:'right'});
-      doc.text('TOTAL',xD-6,y+10.5,{align:'right'});
+      doc.setTextColor(NAVY); doc.setFont('helvetica','bold'); doc.setFontSize(hayDesc?6.4:7.2);
+      doc.text('SKU',xI+4,y+10.5);
+      doc.text('PRODUCTO',xI+(hayDesc?38:52),y+10.5);
+      if(hayDesc){
+        doc.text('CANT.',xI+176,y+10.5,{align:'right'});
+        doc.text('PRECIO',xI+228,y+10.5,{align:'right'});
+        doc.text('DESCUENTO',xI+234,y+10.5);
+        doc.text('P. UNIT.',xI+400,y+10.5,{align:'right'});
+        doc.text('VALOR',xD-4,y+10.5,{align:'right'});
+      } else {
+        doc.text('CANT.',xI+242,y+10.5,{align:'right'});
+        doc.text('P. UNIT.',xI+300,y+10.5,{align:'right'});
+        doc.text('SUBTOTAL',xI+365,y+10.5,{align:'right'});
+        doc.text(IVA_PCT>0?'IVA 15%':'Sin IVA',xI+422,y+10.5,{align:'right'});
+        doc.text('TOTAL',xD-6,y+10.5,{align:'right'});
+      }
       y+=15;
-      doc.setFontSize(7.4);
+      doc.setFontSize(hayDesc?6.6:7.4);
       var sumSub=0, sumIva=0, sumTot=0;
       fact.forEach(function(it,i){
         salto(16);
@@ -15358,16 +15373,38 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
         var pu=it.compra||0, sub=(it.vendido||0)*pu, iva=sub*IVA_PCT, tot=sub+iva;
         sumSub+=sub; sumIva+=iva; sumTot+=tot;
         doc.setFont('helvetica','normal'); doc.setTextColor(TXT);
-        doc.text(it.sku.replace('SUNSU-',''),xI+6,y+9.5);
-        doc.text(_pdfRecorta(doc, it.nombre, 164),xI+52,y+9.5);
-        doc.setFont('helvetica','bold'); doc.setTextColor(NAVY);
-        doc.text(String(it.vendido),xI+242,y+9.5,{align:'right'});
-        doc.setFont('helvetica','normal'); doc.setTextColor(TXT);
-        doc.text('$'+pu.toFixed(2),xI+300,y+9.5,{align:'right'});
-        doc.text('$'+sub.toFixed(2),xI+365,y+9.5,{align:'right'});
-        doc.text('$'+iva.toFixed(2),xI+422,y+9.5,{align:'right'});
-        doc.setFont('helvetica','bold');
-        doc.text('$'+tot.toFixed(2),xD-6,y+9.5,{align:'right'});
+        doc.text(String(it.sku||'').replace('SUNSU-',''),xI+4,y+9.5);
+        if(hayDesc){
+          var pct=Number(it.descuentoPct)>0 && Number(it.precioNormal)>0;
+          doc.text(_pdfRecorta(doc, it.nombre, 108),xI+38,y+9.5);
+          doc.setFont('helvetica','bold'); doc.setTextColor(NAVY);
+          doc.text(String(it.vendido),xI+176,y+9.5,{align:'right'});
+          doc.setFont('helvetica','normal');
+          if(pct){
+            var normal='$'+Number(it.precioNormal).toFixed(2);
+            doc.setTextColor(150,150,150);
+            doc.text(normal,xI+228,y+9.5,{align:'right'});
+            var nw=doc.getTextWidth(normal);
+            doc.setDrawColor(150,150,150); doc.setLineWidth(0.45);
+            doc.line(xI+228-nw,y+7.2,xI+228,y+7.2);
+            doc.setTextColor(TXT);
+            doc.text(_pdfRecorta(doc, it.descuentoEtiqueta||(it.descuentoPct+'% descuento'), 78),xI+234,y+9.5);
+          }
+          doc.setTextColor(TXT);
+          doc.text('$'+pu.toFixed(2),xI+400,y+9.5,{align:'right'});
+          doc.setFont('helvetica','bold'); doc.setTextColor(NAVY);
+          doc.text('$'+sub.toFixed(2),xD-4,y+9.5,{align:'right'});
+        } else {
+          doc.text(_pdfRecorta(doc, it.nombre, 164),xI+52,y+9.5);
+          doc.setFont('helvetica','bold'); doc.setTextColor(NAVY);
+          doc.text(String(it.vendido),xI+242,y+9.5,{align:'right'});
+          doc.setFont('helvetica','normal'); doc.setTextColor(TXT);
+          doc.text('$'+pu.toFixed(2),xI+300,y+9.5,{align:'right'});
+          doc.text('$'+sub.toFixed(2),xI+365,y+9.5,{align:'right'});
+          doc.text('$'+iva.toFixed(2),xI+422,y+9.5,{align:'right'});
+          doc.setFont('helvetica','bold');
+          doc.text('$'+tot.toFixed(2),xD-6,y+9.5,{align:'right'});
+        }
         y+=13;
       });
       // Sumas al pie: subtotal + IVA + total
@@ -15504,7 +15541,7 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
       tabla(stockTag,'stockCorte','STOCK',false);
       y+=4;
       doc.setFont('helvetica','normal'); doc.setFontSize(6.8); doc.setTextColor(TXT);
-      doc.text('Unidades en Sunsu al momento de generar la orden',xI,y+6);
+      doc.text('Unidades en la bodega de venta',xI,y+6);
       y+=16;
     } else {
       doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(TXT);
