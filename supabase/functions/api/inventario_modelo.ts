@@ -168,6 +168,6 @@ export function claveCuadre(codigo: unknown, aliases: AliasMap, porSku: Map<stri
 }
 
 export const NOTA_LIQUIDACION_TK127 =
-  "Los productos son entregados en modalidad de CONSIGNACIÓN. Sunsu Spa paga solo las unidades vendidas desde stock de consignación del proveedor, a precio de compra + IVA. No se paga stock propio de Sunsu aunque se venda con el código del proveedor, ni lo transferido a cabina.";
+  "Los productos son entregados en modalidad de CONSIGNACIÓN. Sunsu Spa paga solo las unidades vendidas desde stock de consignación del proveedor, a precio de compra + IVA, cuando el proveedor tiene consignación ON. Un producto de ese proveedor en un ticket en blanco también se paga aunque el kardex lo haya marcado como stock propio de Sunsu y aunque no tenga factura Migo. No se paga JN ni SU (consignación OFF), ni lo transferido a cabina, ni un producto marcado propio, ni un ticket en rojo.";
 
 export const FLAG_PENDIENTE_CONTEO = "Pendiente de conteo: stock en 2 lotes";
