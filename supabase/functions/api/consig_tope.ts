@@ -108,8 +108,26 @@ function jsonDe(v: unknown): Row {
   try { return (typeof v === "string" ? JSON.parse(v) : (v || {})) as Row; } catch { return {}; }
 }
 
+/** Números de erp_oc que están cancelados y no tienen otra fila viva con el mismo número.
+ *  La copia vieja (Aphlora 046, 053, 054, 063, 069, 078) no trae líneas ni tipo: cancelar
+ *  con cmpb_cancelar solo pone estado = cancelada ahí, y el json.fact de ordenes_compra
+ *  seguiría contando como ya cobrado. Una gemela abierta, o ninguna gemela, no entra. */
+function numerosGemelaCancelada(ocs: Row[]): Set<string> {
+  const viva = new Set<string>();
+  const cancelada = new Set<string>();
+  for (const o of ocs) {
+    const num = s(o.numero);
+    if (!num) continue;
+    if (s(o.estado) === "cancelada") cancelada.add(num);
+    else viva.add(num);
+  }
+  for (const num of viva) cancelada.delete(num);
+  return cancelada;
+}
+
 /** Ya cobrado por SKU: OC de consignación del sistema viejo (ordenes_compra.fact) + las del app (erp_oc no canceladas).
- *  excluir: ids / números de OC que no cuentan (la OC del mismo periodo que se está calculando). */
+ *  excluir: ids / números de OC que no cuentan (la OC del mismo periodo que se está calculando).
+ *  Si la gemela en erp_oc (mismo número) está cancelada, el fact viejo no cuenta. */
 export function cobradoPorSku(ordenes: Row[], ocs: Row[], lineas: Row[], skuDeProducto: (id: string) => string, excluir: Set<string> = new Set()): { total: Map<string, number>; detalle: Map<string, { oc: string; cant: number }[]> } {
   const total = new Map<string, number>();
   const detalle = new Map<string, { oc: string; cant: number }[]>();
@@ -126,9 +144,11 @@ export function cobradoPorSku(ordenes: Row[], ocs: Row[], lineas: Row[], skuDePr
     add(skuDeProducto(s(l.producto_id)), s(o.numero), n(l.cantidad));
     vistos.add(s(o.numero));
   }
+  const gemelaCancelada = numerosGemelaCancelada(ocs);
   // Una quincena se liquida una sola vez. Las OC viejas del mismo proveedor y la misma quincena
   // (borradores repetidos: HT 048/049, ML 051/052 y 040/045, AS 041/042/044) no se suman: cuenta la de
   // número más alto, que es la que se envió. No se borra ni se marca ninguna OC.
+  // La gemela cancelada sigue en este desempate (no revive el borrador más bajo) y no suma al final.
   const legs: { num: string; j: Row; fam: string; q: string }[] = [];
   for (const o of ordenes) {
     const num = s(o.numorden);
@@ -145,6 +165,7 @@ export function cobradoPorSku(ordenes: Row[], ocs: Row[], lineas: Row[], skuDePr
   }
   for (const c of legs) {
     if (c.fam && c.q && gana.get(c.fam + "|" + c.q) !== c.num) continue;
+    if (gemelaCancelada.has(c.num)) continue;
     for (const it of (Array.isArray(c.j.fact) ? c.j.fact as Row[] : [])) add(skuCode(s(it.sku)), c.num, n(it.vendido || it.cant));
   }
   return { total, detalle };

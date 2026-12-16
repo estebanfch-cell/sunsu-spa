@@ -165,6 +165,33 @@ describe("DEV-102 · tope recibido − ya cobrado", () => {
     assert.deepEqual(ht.detalle.get("HT-007")?.map((x) => x.oc).sort(), ["OC-2026-049", "OC-2026-080"]);
   });
 
+  it("la OC vieja no cuenta si su gemela en erp_oc está cancelada; abierta o sin gemela sí", () => {
+    const ordenes = [
+      { numorden: "OC-2026-046", json: JSON.stringify({ prov: { familia: "PH" }, qLabel: "1-15 Jun 2026", fact: [{ sku: "PH-001", vendido: 5 }] }) },
+      { numorden: "OC-2026-053", json: JSON.stringify({ prov: { familia: "PH" }, qLabel: "16-fin Jun 2026", fact: [{ sku: "PH-001", vendido: 2 }] }) },
+      { numorden: "OC-2026-054", json: JSON.stringify({ prov: { familia: "PH" }, qLabel: "1-15 Jul 2026", fact: [{ sku: "SUNSU-PH-001", vendido: 3 }] }) },
+    ];
+    // Las de Aphlora existen otra vez en erp_oc sin líneas, total 0 y tipo null. Cancelar solo marca esa fila.
+    const ocs = [
+      { id: "e46", numero: "OC-2026-046", tipo: null, estado: "cancelada", total: 0 },
+      { id: "e53", numero: "OC-2026-053", tipo: null, estado: "abierta", total: 0 },
+    ];
+    const cob = cobradoPorSku(ordenes, ocs, [], (id) => id);
+    assert.equal(cob.total.get("PH-001"), 5, "053 abierta (2) + 054 sin gemela (3); 046 cancelada no");
+    assert.deepEqual(cob.detalle.get("PH-001")?.map((x) => x.oc).sort(), ["OC-2026-053", "OC-2026-054"]);
+  });
+
+  it("cancelar la gemela no revive el borrador más bajo de la misma quincena", () => {
+    const ordenes = [
+      { numorden: "OC-2026-048", json: JSON.stringify({ prov: { familia: "HT" }, qLabel: "16-fin Jul 2026", fact: [{ sku: "HT-007", vendido: 50 }] }) },
+      { numorden: "OC-2026-049", json: JSON.stringify({ prov: { familia: "HT" }, qLabel: "16-fin Jul 2026", fact: [{ sku: "HT-007", vendido: 9 }] }) },
+    ];
+    const ocs = [{ id: "e49", numero: "OC-2026-049", tipo: null, estado: "cancelada", total: 0 }];
+    const cob = cobradoPorSku(ordenes, ocs, [], (id) => id);
+    assert.equal(cob.total.get("HT-007") || 0, 0);
+    assert.equal(cob.detalle.has("HT-007"), false);
+  });
+
   it("un conteo físico suma a recibido; un ajuste suelto no", () => {
     const sku = (m: Record<string, unknown>) => String(m.sku);
     const movs = [
