@@ -15269,7 +15269,7 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
     var bg=_fondoA4Sunsu(fondo||null);
     var pintar=function(){ if(bg) doc.addImage(bg,'JPEG',0,0,W,H); };
     pintar();
-    var y=108;
+    var y=100;
     doc.setTextColor(NAVY); doc.setFont('helvetica','bold'); doc.setFontSize(19);
     doc.text('ORDEN DE PEDIDO',W/2,y,{align:'center'}); y+=17;
     doc.setFontSize(9.5); doc.setFont('helvetica','normal'); doc.setTextColor(TXT);
@@ -15279,7 +15279,7 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
       if(!v) return;
       doc.setFont('helvetica','bold'); doc.setTextColor(NAVY); doc.text(l,xI,y);
       doc.setFont('helvetica',dest?'bold':'normal'); doc.setTextColor(dest?GOLD:TXT);
-      doc.text(v.toString(),xI+118,y); y+=12;
+      doc.text(v.toString(),xI+118,y); y+=11;
     };
     fila('# ORDEN:',numOrden,true);
     fila('FECHA:',fecha);
@@ -15292,11 +15292,11 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
     y+=6;
     var salto=function(need){ if(y+need>H-70){doc.addPage();pintar();y=140;} };
     var barra=function(titulo){
-      salto(36);
+      salto(32);
       doc.setFillColor(61,90,122);
-      doc.roundedRect(xI,y,ANCHO,16,3,3,'F');
-      doc.setTextColor('#FFFFFF'); doc.setFont('helvetica','bold'); doc.setFontSize(9);
-      doc.text(titulo,xI+8,y+11.5); y+=16;
+      doc.roundedRect(xI,y,ANCHO,14,3,3,'F');
+      doc.setTextColor('#FFFFFF'); doc.setFont('helvetica','bold'); doc.setFontSize(8.5);
+      doc.text(titulo,xI+8,y+10); y+=14;
     };
     var cabTabla=function(cLbl, conPrecios){
       doc.setFillColor(238,234,222);
@@ -15317,9 +15317,9 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
       doc.setFontSize(8);
       var tot=0;
       lista.forEach(function(it,i){
-        salto(13);
-        if(i%2===1){doc.setFillColor(246,243,234);doc.rect(xI,y,ANCHO,11,'F');}
-        else{doc.setFillColor(255,255,255);doc.rect(xI,y,ANCHO,11,'F');}
+        salto(12);
+        if(i%2===1){doc.setFillColor(246,243,234);doc.rect(xI,y,ANCHO,10,'F');}
+        else{doc.setFillColor(255,255,255);doc.rect(xI,y,ANCHO,10,'F');}
         var cant=it[campoCant]||0, sub=cant*(it.compra||0); tot+=sub;
         doc.setFont('helvetica','normal'); doc.setTextColor(TXT);
         doc.text(it.sku.replace('SUNSU-',''),xI+6,y+8.5);
@@ -15331,7 +15331,7 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
           doc.text('$'+(it.compra||0).toFixed(2),xI+412,y+8.5,{align:'right'});
           doc.text('$'+sub.toFixed(2),xD-6,y+8.5,{align:'right'});
         }
-        y+=11;
+        y+=10;
       });
       return tot;
     };
@@ -15440,9 +15440,10 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
       doc.text('$'+sumTot.toFixed(2),xD-6,y+9,{align:'right'});
       totConsigPDF=sumTot;
       subConsigPDF=sumSub;
+      y+=16;
       doc.setFontSize(7); doc.setFont('helvetica','normal'); doc.setTextColor(TXT);
-      doc.text('Valor a pagar por Sunsu Spa según unidades vendidas en la quincena',xI,y+9);
-      y+=8;
+      doc.text('Valor a pagar por Sunsu Spa según unidades vendidas en la quincena',xI,y);
+      y+=12;
     } else {
       doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(TXT);
       doc.text('Sin ventas en esta quincena',xI+6,y+13); y+=22;
@@ -15554,23 +15555,23 @@ function _pdfOCFondo(numOrden, fecha, prov, qLabel, items, itemsFact, itemsDirec
         return {sku:it.sku, nombre:(it.nombre||'').slice(0,60)+tag, stockCorte:corte};
       });
       tabla(stockTag,'stockCorte','STOCK',false);
-      y+=4;
+      y+=16;
       doc.setFont('helvetica','normal'); doc.setFontSize(6.8); doc.setTextColor(TXT);
-      doc.text('Unidades en la bodega de venta',xI,y+4);
-      y+=8;
+      doc.text('Unidades en la bodega de venta',xI+70,y);
+      y+=16;
     } else {
       doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(TXT);
       doc.text('Sin stock registrado en esta orden',xI+6,y+13); y+=22;
     }
     // Firmas en esta hoja si caben sobre las flores. El salto anterior pedía
     // demasiado margen y las dejaba solas en la página siguiente.
-    var altoFirma=34, piso=H-148;
+    var altoFirma=28, piso=H-158;
     if(y+altoFirma>piso){ doc.addPage(); pintar(); y=140; }
-    var yF=Math.min(y+16,piso);
+    var yF=y+altoFirma;
     doc.setDrawColor(90,110,140); doc.setLineWidth(0.8);
-    doc.line(xI+20,yF,xI+190,yF); doc.line(xD-190,yF,xD-20,yF);
+    doc.line(xI+80,yF,xI+220,yF); doc.line(xD-220,yF,xD-80,yF);
     doc.setFont('helvetica','normal'); doc.setFontSize(7.5); doc.setTextColor(TXT);
-    doc.text('Sunsu Spa',xI+105,yF+11,{align:'center'});
+    doc.text('Sunsu Spa',xI+150,yF+11,{align:'center'});
     doc.text((prov.nombre||'').slice(0,32),xD-105,yF+11,{align:'center'});
     _entregarPDF(doc, numOrden+' '+prov.nombre.split(' ')[0]+'.pdf');
   });
