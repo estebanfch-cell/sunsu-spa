@@ -60,6 +60,17 @@ export function desdeApertura(ap: Row | undefined, diaDe: (iso: unknown) => stri
   return m ? m[3] + "-" + m[2] + "-" + m[1] : diaDe(ap.fecha);
 }
 
+/**
+ * DEV-102b (Emi t1195u, 15/12/2026 «empieza con los 32.90 y arrancamos desde hoy»): cada cuadre deja la caja en lo
+ * contado, así que el efectivo Migo de facturas con fecha anterior al último cuadre ya está dentro de ese conteo y
+ * no se vuelve a sumar. Devuelve el día (Ecuador) del último cuadre no anulado, o "".
+ */
+export function desdeUltimoCuadre(movs: Row[], diaDe: (iso: unknown) => string): string {
+  let d = "";
+  for (const m of movs) if (s(m.tipo) === "cuadre" && m.anulado !== true) { const x = diaDe(m.fecha); if (x > d) d = x; }
+  return d;
+}
+
 export function saldoDe(movs: Row[]): number {
   return round2(movs.filter((m) => m.anulado !== true).reduce((a, m) => a + n(m.entrada) - n(m.salida), 0));
 }

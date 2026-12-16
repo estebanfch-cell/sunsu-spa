@@ -12,7 +12,7 @@ import { claveDe } from "./ticket_beta.ts";
 import { consultar } from "./query.ts";
 import { ventanaPgLista } from "./lote.ts";
 import { leerSerie } from "./series.ts";
-import { CATEGORIAS_GASTO, ENTRAN, desdeApertura, efectivoMigoPorRegistrar, refMigo, ETQ_CAJA, ETQ_METODO, METODOS, MOV_PERSONAL, SALEN, estadoCobro, filasPagoLegado, metodosPago, montoDe, montoMigoDelTicket, pagosDe, pagosLegadoSinDuplicar, saldoDe } from "./pagos_caja.ts";
+import { CATEGORIAS_GASTO, ENTRAN, desdeApertura, desdeUltimoCuadre, efectivoMigoPorRegistrar, refMigo, ETQ_CAJA, ETQ_METODO, METODOS, MOV_PERSONAL, SALEN, estadoCobro, filasPagoLegado, metodosPago, montoDe, montoMigoDelTicket, pagosDe, pagosLegadoSinDuplicar, saldoDe } from "./pagos_caja.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
 async function hay(ctx: Ctx): Promise<boolean> { try { await ctx.db.all("beta_caja_movimientos"); return true; } catch { return false; } }
@@ -34,7 +34,8 @@ async function movCaja(ctx: Ctx, ses: Ses, row: Row): Promise<Row> {
 async function syncEfectivoMigo(ctx: Ctx, movs: Row[]): Promise<Row[]> {
   const ap = movs.find((m) => s(m.tipo) === "apertura" && m.anulado !== true);
   if (!ap) return movs;
-  const desde = desdeApertura(ap, diaEc);
+  // DEV-102b: nunca antes del último cuadre (el reinicio de caja del 15/12 ya incluye todo lo anterior).
+  const desde = [desdeApertura(ap, diaEc), desdeUltimoCuadre(movs, diaEc)].sort().pop() as string;
   let facturas: Row[] = [];
   try {
     facturas = (await consultar(ctx.db, "beta_migo_facturas_vivo", { cols: ["factura", "fecha", "cliente", "total", "forma", "formas_pago"], filtros: [{ col: "fecha", op: "gte", val: desde }] })).rows;

@@ -71,5 +71,25 @@ describe("DEV-102 · efectivo Migo → caja chica", () => {
     assert.equal((await h("cj_anular", "adm", { id: m.id, motivo: "factura anulada en Migo" })).ok, true);
     assert.equal((await h("cj_resumen", "adm", {})).saldo, 251.57);
   });
-});
 
+  it("DEV-102b: tras el reinicio (cuadre) del 15/12, una factura vieja que luego se cobra en efectivo no vuelve a entrar", async () => {
+    const { db, h } = semilla("2026-12-15T23:00:00Z");
+    await h("cj_iniciar", "adm", { desdeHoja: true });
+    await h("cj_resumen", "adm", {});
+    const c = await h("cj_cuadre", "adm", { contado: 32.9, nota: "Saldo inicial 15/12/2026 acordado con Emi – reinicio de caja" });
+    assert.equal(c.ok, true);
+    assert.equal((await h("cj_resumen", "adm", {})).saldo, 32.9);
+    // la factura 3111 (08/12) estaba sin cobro y después se cobra en efectivo; y aparece otra vieja
+    db.tables.get("beta_migo_facturas_vivo")!.push(
+      { factura: "001-001-000003111", fecha: "2026-12-08", cliente: "AZUCENA", total: 175.5, forma: "efectivo", formas_pago: [{ forma: "efectivo", valor: 175.5 }] },
+    );
+    assert.equal((await h("cj_resumen", "rec", {})).saldo, 32.9);
+    assert.equal(db.tables.get("beta_caja_movimientos")!.some((m) => m.ref === "MIGO:000003111"), false);
+    // una factura nueva del 16/12 en efectivo sí entra
+    db.tables.get("beta_migo_facturas_vivo")!.push(
+      { factura: "001-001-000003190", fecha: "2026-12-16", cliente: "NUEVA", total: 20, forma: "efectivo", formas_pago: [{ forma: "efectivo", valor: 20 }] },
+    );
+    const r2 = await h("cj_resumen", "rec", {});
+    assert.equal(r2.saldo, 52.9);
+  });
+});
