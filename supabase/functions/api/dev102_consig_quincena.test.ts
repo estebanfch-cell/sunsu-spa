@@ -177,6 +177,98 @@ describe("DEV-102 · tope recibido − ya cobrado", () => {
     assert.equal(recibidoPorSku(movs, sku).get("VK-015"), undefined);
   });
 
+  it("AJ-002 cuenta como recibido aunque la nota del kardex ya no diga conteo, y no se suma dos veces", () => {
+    const sku = (m: Record<string, unknown>) => String(m.sku || "");
+    const nota = "Registro conciliación 04/12/2026 · d) AJ-002 (02/12, +7 AS-009 en Consignación) pasado del overlay beta_stock_movimientos al kardex";
+    const movs = [
+      { sku: "AS-009", tipo: "recepcion", doc_tipo: "recepcion", delta: 25 },
+      { sku: "AS-009", tipo: "ajuste", doc_tipo: "ajuste", delta: 7, legacy_ref: "reg1204:aj002:AS-009", nota },
+      { sku: "AS-009", tipo: "ajuste", doc_tipo: "ajuste", delta: 1, nota: "corrección de kardex" },
+      { sku: "HT-007", tipo: "ajuste", doc_tipo: "ajuste", delta: 4, nota: "merma" },
+    ];
+    const ajustes = [{ id: "aj", numero: "AJ-002", bodega: "CONSIGNACION", motivo: "Conteo físico", origen: "manual", estado: "aplicado", aplicado_at: "2026-12-02T12:00:00Z" }];
+    const lineas = [{ ajuste_id: "aj", sku: "AS-009", diferencia: 7 }];
+    assert.equal(recibidoPorSku(movs, sku).get("AS-009"), 25, "sin el ajuste, la copia de conciliación no dice conteo");
+    const rec = recibidoPorSku(movs, sku, ajustes, lineas);
+    assert.equal(rec.get("AS-009"), 32, "25 recibidos + 7 del conteo, una sola vez");
+    assert.equal(rec.get("HT-007"), undefined, "una merma no es mercadería recibida");
+    const verde = evaluarLinea("AS-009", 8, rec.get("AS-009") || 0, 24, 8, 1);
+    assert.equal(verde.tope, 8);
+    assert.equal(verde.exceso, 0);
+    assert.equal(verde.bloquea, false);
+    assert.equal(verde.rojo, false);
+    assert.equal(verde.motivo, "");
+    const rojo = evaluarLinea("AS-009", 8, 25, 24, 8, 1);
+    assert.equal(rojo.tope, 1);
+    assert.equal(rojo.bloquea, true);
+    assert.match(rojo.motivo, /Se cobrarían 8 y solo quedan 1/);
+    const deMas = evaluarLinea("AS-009", 10, 32, 24, 10, 1);
+    assert.equal(deMas.bloquea, true, "el tope sigue: 10 sería más que recibido 32 − ya cobrado 24");
+  });
+
+  it("un conteo negativo baja lo recibido; cabina, pendiente y corrección no", () => {
+    const sku = (m: Record<string, unknown>) => String(m.sku || "");
+    const movs = [
+      { sku: "AS-009", tipo: "recepcion", doc_tipo: "recepcion", delta: 10 },
+      { sku: "AS-009", tipo: "conteo", doc_tipo: "conteo_fisico", delta: -2, nota: "Conteo físico" },
+      { sku: "AS-009", tipo: "ajuste", doc_tipo: "ajuste", delta: -3, nota: "Daño" },
+    ];
+    assert.equal(recibidoPorSku(movs, sku).get("AS-009"), 8);
+    const rec = recibidoPorSku(
+      [{ sku: "VK-015", tipo: "recepcion", doc_tipo: "recepcion", delta: 4 }],
+      sku,
+      [
+        { id: "c1", numero: "AJ-010", bodega: "CONSIGNACION", motivo: "Conteo físico", origen: "manual", estado: "aplicado" },
+        { id: "c2", numero: "AJ-011", bodega: "CABINA", motivo: "Conteo físico", origen: "conteo", estado: "aplicado" },
+        { id: "c3", numero: "AJ-012", bodega: "VENTA", motivo: "Conteo físico", origen: "manual", estado: "pendiente" },
+        { id: "c4", numero: "AJ-013", bodega: "CONSIGNACION", motivo: "Corrección", origen: "manual", estado: "aplicado" },
+      ],
+      [
+        { ajuste_id: "c1", sku: "VK-015", diferencia: 2 },
+        { ajuste_id: "c1", sku: "VK-015", diferencia: -1 },
+        { ajuste_id: "c2", sku: "VK-015", diferencia: 9 },
+        { ajuste_id: "c3", sku: "VK-015", diferencia: 5 },
+        { ajuste_id: "c4", sku: "VK-015", diferencia: 3 },
+      ],
+    );
+    assert.equal(rec.get("VK-015"), 5);
+    const corto = evaluarLinea("VK-015", 1, 2, 6, 1, 0);
+    assert.equal(corto.bloquea, false);
+    assert.equal(corto.historialOk, false);
+  });
+
+  it("el subtotal del pie es la suma de las líneas (AS 1–15 dic: 456.84, no 456.94)", async () => {
+    const db = new MemoryDb();
+    const precios = [
+      ["AS-001", 17.51, 1], ["AS-002", 11.26, 11], ["AS-004", 16.91, 5], ["AS-005", 18.41, 3],
+      ["AS-007", 20.29, 1], ["AS-009", 14.35, 8], ["AS-010", 20.3, 2],
+    ] as const;
+    db.tables.set("erp_proveedores", [{ id: "as", nombre: "Allskin Company S.A.S", activo: true }]);
+    db.tables.set("erp_productos", precios.map(([sku], i) => ({ id: "p" + i, sku, nombre: sku, activo: true, uso: "venta", costo_promedio: 99 })));
+    db.tables.set("erp_bodegas", [{ id: VENTA, codigo: "VENTA", nombre: "Venta", tipo: "venta" }]);
+    db.tables.set("erp_stock", []);
+    db.tables.set("erp_movimientos", []);
+    db.tables.set("erp_consignacion_consumo", []);
+    db.tables.set("ordenes_compra", []);
+    db.tables.set("beta_consig_precios", precios.map(([sku, precio]) => ({ familia: "AS", sku, precio, fuente: "manual" })));
+    const ticket: Record<string, unknown> = { id: 1, timestamp: "2026-12-10T15:00:00Z", origin: "beta" };
+    for (const [sku, , qty] of precios) ticket[sku.toLowerCase().replace("-", "_")] = qty;
+    db.tables.set("tickets", [ticket]);
+    const r = await borradorConsig(db, new Date("2026-12-16T15:00:00Z"), { proveedor_id: "as", familia: "AS", anio: 2026, mes: 12, quincena: 1 });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    const fact = (r.fact as { sku: string; vendido: number; subtotal: number }[]).filter((it) => it.vendido > 0);
+    const suma = Math.round(fact.reduce((a, it) => a + it.subtotal, 0) * 100) / 100;
+    assert.deepEqual(fact.map((it) => [it.sku, it.subtotal]), [
+      ["AS-001", 17.51], ["AS-002", 123.86], ["AS-004", 84.55], ["AS-005", 55.23],
+      ["AS-007", 20.29], ["AS-009", 114.8], ["AS-010", 40.6],
+    ]);
+    assert.equal(suma, 456.84);
+    const tot = r.totales as { subtotal: number; iva: number; total: number };
+    assert.equal(tot.subtotal, suma);
+    assert.equal(tot.iva, 68.53);
+    assert.equal(tot.total, 525.37);
+  });
+
   it("cns_calc marca en rojo solo la falta real de unidades y no bloquea por el duplicado de julio", async () => {
     const db = new MemoryDb();
     db.tables.set("sesiones", [{ token: "adm", uid: "admin", rol: "super_admin", name: "Emilia", exp: "2099-01-01T00:00:00.000Z" }]);

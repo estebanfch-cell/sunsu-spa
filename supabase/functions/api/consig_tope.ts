@@ -14,19 +14,90 @@ const DOCS_RECEPCION = new Set(["recepcion", "restock", "entrada", "oc"]);
 
 export type SkuDe = (m: Row) => string;
 
+/** Bodegas cuyo conteo físico es mercadería del proveedor (Venta / Consignación). Cabina y Oficina no. */
+const BODEGAS_CONTEO_RECIBIDO = new Set(["", "CONSIGNACION", "VENTA", "BCONSIG"]);
+
+function compacto(v: string): string {
+  return v.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+/** «aj002» dentro de «reg1204aj002as009» sí; dentro de «aj0021» no. */
+function blobTieneClave(blob: string, clave: string): boolean {
+  if (clave.length < 3 || !blob) return false;
+  let i = 0;
+  while ((i = blob.indexOf(clave, i)) >= 0) {
+    const after = blob[i + clave.length];
+    if (!after || !/\d/.test(after)) return true;
+    i += 1;
+  }
+  return false;
+}
+function clavesAjuste(a: Row): string[] {
+  return [...new Set([compacto(s(a.numero)), compacto(s(a.id))].filter((k) => k.length >= 3))];
+}
+/** Conteo físico ya aplicado. Un pendiente, un rechazo o una corrección suelta no entran. */
+export function ajustesConteoAplicados(ajustes: Row[]): Row[] {
+  return ajustes.filter((a) => {
+    const est = s(a.estado);
+    if (est === "pendiente" || est === "rechazado" || est === "cancelado") return false;
+    if (est && est !== "aplicado") return false;
+    if (!est && !s(a.aplicado_at)) return false;
+    return s(a.origen) === "conteo" || /conteo/i.test(s(a.motivo)) || /conteo/i.test(s(a.nota));
+  });
+}
+function esMovConteoFisico(m: Row, claves: string[]): boolean {
+  const tipo = s(m.tipo), doc = s(m.doc_tipo);
+  if (tipo === "conteo" || doc === "conteo" || doc === "conteo_fisico") return true;
+  if (tipo !== "ajuste" && doc !== "ajuste") return false;
+  if (/conteo/i.test(s(m.nota) + " " + s(m.doc_numero))) return true;
+  const blob = compacto([m.legacy_ref, m.nota, m.doc_id, m.doc_numero].map((x) => s(x)).join(" "));
+  return claves.some((k) => blobTieneClave(blob, k));
+}
+
 /** Recibido por SKU = recepciones del kardex + sus anulaciones / reversos (mismo tipo de documento)
- *  + el stock que un conteo físico encontró y ninguna recepción había registrado (AJ de conteo).
- *  Un ajuste suelto (corrección, merma) no es una recepción: no infla el tope. */
-export function recibidoPorSku(movs: Row[], skuDe: SkuDe): Map<string, number> {
+ *  + el stock que un conteo físico aplicado encontró (o no encontró).
+ *  El conteo suma o resta aunque la nota del kardex ya no diga «conteo»: la copia de conciliación
+ *  dejó «reg1204:aj002:AS-009» y el motivo vive en beta_ajustes. Un ajuste suelto (corrección, merma,
+ *  daño) no es una recepción: no mueve el tope. Un conteo que ya está en el kardex no se vuelve a sumar
+ *  desde la línea del ajuste. */
+export function recibidoPorSku(movs: Row[], skuDe: SkuDe, ajustes: Row[] = [], lineasAj: Row[] = []): Map<string, number> {
+  const aplicados = ajustesConteoAplicados(ajustes);
+  const claves = aplicados.flatMap(clavesAjuste);
+  const vistos = new Set<string>();
   const out = new Map<string, number>();
+  const add = (sku: string, d: number) => {
+    if (!sku || !d) return;
+    out.set(sku, round2((out.get(sku) || 0) + d));
+  };
+  const marcar = (m: Row) => {
+    const blob = compacto([m.legacy_ref, m.nota, m.doc_id, m.doc_numero].map((x) => s(x)).join(" "));
+    for (const k of claves) if (blobTieneClave(blob, k)) vistos.add(k);
+    const doc = s(m.doc_id);
+    if (!doc) return;
+    for (const a of aplicados) {
+      if (doc !== s(a.id) && doc !== s(a.conteo_id)) continue;
+      for (const k of clavesAjuste(a)) vistos.add(k);
+    }
+  };
   for (const m of movs) {
     const tipo = s(m.tipo), doc = s(m.doc_tipo);
-    const esConteo = n(m.delta) > 0 && (tipo === "conteo" || doc === "conteo" || doc === "conteo_fisico" || (tipo === "ajuste" && /conteo/i.test(s(m.nota))));
-    const esRec = esConteo || tipo === "recepcion" || (DOCS_RECEPCION.has(doc) && (tipo === "anulacion" || tipo === "ajuste"));
+    if (esMovConteoFisico(m, claves)) {
+      marcar(m);
+      add(skuDe(m), n(m.delta));
+      continue;
+    }
+    const esRec = tipo === "recepcion" || (DOCS_RECEPCION.has(doc) && (tipo === "anulacion" || tipo === "ajuste"));
     if (!esRec) continue;
-    const sku = skuDe(m);
-    if (!sku) continue;
-    out.set(sku, round2((out.get(sku) || 0) + n(m.delta)));
+    add(skuDe(m), n(m.delta));
+  }
+  for (const a of aplicados) {
+    const ks = clavesAjuste(a);
+    if (ks.some((k) => vistos.has(k))) continue;
+    const bod = s(a.bodega).toUpperCase();
+    if (!BODEGAS_CONTEO_RECIBIDO.has(bod)) continue;
+    for (const l of lineasAj) {
+      if (s(l.ajuste_id) !== s(a.id) && s(l.ajuste_id) !== s(a.numero)) continue;
+      add(skuCode(s(l.sku)), n(l.diferencia));
+    }
   }
   return out;
 }
@@ -275,14 +346,14 @@ export function cruceMigo(facturas: Row[], tickets: TicketCruce[], ini: string, 
 /** Carga lo necesario y evalúa las líneas [{sku, cantidad}] de una OC de consignación del periodo ini..fin. */
 export async function controlConsig(db: Db, lineas: { sku: string; cantidad: number }[], ini: string, fin: string, excluir: Set<string> = new Set()): Promise<{ lineas: Control[]; bloqueos: Control[]; rojas: Control[]; migoDatos: boolean; error?: string }> {
   const all = async (t: string) => { try { return await db.all(t); } catch { return [] as Row[]; } };
-  const [prods, movs, ordenes, ocs, ocl, migoRows, stock, tickets, links] = await Promise.all([all("erp_productos"), all("erp_movimientos"), all("ordenes_compra"), all("erp_oc"), all("erp_oc_lineas"), all("beta_migo_facturas_vivo"), all("erp_stock"), all("tickets"), all("beta_cuadre_link")]);
+  const [prods, movs, ordenes, ocs, ocl, migoRows, stock, tickets, links, ajustes, ajLineas] = await Promise.all([all("erp_productos"), all("erp_movimientos"), all("ordenes_compra"), all("erp_oc"), all("erp_oc_lineas"), all("beta_migo_facturas_vivo"), all("erp_stock"), all("tickets"), all("beta_cuadre_link"), all("beta_ajustes"), all("beta_ajuste_lineas")]);
   const porId = new Map(prods.map((p) => [s(p.id), p]));
   const porSku = new Set(prods.map((p) => skuCode(s(p.sku))));
   const alterno = new Map<string, string>();
   for (const p of prods) for (const k of [p.sku_proveedor, p.codigo_interno]) { const c = skuCode(s(k)); if (c && !porSku.has(c)) alterno.set(c, skuCode(s(p.sku))); }
   const canon = (c: string) => porSku.has(c) ? c : (alterno.get(c) || c);
   const skuDeProducto = (id: string) => { const p = porId.get(id); return p ? skuCode(s(p.sku)) : ""; };
-  const rec = recibidoPorSku(movs, (m) => skuDeProducto(s(m.producto_id)));
+  const rec = recibidoPorSku(movs, (m) => skuDeProducto(s(m.producto_id)), ajustes, ajLineas);
   const cob = cobradoPorSku(ordenes, ocs, ocl, skuDeProducto, excluir);
   const linkDe = new Map<number, Row>();
   for (const L of links) if (s(L.factura) && s(L.estado) !== "rechazado") linkDe.set(n(L.ticket_id), L);
