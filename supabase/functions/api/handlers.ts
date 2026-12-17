@@ -28,7 +28,7 @@ import { cedVariantes, consultar, type Filtro } from "./query.ts";
 import { comisionUnidad, preciosDe, tipoDe, utilidadProducto } from "./productos.ts";
 import { aplicarSnapsATicket, cargarPreciosOc, snapsPorClave } from "./costos_reales.ts";
 import { claveDe } from "./ticket_beta.ts";
-import { extraerCodigosGc, fechaVenta as fechaVentaGift, giftReactivable, leerNotas, normCod as normCodGc, parseCodigoGc, proponerCodigoFisico, siguientesGift, sufijoNumerico, validoPorDefecto, vendidaGift as vendidaGc } from "./gift_beta.ts";
+import { extraerCodigosGc, fechaVenta as fechaVentaGift, giftReactivable, leerNotas, normCod as normCodGc, parseCodigoGc, proponerCodigoFisico, siguientesGift, sufijoNumerico, validoPorDefecto, vendidaGift as vendidaGc, type CompradorGc } from "./gift_beta.ts";
 import { corregirCajasGiftPayload } from "./caja_gift_ticket.ts";
 import { buscarPaquetesEn } from "./paq_buscar.ts";
 import { lineasRecepDe, periodoLabel as periodoRecepLabel, recepcionDeCiclo } from "./comision_recepcion.ts";
@@ -1132,6 +1132,12 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
   base.so_num = soNum;
   const errGc = await validarVentaGift(ctx, p);
   if (errGc) return { error: errGc };
+  // validarVentaGift ya dejó en cada slot el código final (el pedido, o -B si era de otra persona).
+  // La línea del ticket tiene que nacer con esos mismos códigos, no con los que mandó el navegador.
+  {
+    const textoConv = giftCardDeSlots(slotsPaq2gcDe(p));
+    if (textoConv && (!s(base.gift_card) || /^GC\b/i.test(s(base.gift_card)))) base.gift_card = textoConv;
+  }
   // TK2002: si confirmaron una sesión (pack nuevo o activo) y colQ llegó vacío
   // (p.ej. gift cruzada con el paquete, cobro distinto de «paquete»), no dejar `paquete` vacío
   // o el facial se cobra como línea aparte.
@@ -1161,6 +1167,7 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
     catch (e) { ventaGc.errores.push(e instanceof Error ? e.message : String(e)); }
   }
   let paqueteFila: number | null = null;
+  let gcSlotsOut: R[] = [];
   // TK110: la venta de paquete crea su paquete aunque falte la cédula (basta el nombre).
   if ((s(p.pack3) || s(p.pack6)) && (s(p.cedula) || s(p.nombre))) {
     const paqRow = await nextSheet(ctx.db, "paquetes");
@@ -1177,9 +1184,16 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
     paqueteFila = paqSaved && paqSaved.sheet_row != null && paqSaved.sheet_row !== "" ? n(paqSaved.sheet_row) : paqRow;
     const slots = ([] as R[]).concat((p.paq2gcSlots3 as R[]) || [], (p.paq2gcSlots6 as R[]) || []).filter((x) => x && x.codigo);
     if (slots.length) {
+      const comprador = compradorDe(p);
       if (!ctx.db.prueba) {
-        const errSlots = resolverCodigosFisicosSlots(await ctx.db.all("gift_cards"), slots);
+        const errSlots = resolverCodigosFisicosSlots(await ctx.db.all("gift_cards"), slots, comprador);
         if (errSlots.length) ventaGc.errores.push(...errSlots);
+      }
+      const textoConv = giftCardDeSlots(slots);
+      if (saved && textoConv && (!s(saved.gift_card) || /^GC\b/i.test(s(saved.gift_card))) && s(saved.gift_card) !== textoConv) {
+        const match = saved.id != null ? { id: saved.id } : { beta_num: s(saved.beta_num) };
+        await ctx.db.write(actor, "tickets", "update", match, { gift_card: textoConv });
+        saved.gift_card = textoConv;
       }
       const colSlots = "SI, " + slots.map((x) => s(x.codigo)).filter(Boolean).join(", ");
       const ventaSlots = await registrarVentaGiftTicket(ctx, ses, { ...p, colS: colSlots }, soNum || ticket);
@@ -1187,6 +1201,7 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
       ventaGc.errores.push(...ventaSlots.errores);
       await marcarSlotsGC(ctx, actor, paqueteFila, slots);
       await enriquecerGiftsDePaquete(ctx, actor, slots, paqSaved);
+      gcSlotsOut = slots.map((sl) => ({ codigo: s(sl.codigo), tipo: /fisic/i.test(s(sl.tipo)) ? "fisica" : "digital" }));
     }
   }
   {
@@ -1213,6 +1228,7 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
     ...(fAt.tarde ? { subido_tarde: true, fecha_atencion: fAt.fecha, comision_factor: 0.5, aviso_tarde: PROMPT_TARDE_TEXTO } : {}),
     gc: gcAplicada && gcAplicada.ok ? gcAplicada : undefined,
     gc_venta: ventaGc.hechos.length ? ventaGc.hechos : undefined,
+    gc_slots: gcSlotsOut.length ? gcSlotsOut : undefined,
     gc_error: ventaGc.errores.length ? "Gift card sin registrar: " + ventaGc.errores.join(" · ") + ". Avisa a administración." : undefined,
     fotosPendientes: fotosWarn.length ? "La beta guardó el ticket. Alguna foto no cupo (límite 1.5 MB) y no se subió a Drive." : undefined,
   };
@@ -2257,12 +2273,27 @@ function mismoComprador(g: R, cedula: string, nombre: string, apellido: string):
 function slotsPaq2gcDe(p: R): R[] {
   return ([] as R[]).concat((p.paq2gcSlots3 as R[]) || [], (p.paq2gcSlots6 as R[]) || []).filter((x) => x && s(x.codigo));
 }
-/** Reescribe el código de cada slot con el sufijo libre (-B, …) si el base ya está vendido. */
-export function resolverCodigosFisicosSlots(rows: R[], slots: R[]): string[] {
+function compradorDe(p: R): CompradorGc {
+  return { cedula: s(p.cedula), nombre: s(p.nombre), apellido: s(p.apellido) };
+}
+/** Misma línea que arma el navegador en col R: «GC, 26-210, 26-211[F]». */
+export function giftCardDeSlots(slots: R[]): string {
+  const bits = (slots || []).map((sl) => {
+    const c = s(sl && sl.codigo);
+    if (!c) return "";
+    return c + (/fisic/i.test(s(sl.tipo)) ? "[F]" : "");
+  }).filter(Boolean);
+  return bits.length ? "GC, " + bits.join(", ") : "";
+}
+/**
+ * Reescribe el código de cada slot con el sufijo libre (-B, …) solo si el base es de otra persona
+ * o de otra tarjeta física. Si ya está vendido a esta compradora, se queda el código (se reutiliza la fila).
+ */
+export function resolverCodigosFisicosSlots(rows: R[], slots: R[], comprador?: CompradorGc | null): string[] {
   const errores: string[] = [];
   const exclude: string[] = [];
   for (const sl of slots) {
-    const prop = proponerCodigoFisico(rows, s(sl.codigo), exclude);
+    const prop = proponerCodigoFisico(rows, s(sl.codigo), exclude, comprador);
     if (prop.error) { errores.push(prop.error); continue; }
     sl.codigo = prop.codigo;
     if (prop.aviso) sl.aviso = prop.aviso;
@@ -2274,7 +2305,7 @@ export async function validarVentaGift(ctx: Ctx, p: R): Promise<string | null> {
   const slots = slotsPaq2gcDe(p);
   const rows = (!ctx.db.prueba && (codigosVentaGift(p.colS).length || slots.length)) ? await ctx.db.all("gift_cards") : [];
   if (slots.length && !ctx.db.prueba) {
-    const errSlots = resolverCodigosFisicosSlots(rows, slots);
+    const errSlots = resolverCodigosFisicosSlots(rows, slots, compradorDe(p));
     if (errSlots.length) return errSlots[0];
   }
   const cods = [...codigosVentaGift(p.colS), ...slots.map((x) => s(x.codigo)).filter(Boolean)];
@@ -2557,7 +2588,38 @@ reg("getSeguimientoPaquetes", "any", async (p, ctx, ses) => {
 });
 reg("marcarUsoManual", "any", async (p, ctx, ses) => marcarUso(p, ctx, ses, false));
 reg("marcarPrimerUsoPaquete", "any", async () => ({ error: "La primera sesión no se marca sola. Márcala en el paquete." }));
+function slotsGcDeParam(raw: unknown): R[] {
+  let v = raw;
+  if (typeof v === "string" && v.trim()) {
+    try { v = JSON.parse(v); } catch { return []; }
+  }
+  return Array.isArray(v) ? (v as R[]).filter((x) => x && s(x.codigo)) : [];
+}
+function marcasGiftDe(row: R): number {
+  return USO_FIELDS.filter(([, f]) => /gift\s*card/i.test(s(row[f]))).length;
+}
+/** El navegador viejo manda cédula + sku + slots (sin fila). El ticket nuevo ya marcó esas sesiones. */
+async function marcarUsoGCLegacy(p: R, ctx: Ctx, ses: Ses): Promise<R> {
+  const slots = slotsGcDeParam(p.slots);
+  if (!slots.length) return { error: "Faltan parámetros" };
+  const ec = ecuadorParts(ctx.now);
+  const ced = normCedula(p.cedula);
+  const skuN = skuCode(s(p.sku)) || s(p.sku);
+  const hits = (await ctx.db.all("paquetes")).filter((r) => !r.borrado_at && normCedula(r.cedula) === ced && !!skuN && (s(r.sku) === s(p.sku) || s(r.sku).includes(skuN) || skuCode(s(r.sku)) === skuN));
+  const hoy = hits.filter((r) => n(r.dia) === ec.d && n(r.mes) === ec.m && n(r.ano) === ec.y);
+  const row = (hoy.length ? hoy : hits).slice(-1)[0];
+  if (!row) return { error: "Paquete no encontrado (ced:" + s(p.cedula) + " sku:" + s(p.sku) + ")" };
+  // crearTicket ya apuntó las sesiones a los códigos finales. No volver a marcar con los del navegador
+  // (podrían ser los de antes del sufijo y llenar sesiones de más).
+  const ya = marcasGiftDe(row);
+  if (ya) return { ok: true, filled: ya, row: row.sheet_row, ya: true };
+  const patch = patchSlotsGC(row, slots);
+  if (Object.keys(patch).length) await ctx.db.write(actorOf(ses), "paquetes", "update", { sheet_row: row.sheet_row }, patch);
+  return { ok: true, filled: Object.keys(patch).length / 2, row: row.sheet_row };
+}
 reg("marcarUsoGC", "any", async (p, ctx, ses) => {
+  // Forma del ticket (cedula, sku, slots). La de una sola sesión sigue siendo fila + slot + codigo.
+  if (!n(p.fila) && (Array.isArray(p.slots) || s(p.slots) !== "")) return marcarUsoGCLegacy(p, ctx, ses);
   const row = await rowBySheet(ctx.db, "paquetes", n(p.fila));
   if (!row || row.borrado_at) return { error: "Paquete no encontrado" };
   const slot = Math.max(1, n(p.slot) || 1) - 1;

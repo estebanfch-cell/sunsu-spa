@@ -48,6 +48,6 @@ describe("Subtotal de la lista de tickets", () => {
     assert.match(readFileSync(new URL("sw.js", root), "utf8"), /const CACHE = "sunsu-2026-12-17-ERR522"/);
     const html = readFileSync(new URL("index.html", root), "utf8");
     assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-17-ERR522"/);
-    assert.match(html, /beta-screens\.js\?v=20261215dev98iva/);
+    assert.match(html, /beta-screens\.js\?v=20261217gcdup/);
   });
 });

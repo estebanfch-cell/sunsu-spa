@@ -221,12 +221,16 @@ describe("TK149 · conversión paquete→GC hereda el facial del paquete", () =>
     assert.equal(r.saldo, 0);
   });
 
-  it("el front de conversión escribe facial + valor + pack en las notas", () => {
+  it("la conversión ya no pre-registra las gift cards: el servidor escribe facial, valor y pack", () => {
     const js = readFileSync(new URL("../../../beta-screens.js", import.meta.url), "utf8");
-    assert.match(js, /function notasConvPaqueteGC/);
-    assert.match(js, /function facialDePackTxt/);
-    assert.match(js, /SUNSU-44':'SUNSU-40/);
-    assert.match(js, /encodeURIComponent\(notasConvPaqueteGC\(s\)\)/);
+    const envio = js.slice(js.indexOf("const _slotsGC"), js.indexOf("var _packsNuevos"));
+    assert.doesNotMatch(envio, /action=registrarGC/);
+    assert.doesNotMatch(envio, /action=marcarUsoGC/);
+    const ventas = readFileSync(new URL("ventas.ts", import.meta.url), "utf8");
+    assert.match(ventas, /export function datosGiftConvPaquete/);
+    assert.match(ventas, /Conv\. paquete/);
+    const handlers = readFileSync(new URL("handlers.ts", import.meta.url), "utf8");
+    assert.match(handlers, /enriquecerGiftsDePaquete/);
   });
 });
 

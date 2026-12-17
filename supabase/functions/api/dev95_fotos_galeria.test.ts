@@ -30,7 +30,7 @@ describe("DEV-95 · código", () => {
   });
   it("caché del sw y ?v= actualizados", () => {
     assert.match(readFileSync(new URL("sw.js", root), "utf8"), /const CACHE = "sunsu-2026-12-17-ERR522"/);
-    assert.match(readFileSync(new URL("index.html", root), "utf8"), /beta-screens\.js\?v=20261215dev98iva/);
+    assert.match(readFileSync(new URL("index.html", root), "utf8"), /beta-screens\.js\?v=20261217gcdup/);
   });
 });
 

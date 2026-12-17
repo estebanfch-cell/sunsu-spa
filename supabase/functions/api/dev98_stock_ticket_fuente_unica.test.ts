@@ -160,7 +160,7 @@ describe("DEV-98 el teléfono no se queda con un stock viejo", () => {
     const pg = (html.match(/window\.SUNSU_CACHE = "([^"]+)"/) || [])[1];
     assert.equal(sw, "sunsu-2026-12-17-ERR522");
     assert.equal(pg, sw);
-    assert.match(html, /beta-screens\.js\?v=20261215dev98iva/);
+    assert.match(html, /beta-screens\.js\?v=20261217gcdup/);
   });
 });
 
