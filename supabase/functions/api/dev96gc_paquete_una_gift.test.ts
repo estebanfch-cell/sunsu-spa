@@ -15,7 +15,7 @@ type Ctx = Record<string, any>;
 
 function bloque(): string {
   const a = js.indexOf("function _allReservedFilas(");
-  const b = js.indexOf("function notasConvPaqueteGC(");
+  const b = js.indexOf("function selPaqGCTipo(");
   const c = js.indexOf("/* DEV-96-GC: agregar");
   const d = js.indexOf("/* TK188: «Siguiente código");
   assert.ok(a > 0 && b > a && c > 0 && d > c, "bloques de la conversión paquete→GC");

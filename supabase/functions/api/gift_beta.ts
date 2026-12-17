@@ -1,6 +1,6 @@
 // Gift cards estilo MineCore (TK20): reglas puras. Las filas viven en gift_cards (la hoja);
 // lo nuevo (para/de/servicio/validez/tickets/historial) en beta_gift_ajustes.
-import { n, s, type Row } from "./domain.ts";
+import { n, normCedula, normNombre, s, type Row } from "./domain.ts";
 
 export const normCod = (c: unknown) => s(c).trim().toUpperCase();
 
@@ -87,15 +87,46 @@ export function siguienteSufijoLibre(rows: Row[], base: string, exclude: Iterabl
 
 export type PropuestaCodigoGc = { codigo: string; aviso?: string; error?: string };
 
+/** Compradora del ticket, para no tratar como colisión la fila que ella misma acaba de ocupar. */
+export type CompradorGc = { cedula?: unknown; nombre?: unknown; apellido?: unknown };
+
+/** Misma persona por cédula o por nombre. Una fila sin titular no cuenta como coincidencia. */
+export function mismoTitularGift(row: Row, c?: CompradorGc | null): boolean {
+  if (!c) return false;
+  const c1 = normCedula(s(row.cedula_comprador)), c2 = normCedula(c.cedula);
+  if (c1 && c2 && c1 === c2) return true;
+  const n1 = normNombre(s(row.nombre_comprador) + " " + s(row.apellido_comprador));
+  const n2 = normNombre(s(c.nombre) + " " + s(c.apellido));
+  return !!(n1 && n2 && n1 === n2);
+}
+
+/**
+ * La fila viva de este código ya es de esta compradora y no está usada: es el mismo alta
+ * (el navegador la registró antes, o es un reintento), no otra tarjeta. No reutilizar si
+ * otro slot de este ticket ya se quedó el código.
+ */
+export function giftReutilizable(rows: Row[], codigo: unknown, comprador?: CompradorGc | null, exclude: Iterable<string> = []): boolean {
+  if (!comprador) return false;
+  const p = parseCodigoGc(codigo);
+  if (!p) return false;
+  const excl = [...exclude].map((c) => normCod(c));
+  if (excl.includes(p.codigo)) return false;
+  const row = rows.find((r) => !r.borrado_at && normCod(r.codigo_gc) === p.codigo);
+  if (!row || usadaGift(row) || !vendidaGift(row)) return false;
+  return mismoTitularGift(row, comprador);
+}
+
 /**
  * Código físico que el staff puede escribir al convertir un paquete.
  * Si el exacto está libre y no hay familia vendida, se usa tal cual.
- * Si el base ya está tomado, se propone el siguiente sufijo (p. ej. 26-189-B).
+ * Si el exacto ya está vendido a la misma compradora, se reutiliza esa fila (sin -B).
+ * Si el base ya está tomado por otra persona o por otra tarjeta física, se propone el siguiente sufijo (p. ej. 26-189-B).
  */
-export function proponerCodigoFisico(rows: Row[], deseado: unknown, exclude: Iterable<string> = []): PropuestaCodigoGc {
+export function proponerCodigoFisico(rows: Row[], deseado: unknown, exclude: Iterable<string> = [], comprador?: CompradorGc | null): PropuestaCodigoGc {
   const p = parseCodigoGc(deseado);
   if (!p) return { codigo: "", error: "Código inválido. Usa el formato 26-189 o 26-189-B." };
   const excl = [...exclude].map((c) => normCod(c));
+  if (giftReutilizable(rows, p.codigo, comprador, exclude)) return { codigo: p.codigo };
   const exactoVendido = rows.some((r) => !r.borrado_at && normCod(r.codigo_gc) === p.codigo && (vendidaGift(r) || usadaGift(r))) || excl.includes(p.codigo);
   const familiaVendida = rows.some((r) => !r.borrado_at && parseCodigoGc(r.codigo_gc)?.base === p.base && (vendidaGift(r) || usadaGift(r)));
   const familiaEnTicket = excl.some((c) => parseCodigoGc(c)?.base === p.base && parseCodigoGc(c)!.codigo !== p.codigo);
