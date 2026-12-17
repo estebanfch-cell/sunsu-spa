@@ -69,6 +69,7 @@ import { SupabaseDb } from "./db.ts";
 import { LEGACY_APPS_SCRIPT_URL } from "./domain.ts";
 import type { Row } from "./domain.ts";
 import { ENGINE_HEADER, SUNSU_ENGINE } from "./sunsu_version.ts";
+import { empaquetarRespuesta, MSG_DATOS, respuestaErrorApi } from "./upstream.ts";
 
 declare const Deno: {
   serve: (h: (req: Request) => Promise<Response> | Response) => void;
@@ -157,13 +158,19 @@ Deno.serve(async (req) => {
     } catch { /* la medición nunca tumba el pedido */ }
     // Beta (_fmt): cédulas/RUC/pasaportes y celulares limpios en toda respuesta (solo lectura; la hoja no cambia).
     const data = body && (body as Record<string, unknown>)._fmt ? formatearRespuesta(data0) : data0;
+    // 17/12/2026: un 522/5xx o un HTML de Cloudflare no sale con HTTP 200 ni con el cuerpo crudo.
+    const packed = empaquetarRespuesta(data);
     const cb = url.searchParams.get("callback");
     if (cb && /^[$A-Z_a-z][0-9A-Z_$a-z]*$/.test(cb)) {
-      return new Response(`${cb}(${JSON.stringify(data)})`, { headers: { "content-type": "application/javascript", ...CORS } });
+      return new Response(`${cb}(${JSON.stringify(packed.data)})`, { headers: { "content-type": "application/javascript", ...CORS } });
     }
-    const auth = !!(data && typeof data === "object" && ((data as Row).auth_error === true || (data as Row).error === "Inicia sesión"));
-    return json(data, auth ? 401 : 200);
+    return json(packed.data, packed.status);
   } catch (e) {
-    return json({ error: e instanceof Error ? e.message : String(e) });
+    const pub = respuestaErrorApi(e);
+    if (pub.status >= 500) {
+      const detalle = e instanceof Error ? e.message : String(e);
+      if (detalle && detalle !== MSG_DATOS) console.error(JSON.stringify({ upstream: action, detalle: detalle.slice(0, 500) }));
+    }
+    return json(pub.body, pub.status);
   }
 });

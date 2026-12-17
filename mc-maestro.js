@@ -27,6 +27,13 @@
     var dirty = m && m.isDirty && m.isDirty();
     return !dirty || confirm("Hay cambios sin guardar. ¿Salir igual?");
   }
+  function errPane(e) {
+    var msg = (e && e.message) || e || "No se pudo cargar";
+    if (typeof window.sunsuErrorHtml === "function") return window.sunsuErrorHtml({ error: String(msg) });
+    var raw = String(msg);
+    if (/<!doctype|<html[\s>]/i.test(raw) || /\b(502|503|504|52\d)\b/.test(raw)) raw = "El servidor de datos no responde en este momento. Inténtalo de nuevo.";
+    return '<p class="err">' + esc(raw) + "</p>";
+  }
 
   function register(name, spec) {
     mods[name] = spec;
@@ -162,7 +169,7 @@
     var sel = m.sel ? m.sel(route) : String((route && (route.id || route.sub)) || "");
     var detail = "";
     try { detail = m.renderDetail ? await m.renderDetail(route) : ""; }
-    catch (e) { detail = '<p class="err">' + esc((e && e.message) || e) + "</p>"; }
+    catch (e) { detail = errPane(e); }
     var has = m.hasItems ? m.hasItems() : !!((m.items && m.items()) || []).length;
     var list = has ? listRowsHTML(name, sel) : '<div class="ss-md-empty"></div>';
     return shellHTML(name, list, detail || "");
@@ -190,7 +197,8 @@
     setTitle(title);
     pane.innerHTML = '<p class="note"></p>';
     try { pane.innerHTML = m.renderDetail ? await m.renderDetail(route) : ""; }
-    catch (e) { pane.innerHTML = '<p class="err">' + esc((e && e.message) || e) + "</p>"; }
+    catch (e) { pane.innerHTML = errPane(e); }
+    if (typeof window.sunsuPintarAvisoRed === "function") window.sunsuPintarAvisoRed();
     var main = document.getElementById("main") || pane.closest("#main, .main") || document;
     if (m.wireDetail) m.wireDetail(main, route);
     paintList(name, m.sel ? m.sel(route) : "");
@@ -214,6 +222,7 @@
       var main = document.getElementById("main");
       setTitle(title);
       main.innerHTML = (typeof banner === "function" ? banner() : "") + await render(name, route);
+      if (typeof window.sunsuPintarAvisoRed === "function") window.sunsuPintarAvisoRed();
       await after(name, main, route);
       return true;
     }

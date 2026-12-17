@@ -34,6 +34,7 @@ export function copiaFilas<T>(rows: T[]): T[] {
 import type { Row } from "./domain.ts";
 import { type Consulta, type Resultado, urlConsulta } from "./query.ts";
 import { armarLote, ColumnaInexistente, cubrir, servir, type Lote, type LoteDef, type RangoRed } from "./lote.ts";
+import { cuerpoEsHtml, ErrorTransitorio, statusEsPasajero, UPSTREAM_TIMEOUT_MS } from "./upstream.ts";
 
 export interface Db {
   all(table: string): Promise<Row[]>;
@@ -141,10 +142,54 @@ export class SupabaseDb implements Db {
   private url: string;
   private key: string;
   private fetchImpl: typeof fetch;
-  constructor(url: string, key: string, fetchImpl: typeof fetch = fetch) {
+  private timeoutMs: number;
+  constructor(url: string, key: string, fetchImpl: typeof fetch = fetch, timeoutMs = UPSTREAM_TIMEOUT_MS) {
     this.url = url;
     this.key = key;
     this.fetchImpl = fetchImpl;
+    this.timeoutMs = timeoutMs > 0 ? timeoutMs : UPSTREAM_TIMEOUT_MS;
+  }
+  /** Llama a PostgREST con tope de tiempo. Un corte o un fallo de red es transitorio: sin HTML en el error. */
+  private async pedir(url: string, init: RequestInit = {}): Promise<Response> {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
+    try {
+      return await this.fetchImpl(url, { ...init, signal: ctrl.signal });
+    } catch (e) {
+      const detalle = e instanceof Error ? e.name + ": " + e.message : String(e);
+      console.error(JSON.stringify({ upstream: "red", url: String(url).split("?")[0], detalle }));
+      throw new ErrorTransitorio();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  private async texto(res: Response): Promise<string> {
+    try { return await res.text(); } catch { return ""; }
+  }
+  /** 5xx, timeout o cuerpo HTML: log del detalle y error corto. Un 4xx JSON se conserva, recortado y sin HTML. */
+  private async rechazar(res: Response, que: string): Promise<never> {
+    const body = await this.texto(res);
+    const status = Number(res.status) || 0;
+    if (statusEsPasajero(status) || cuerpoEsHtml(body)) {
+      console.error(JSON.stringify({ upstream: que, status, body: body.replace(/\s+/g, " ").slice(0, 500) }));
+      throw new ErrorTransitorio();
+    }
+    const corto = body.replace(/\s+/g, " ").trim().slice(0, 300);
+    throw new Error(que + " " + status + (corto ? " " + corto : ""));
+  }
+  private async jsonDe(res: Response, que: string): Promise<unknown> {
+    if (res.status === 416) { await this.texto(res); return []; }
+    if (!res.ok) return this.rechazar(res, que);
+    const body = await this.texto(res);
+    if (cuerpoEsHtml(body)) {
+      console.error(JSON.stringify({ upstream: que, status: res.status, body: body.replace(/\s+/g, " ").slice(0, 500) }));
+      throw new ErrorTransitorio();
+    }
+    if (!body) return null;
+    try { return JSON.parse(body); } catch {
+      console.error(JSON.stringify({ upstream: que, status: res.status, body: body.slice(0, 200) }));
+      throw new Error(que + " respuesta no JSON");
+    }
   }
   private headers(extra: Record<string, string> = {}) {
     return {
@@ -205,9 +250,11 @@ export class SupabaseDb implements Db {
     const t0 = Date.now();
     this.llamadas++;
     const pLote = (async () => {
-      const res = await this.fetchImpl(this.url + "/rest/v1/rpc/" + encodeURIComponent(def.rpc), { method: "POST", headers: this.headers(), body: JSON.stringify({ p: { ...args, todo: def.todo, tablas } }) });
+      const res = await this.pedir(this.url + "/rest/v1/rpc/" + encodeURIComponent(def.rpc), { method: "POST", headers: this.headers(), body: JSON.stringify({ p: { ...args, todo: def.todo, tablas } }) });
       if (!res.ok) { await res.text().catch(() => ""); return null; }
-      return armarLote(await res.json());
+      const body = await res.text();
+      if (cuerpoEsHtml(body)) return null;
+      return armarLote(body ? JSON.parse(body) : null);
     })().catch(() => null).then((l) => { this.anotar("lote:" + def.rpc, t0, l ? l.filas : -1); return l; });
     // Rangos grandes (índice de tickets, 90 días): páginas en paralelo, solo con un token con forma de token de la app.
     const tok = String(args.token || "");
@@ -276,11 +323,10 @@ export class SupabaseDb implements Db {
     const page = 1000;
     const pedir = async (from: number, contar: boolean) => {
       this.llamadas++;
-      const res = await this.fetchImpl(`${this.url}/rest/v1/${encodeURIComponent(table)}?select=*`, {
+      const res = await this.pedir(`${this.url}/rest/v1/${encodeURIComponent(table)}?select=*`, {
         headers: this.headers({ Range: `${from}-${from + page - 1}`, Prefer: contar ? "count=exact" : "count=none" }),
       });
-      if (!res.ok && res.status !== 416) throw new Error(`${table} ${res.status} ${await res.text()}`);
-      const rows = res.status === 416 ? [] : await res.json();
+      const rows = await this.jsonDe(res, table);
       if (!Array.isArray(rows)) throw new Error(`${table} no es una lista`);
       const cr = (res.headers && typeof res.headers.get === "function" && res.headers.get("content-range")) || "";
       const tot = Number(String(cr).split("/")[1]);
@@ -311,9 +357,8 @@ export class SupabaseDb implements Db {
   async archivo(id: string): Promise<Row | null> {
     if (!id) return null;
     this.llamadas++;
-    const res = await this.fetchImpl(`${this.url}/rest/v1/app_archivos?select=*&id=eq.${encodeURIComponent(id)}&limit=1`, { headers: this.headers({ Prefer: "count=none" }) });
-    if (!res.ok) throw new Error(`app_archivos ${res.status} ${await res.text()}`);
-    const rows = await res.json();
+    const res = await this.pedir(`${this.url}/rest/v1/app_archivos?select=*&id=eq.${encodeURIComponent(id)}&limit=1`, { headers: this.headers({ Prefer: "count=none" }) });
+    const rows = await this.jsonDe(res, "app_archivos");
     return Array.isArray(rows) && rows.length ? rows[0] as Row : null;
   }
   /** DEV-100: la misma consulta en el mismo pedido sale de memoria (tk_get repetía beta_cuadre_link ×4, beta_pagos ×2…).
@@ -396,9 +441,8 @@ export class SupabaseDb implements Db {
     if (lim != null) headers.Range = `${d}-${d + Math.max(0, lim - 1)}`;
     else if (d) headers.Range = `${d}-`;
     this.llamadas++;
-    const res = await this.fetchImpl(urlConsulta(this.url, table, q), { headers: this.headers(headers) });
-    if (!res.ok && res.status !== 416) throw new Error(`${table} ${res.status} ${await res.text()}`);
-    const rows = res.status === 416 ? [] : await res.json();
+    const res = await this.pedir(urlConsulta(this.url, table, q), { headers: this.headers(headers) });
+    const rows = await this.jsonDe(res, table);
     const cr = res.headers.get("content-range") || "";
     const tot = q.contar ? Number(cr.split("/")[1]) : NaN;
     return { rows: Array.isArray(rows) ? rows : [], total: Number.isFinite(tot) ? tot : null };
@@ -410,29 +454,25 @@ export class SupabaseDb implements Db {
     this.loteP = null; this.loteTodo.clear(); this.loteParc.clear();
     this.llamadas++;
     const fn = BETA_TABLAS.has(table) ? "app_beta_write" : "app_write";
-    const res = await this.fetchImpl(`${this.url}/rest/v1/rpc/${fn}`, {
+    const res = await this.pedir(`${this.url}/rest/v1/rpc/${fn}`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify({ p_actor: actor, p_table: table, p_op: op, p_match: match || {}, p_row: row || {} }),
     });
-    if (!res.ok) throw new Error(`${fn} ${table} ${res.status} ${await res.text()}`);
-    const data = await res.json();
-    return data || null;
+    const data = await this.jsonDe(res, fn + " " + table);
+    return (data as Row) || null;
   }
   async rpc(name: string, args: Row): Promise<unknown> {
     if (this.memo) this.memo.clear();
     if (this.memoQ) this.memoQ.clear();
     this.loteP = null; this.loteTodo.clear(); this.loteParc.clear();
     this.llamadas++;
-    const res = await this.fetchImpl(`${this.url}/rest/v1/rpc/${encodeURIComponent(name)}`, {
+    const res = await this.pedir(`${this.url}/rest/v1/rpc/${encodeURIComponent(name)}`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(args),
     });
-    if (!res.ok) throw new Error(`rpc ${name} ${res.status} ${await res.text()}`);
-    const text = await res.text();
-    if (!text) return null;
-    return JSON.parse(text);
+    return this.jsonDe(res, "rpc " + name);
   }
 }
 

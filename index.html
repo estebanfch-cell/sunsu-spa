@@ -2650,27 +2650,47 @@ async function apiRed(accion, body = {}) {
     });
   } catch {
     if (tmo) clearTimeout(tmo);
-    if (ctl && ctl.signal && ctl.signal.aborted) return { error: "La conexión tardó demasiado. Inténtalo de nuevo; no se duplica nada.", red: true, transitorio: true, timeout: true };
-    return { error: "No hay conexión con la función api. Inténtalo de nuevo; tu sesión se conserva.", red: true, transitorio: true };
+    const fallo = (ctl && ctl.signal && ctl.signal.aborted)
+      ? { error: "La conexión tardó demasiado. Inténtalo de nuevo; no se duplica nada.", red: true, transitorio: true, timeout: true }
+      : { error: "No hay conexión con la función api. Inténtalo de nuevo; tu sesión se conserva.", red: true, transitorio: true };
+    if (sunsuDebeReintentar(0, fallo, accion, body)) return reintentarLectura(accion, body);
+    return fallo;
   }
   if (tmo) clearTimeout(tmo);
-  // DEV-103 (Comisiones «El servidor está ocupado», 15/12/2026): un 546 (el worker se apagó por pasar 2 s de CPU) o un 5xx
-  // pasajero en una LECTURA se reintenta solo, hasta 3 veces con pausa creciente. Las escrituras nunca se reintentan aquí.
-  const esEscrituraRe = (typeof STOCK_MUEVE !== "undefined" && STOCK_MUEVE.has(String(accion))) || (!sunsuEsLectura(accion) && API_ESCRIBE.test(String(accion)));
-  if (res && res.status >= 500 && !esEscrituraRe && sunsuEsLectura(accion) && !(body && body._sinReintento)) {
-    const intento = Number(body && body._reintento) || 0;
-    if (intento < 3) {
-      await new Promise((r) => setTimeout(r, [900, 2200, 4500][intento]));
-      return apiRed(accion, { ...body, _reintento: intento + 1 });
+  let text = "";
+  try { text = await res.text(); } catch { text = ""; }
+  let data;
+  if (sunsuCuerpoSucio(text)) {
+    data = { error: MSG_DATOS, red: true, transitorio: true };
+  } else {
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      const trans = !res || !res.ok || res.status >= 500;
+      data = trans
+        ? { error: "La función no devolvió JSON.", red: true, transitorio: true }
+        : { error: "La función no devolvió JSON." };
     }
   }
-  let data;
-  try { data = await res.json(); } catch {
-    const trans = !res || !res.ok || res.status >= 500;
-    return trans
-      ? { error: "La función no devolvió JSON.", red: true, transitorio: true }
-      : { error: "La función no devolvió JSON." };
+  if (data && typeof data === "object") {
+    if (res && res.status === 401) data.auth_error = true;
+    if (res && res.status >= 500) { data.red = true; data.transitorio = true; }
+    // 04/12: un 546 (worker sin recursos) o cualquier error del gateway llega como {code,message} sin «error»: pasaba como respuesta buena y rompía pantallas (p.foto_data).
+    if (res && (res.status >= 500 || (!res.ok && res.status !== 401)) && !data.error && !Array.isArray(data) && (data.message || data.code || res.status >= 500)) {
+      data.error = "El servidor está ocupado. Inténtalo de nuevo en unos segundos."; data.red = true; data.transitorio = true;
+    }
+    // 17/12/2026: HTTP 200 con «sesiones 522 <!DOCTYPE…» (o un 503 marcado transitorio) también se reintenta en lecturas.
+    if (!Array.isArray(data) && (data.transitorio || data.red || sunsuCuerpoSucio(data.error || data.message || ""))) {
+      data.red = true;
+      data.transitorio = true;
+      var st = res ? res.status : 0;
+      if (sunsuCuerpoSucio(data.error || data.message || "") || st === 502 || st === 503 || st === 504 || (st >= 520 && st <= 530)) data.error = MSG_DATOS;
+      else if (!data.error) data.error = MSG_DATOS;
+    }
   }
+  // DEV-103: una lectura con 5xx, corte de red o error transitorio (522/HTML) se reintenta sola, hasta 3 veces.
+  // Las escrituras nunca se reintentan aquí.
+  if (sunsuDebeReintentar(res ? res.status : 0, data, accion, body)) return reintentarLectura(accion, body);
   try {
     var engHdr = res.headers.get("X-Sunsu-Engine-Version") || res.headers.get("x-sunsu-engine-version");
     if (engHdr && window.SunsuUpdate && window.SunsuUpdate.notarMotor) window.SunsuUpdate.notarMotor(engHdr);
@@ -2686,14 +2706,6 @@ async function apiRed(accion, body = {}) {
         return Object.assign({}, u, { u: hecho, f: txt, usado: !!(u && u.usado) || hecho, fecha: txt });
       });
     });
-  }
-  if (data && typeof data === "object") {
-    if (res && res.status === 401) data.auth_error = true;
-    if (res && res.status >= 500) { data.red = true; data.transitorio = true; }
-    // 04/12: un 546 (worker sin recursos) o cualquier error del gateway llega como {code,message} sin «error»: pasaba como respuesta buena y rompía pantallas (p.foto_data).
-    if (res && (res.status >= 500 || (!res.ok && res.status !== 401)) && !data.error && !Array.isArray(data) && (data.message || data.code || res.status >= 500)) {
-      data.error = "El servidor está ocupado. Inténtalo de nuevo en unos segundos."; data.red = true; data.transitorio = true;
-    }
   }
   if (data && typeof data === "object" && !data.error && typeof STOCK_MUEVE !== "undefined" && STOCK_MUEVE.has(String(accion))) { try { setTimeout(invalidarStock, 0); } catch (eInv) {} }
   if (data && data.requiere_aprobacion && !body.aprobar_negativo) {
@@ -3833,8 +3845,73 @@ function pintarFly() {
 function banner() {
   return "";
 }
+const MSG_DATOS = "El servidor de datos no responde en este momento. Inténtalo de nuevo.";
+function sunsuCuerpoSucio(s) {
+  s = String(s || "");
+  return /<!doctype|<html[\s>]/i.test(s) || /\b(502|503|504|520|521|522|523|524|525|526|527|530)\b/.test(s);
+}
+function sunsuMsgError(raw) {
+  var s = raw && typeof raw === "object" ? String(raw.error || raw.message || "") : String(raw == null ? "" : raw);
+  if (!s) return "No se pudo cargar.";
+  if (sunsuCuerpoSucio(s)) return MSG_DATOS;
+  return s;
+}
+function sunsuEsTransitorio(d) {
+  if (!d) return false;
+  if (typeof d === "string") return sunsuCuerpoSucio(d) || d.indexOf(MSG_DATOS) >= 0;
+  if (d.transitorio || d.red || d.timeout) return true;
+  var s = String(d.error || d.message || "");
+  return sunsuCuerpoSucio(s) || s.indexOf(MSG_DATOS) >= 0;
+}
+function sunsuErrorHtml(data) {
+  var msg = sunsuMsgError((data && (data.error || data.message)) || "No se pudo cargar.");
+  var retry = sunsuEsTransitorio(data) ? '<button class="btn small" type="button" data-sunsu-reintentar>Reintentar</button>' : "";
+  return '<p class="err">' + esc(msg) + "</p>" + retry;
+}
+function sunsuDebeReintentar(status, data, accion, body) {
+  if (body && body._sinReintento) return false;
+  if ((Number(body && body._reintento) || 0) >= 3) return false;
+  var esEscritura = (typeof STOCK_MUEVE !== "undefined" && STOCK_MUEVE.has(String(accion))) || (!sunsuEsLectura(accion) && API_ESCRIBE.test(String(accion)));
+  if (esEscritura || !sunsuEsLectura(accion)) return false;
+  if (status >= 500) return true;
+  if (data && typeof data === "object" && (data.transitorio || data.red)) return true;
+  if (data && typeof data === "object" && sunsuCuerpoSucio(data.error || data.message || "")) return true;
+  if (data && typeof data === "object" && String(data.error || data.message || "").indexOf(MSG_DATOS) >= 0) return true;
+  return false;
+}
+function reintentarLectura(accion, body) {
+  var intento = Number(body && body._reintento) || 0;
+  return new Promise(function (r) { setTimeout(r, [900, 2200, 4500][intento] || 4500); }).then(function () {
+    return apiRed(accion, Object.assign({}, body, { _reintento: intento + 1 }));
+  });
+}
+function sunsuPintarAvisoRed() {
+  var msg = window.__sunsuAvisoRed;
+  if (!msg) return;
+  var host = document.getElementById("main");
+  if (!host) return;
+  var prev = document.getElementById("sunsu-aviso-cache");
+  if (prev) { prev.textContent = msg; if (prev.parentNode !== host) host.insertBefore(prev, host.firstChild); return; }
+  var p = document.createElement("p");
+  p.id = "sunsu-aviso-cache";
+  p.className = "note";
+  p.setAttribute("role", "status");
+  p.textContent = msg;
+  host.insertBefore(p, host.firstChild);
+}
+window.sunsuMsgError = sunsuMsgError;
+window.sunsuEsTransitorio = sunsuEsTransitorio;
+window.sunsuErrorHtml = sunsuErrorHtml;
+window.sunsuPintarAvisoRed = sunsuPintarAvisoRed;
+window.SUNSU_MSG_DATOS = MSG_DATOS;
+document.addEventListener("click", function (ev) {
+  var b = ev.target && ev.target.closest && ev.target.closest("[data-sunsu-reintentar]");
+  if (!b) return;
+  ev.preventDefault();
+  if (typeof draw === "function") void draw();
+});
 function fail(data) {
-  return `<p class="err">${esc((data && data.error) || "No se pudo cargar.")}</p>`;
+  return sunsuErrorHtml(data);
 }
 function lineHtml(opts) {
   const o = opts || {};
@@ -4294,6 +4371,7 @@ async function draw() {
   const title0 = tituloRuta(route, tab);
   const title = window.MCNav && window.MCNav.conEmoji ? window.MCNav.conEmoji(title0, window.MCNav.emojiRuta(location.hash.split("?")[0])) : title0;
   if (window.MCMaestro && await window.MCMaestro.interceptDraw(route, { title })) {
+    sunsuPintarAvisoRed();
     void cargarReloj();
     void pintarAviso();
     if (!window._avisoT) window._avisoT = setInterval(() => { if (state.user) void pintarAviso(); }, 60000);
@@ -4341,7 +4419,7 @@ async function draw() {
   }
   if (tab) {
     try { await montarSunsu(tab); }
-    catch (e) { main.innerHTML = `<p class="err">${esc(e.message || e)}</p>`; }
+    catch (e) { main.innerHTML = sunsuErrorHtml({ error: (e && e.message) || e }); }
     listo();
     return;
   }
@@ -4363,6 +4441,7 @@ async function draw() {
     const html = route.kind === "doc" ? await renderDoc(route) : await renderMod(route);
     const nuevo = banner() + html;
     if (nuevo !== pintado) main.innerHTML = nuevo;
+    sunsuPintarAvisoRed();
     main.classList.remove("rc-stale");
     if (rcKey) rcSet(rcKey, route, html);
     bind(main, route);
@@ -4410,7 +4489,7 @@ async function draw() {
     autosize(main);
   } catch (e) {
     main.classList.remove("rc-stale");
-    main.innerHTML = banner() + `<p class="err">${esc(e.message || e)}</p>`;
+    main.innerHTML = banner() + sunsuErrorHtml({ error: (e && e.message) || e });
   }
   listo();
 }
@@ -9748,7 +9827,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-16-CAJASGC"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-17-ERR522"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -9943,7 +10022,7 @@ function mostrarNuevaVersion() { if (window.SunsuUpdate) window.SunsuUpdate.pint
 function revisarVersionServidor() { if (window.SunsuUpdate) window.SunsuUpdate.revisarVersionServidor(); }
 window.SunsuUpdate.init();
 </script>
-<script src="mc-datos.js?v=20261212dev101l"></script>
+<script src="mc-datos.js?v=20261217err522"></script>
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261204etq"></script>
 <script src="descuento_justif.js?v=20261211dev89"></script>
@@ -9960,7 +10039,7 @@ window.SunsuUpdate.init();
 <script src="mc-ajustes.js?v=20261120tk179"></script>
 <script src="mc-wa.js?v=20261124tk217"></script>
 <script src="mc-tickets.js?v=20261215dev98iva"></script>
-<script src="mc-maestro.js?v=20261212dev101l"></script>
+<script src="mc-maestro.js?v=20261217err522"></script>
 <script src="mc-empleados.js?v=20261120tk179"></script>
 <script src="mc-edit.js?v=20261120tk179"></script>
 <script src="mc-paquetes.js?v=20261120tk179"></script>
@@ -9970,7 +10049,7 @@ window.SunsuUpdate.init();
 <script src="mc-caja.js?v=20261215dev102"></script>
 <script src="mc-giftcards.js?v=20261128gcval"></script>
 <script src="mc-multas.js?v=20261125dev37"></script>
-<script src="mc-clientes.js?v=20261212dev101l"></script>
+<script src="mc-clientes.js?v=20261217err522"></script>
 <script src="mc-clientes-dup.js?v=20261120tk179"></script>
 <script src="mc-docpdf.js?v=20261216asdesc"></script>
 <script src="mc-compras.js?v=20261216ocpdf2"></script>
