@@ -171,7 +171,7 @@ describe("DEV-96 ticket ajeno: solo lectura", () => {
     assert.match(tk, /var add = \(d\.clave && !vista && !d\.ajeno\)/);
   });
   it("la marca ajeno viaja en la caché para abrir de inmediato la próxima vez", () => {
-    assert.match(tk, /soloLectura: d\.soloLectura, ajeno: d\.ajeno \}/);
+    assert.match(tk, /ajeno: d\.ajeno, pago_directo: !!d\.pago_directo, puede_quitar_pago_directo: !!d\.puede_quitar_pago_directo \}/);
   });
 });
 
@@ -181,6 +181,6 @@ describe("DEV-96 caché PWA", () => {
     const html = readFileSync(new URL("index.html", root), "utf8");
     assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-18-PAGODIR"/);
     assert.match(html, /mc-tickets\.js\?v=20261215dev98iva/);
-    assert.match(html, /mc-clientes\.js\?v=20261212dev101l/);
+    assert.match(html, /mc-clientes\.js\?v=20261217err522/);
   });
 });

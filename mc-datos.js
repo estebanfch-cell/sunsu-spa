@@ -110,15 +110,48 @@
     if (RX_SIN_REDIBUJO.test(accion) || !rutaKeys.has(k)) return;
     oyentes.forEach(function (f) { try { f(k, accion); } catch (e) {} });
   }
+  function esFalloRed(d) {
+    if (!d || typeof d !== "object") return false;
+    if (d.transitorio || d.red || d.timeout) return true;
+    var s = String(d.error || "");
+    return /<!doctype|<html[\s>]/i.test(s) || /\b(502|503|504|52\d)\b/.test(s);
+  }
+  var AVISO_CACHE = "Mostrando la última copia guardada. El servidor de datos no responde.";
+  function mostrarAviso() {
+    try { window.__sunsuAvisoRed = AVISO_CACHE; } catch (e) {}
+    try { if (typeof window.sunsuPintarAvisoRed === "function") window.sunsuPintarAvisoRed(); } catch (e) {}
+  }
+  function quitarAviso() {
+    try { window.__sunsuAvisoRed = ""; } catch (e) {}
+    try {
+      var n = document.getElementById("sunsu-aviso-cache");
+      if (n && n.parentNode) n.parentNode.removeChild(n);
+    } catch (e) {}
+  }
+  function copiaSiCayo(k) {
+    if (!mem.has(k) || cuenta() !== k.slice(0, k.indexOf("|"))) return null;
+    mostrarAviso();
+    return clon(mem.get(k).d);
+  }
   function refrescar(k, accion, body, red) {
     if (inflight.has(k)) return inflight.get(k);
     var p = Promise.resolve(red(accion, body)).then(function (d) {
       inflight.delete(k);
-      if (!d || typeof d !== "object" || d.error || cuenta() !== k.slice(0, k.indexOf("|"))) return d;
-      var habia = mem.has(k);
-      if (guardar(k, accion, d) && habia) avisar(k, accion);
+      if (cuenta() !== k.slice(0, k.indexOf("|"))) return d;
+      if (d && typeof d === "object" && !d.error) {
+        quitarAviso();
+        var habia = mem.has(k);
+        if (guardar(k, accion, d) && habia) avisar(k, accion);
+        return d;
+      }
+      if (esFalloRed(d)) { var copia = copiaSiCayo(k); if (copia) return copia; }
       return d;
-    }, function (er) { inflight.delete(k); throw er; });
+    }, function () {
+      inflight.delete(k);
+      var copia = copiaSiCayo(k);
+      if (copia) return copia;
+      return { error: "No hay conexión con el servidor. Inténtalo de nuevo.", red: true, transitorio: true };
+    });
     inflight.set(k, p);
     return p;
   }

@@ -150,7 +150,7 @@ describe("TK224 · UI del dashboard", () => {
 assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-18-PAGODIR"/);
     assert.match(sw, /const CACHE = "sunsu-2026-12-18-PAGODIR"/);
     assert.match(html, /beta-screens\.js\?v=20261217gcdup/);
-    assert.match(html, /mc-conteo\.js\?v=20261126tk226/);
+    assert.match(html, /mc-conteo\.js\?v=20261207bod1/);
   });
 });
 

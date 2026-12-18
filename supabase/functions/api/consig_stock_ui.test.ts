@@ -15,7 +15,7 @@ describe("Productos: stock de consignación se ve en Venta (t973u)", () => {
     const enHtml = (html.match(/window\.SUNSU_CACHE = "([^"]+)"/) || [])[1];
     assert.equal(enHtml, enSw);
     assert.equal(enSw, CACHE);
-    assert.match(html, /mc-productos\.js\?v=20261126consui/);
+    assert.match(html, /mc-productos\.js\?v=20261207bod1/);
   });
 
   it("qtyVenta suma bodega Venta + bodega Consignación", () => {

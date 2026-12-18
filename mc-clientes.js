@@ -3,6 +3,17 @@
 (function () {
   var K = { L: null, q: "", f: { cosm: "", sector: "", paq: false, gift: false, visita: "" }, sort: "nombre", dir: 1, max: 300, tab: "historial", d: null, edit: false };
   function e(v) { return typeof esc === "function" ? esc(v) : String(v == null ? "" : v); }
+  function msgErr(v, fallback) {
+    var raw = v && typeof v === "object" ? (v.error || v.message || "") : (v || "");
+    raw = raw || fallback || "No se pudo cargar";
+    if (typeof window.sunsuMsgError === "function") return window.sunsuMsgError(raw);
+    if (/<!doctype|<html[\s>]/i.test(String(raw)) || /\b(502|503|504|52\d)\b/.test(String(raw))) return "El servidor de datos no responde en este momento. Inténtalo de nuevo.";
+    return String(raw);
+  }
+  function htmlErr(d, extra) {
+    if (typeof window.sunsuErrorHtml === "function") return window.sunsuErrorHtml(d || { error: "No se pudo cargar" }) + (extra || "");
+    return '<p class="err">' + e(msgErr(d)) + "</p>" + (extra || "");
+  }
   function $m(v) { return "$" + (Math.round((Number(v) || 0) * 100) / 100).toFixed(2); }
   function f(v) { return v ? String(v).slice(0, 10).split("-").reverse().join("/") : "—"; }
   function fCorta(v) { var p = String(v || "").slice(0, 10).split("-"); return p.length === 3 && p[0] ? p[2] + "/" + p[1] + "/" + p[0].slice(2) : f(v); }
@@ -241,7 +252,7 @@
     var poner = function (d) { K.L = d.clientes || []; K.admin = !!d.admin; K.soloLectura = !!d.soloLectura; K.puedeDescargar = !!d.puedeDescargar; K.cosms = d.cosmetologas || []; K.secs = d.sectores || []; if (!K.admin) { K.f.cosm = ""; K.f.sector = ""; } K.t = Date.now(); };
     if (!K.L) {
       var d = await api("cl_list", {});
-      if (!d || d.error) return '<p class="err">' + e((d && d.error) || "No se pudo cargar") + "</p>";
+      if (!d || d.error) return htmlErr(d);
       poner(d);
     } else if (Date.now() - (K.t || 0) > 60000 && !K.cargando) {
       // Se muestra la lista que ya estaba y se actualiza por detrás (sin esperar a la base).
@@ -329,7 +340,7 @@
     var box = marcoPrevia(titulo, '<p class="mccf-sub"></p>');
     var r = await api("fotoB64", { id: u.slice(8) });
     if (!document.getElementById("mcpv")) return;
-    if (!r || !r.ok) { box.querySelector(".mcpv-b").innerHTML = '<p class="err">' + e((r && r.error) || "No se pudo abrir") + "</p>"; return; }
+    if (!r || !r.ok) { box.querySelector(".mcpv-b").innerHTML = '<p class="err">' + e(msgErr(r, "No se pudo abrir")) + "</p>"; return; }
     if (/pdf/i.test(r.mime || "")) {
       var bin = atob(r.b64), arr = new Uint8Array(bin.length);
       for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
@@ -378,7 +389,7 @@
     var box = marcoPrevia(titulo, '<p class="mccf-sub">Abriendo el PDF…</p>');
     var r = await api("cl_doc_url", { id: id, key: (K.d && K.d.key) || "" });
     if (!document.getElementById("mcpv")) return;
-    if (!r || !r.ok) { box.querySelector(".mcpv-b").innerHTML = '<p class="err">' + e((r && r.error) || "No se pudo abrir el PDF") + "</p>"; return; }
+    if (!r || !r.ok) { box.querySelector(".mcpv-b").innerHTML = '<p class="err">' + e(msgErr(r, "No se pudo abrir el PDF")) + "</p>"; return; }
     var nom = /\.pdf$/i.test(r.nombre || "") ? r.nombre : (r.nombre || "documento") + ".pdf";
     try {
       var bl = await (await fetch(r.url)).blob();
@@ -392,7 +403,7 @@
   async function descargarDoc(id, key) {
     if (!(K.admin || (K.d && K.d.puedeDescargar))) { alert("El personal no puede descargar archivos"); return; }
     var r = await api("cl_doc_url", { id: id, key: key || (K.d && K.d.key), descargar: "1" });
-    if (!r || !r.ok) { alert((r && r.error) || "No se pudo descargar"); return; }
+    if (!r || !r.ok) { alert(msgErr(r, "No se pudo descargar")); return; }
     var a = document.createElement("a"); a.href = r.url; a.download = r.nombre || ""; a.rel = "noopener"; document.body.appendChild(a); a.click(); a.remove();
   }
   // ---------- Documentos sin asignar (admin) ----------
@@ -416,7 +427,7 @@
     css();
     if (!K.L) { var d = await api("cl_list", {}); if (d && !d.error) { K.L = d.clientes || []; K.admin = !!d.admin; K.soloLectura = !!d.soloLectura; K.puedeDescargar = !!d.puedeDescargar; K.cosms = d.cosmetologas || []; K.secs = d.sectores || []; if (!K.admin) { K.f.cosm = ""; K.f.sector = ""; } K.t = Date.now(); } }
     var r = await api("doc_sin_asignar", { q: SA.q, limit: 300 });
-    if (!r || r.error) return '<p class="err">' + e((r && r.error) || "No se pudo cargar") + '</p><button class="btn ghost small" type="button" data-go="#/m/clientes">← Volver</button>';
+    if (!r || r.error) return htmlErr(r, '<button class="btn ghost small" type="button" data-go="#/m/clientes">← Volver</button>');
     SA.items = r.items || [];
     SA.grupos = r.grupos || agruparSinAsignarJs(SA.items);
     SA.total = r.gruposTotal != null ? r.gruposTotal : SA.grupos.length;
@@ -445,7 +456,7 @@
       if (!confirm("¿Asignar este documento a " + nom + "?")) return;
       a.disabled = true;
       var r = await api("doc_asignar", { id: ids[0] || id, ids: ids, key: key });
-      if (!r || !r.ok) { a.disabled = false; alert((r && r.error) || "No se pudo asignar"); return; }
+      if (!r || !r.ok) { a.disabled = false; alert(msgErr(r, "No se pudo asignar")); return; }
       var toma = function (y) { return y.docId === id || (y.ids || []).some(function (z) { return ids.indexOf(z) >= 0; }); };
       SA.items = (SA.items || []).filter(function (y) { return !toma(y); });
       SA.grupos = (SA.grupos || []).filter(function (y) { return !toma(y); });
@@ -681,7 +692,7 @@
   async function renderFicha(key) {
     css();
     var d = await api("cl_get", { key: key });
-    if (!d || d.error) return '<p class="err">' + e((d && d.error) || "No se pudo cargar") + '</p><button class="btn ghost small" type="button" data-go="#/m/clientes">← Volver a la lista</button>';
+    if (!d || d.error) return htmlErr(d, '<button class="btn ghost small" type="button" data-go="#/m/clientes">← Volver a la lista</button>');
     if (K.d && K.d.key !== d.key) K.tab = "historial";
     if (!K.d || K.d.key !== d.key) K.abiertos = {};
     K.d = d; K.edit = false; K.pend = {};
@@ -695,8 +706,8 @@
     });
   }
   function wireFicha(main) {
-    var d = K.d; if (!d || !main.querySelector("#mccl-root")) return;
     bindGoCl(main);
+    var d = K.d; if (!d || !main.querySelector("#mccl-root")) return;
     main.querySelectorAll("[data-tab]").forEach(function (b) { b.onclick = function () { K.tab = b.getAttribute("data-tab"); repintarFicha(main); }; });
     var _el = main.querySelector("#mccl-tab"); if (_el) _el.onclick = function (ev) {
       var pm = ev.target.closest("[data-pqm]");
@@ -760,7 +771,7 @@
         ok.disabled = true;
         var ra = await api("cl_guardar", { key: d.key, cambios: cambios });
         ok.disabled = false;
-        if (!ra || ra.error) { err.textContent = (ra && ra.error) || "No se pudo"; return; }
+        if (!ra || ra.error) { err.textContent = msgErr(ra, "No se pudo"); return; }
         toast2("✓ Datos guardados"); K.t = 0; K.pend = {}; draw(); return;
       }
       var pp = partesPend(), mot = String((main.querySelector("#mccl-mot") || {}).value || "").trim();
@@ -769,12 +780,12 @@
       var msgs = [];
       if (pp.nDir) {
         var r1 = await api("cl_guardar", { key: d.key, cambios: pp.dir });
-        if (!r1 || r1.error) { ok.disabled = false; err.textContent = (r1 && r1.error) || "No se pudo"; return; }
+        if (!r1 || r1.error) { ok.disabled = false; err.textContent = msgErr(r1, "No se pudo"); return; }
         msgs.push("✓ Guardado"); pp.dir && Object.keys(pp.dir).forEach(function (k) { delete K.pend[k]; });
       }
       if (pp.nSol) {
         var r2 = await api("solicitud_crear", { tabla: "cliente_beta", fila: d.key, tipo: "cambio", motivo: mot, propuestos: pp.sol });
-        if (!r2 || r2.error) { ok.disabled = false; err.textContent = (r2 && r2.error) || "No se pudo enviar la solicitud"; if (pp.nDir) { K.t = 0; } return; }
+        if (!r2 || r2.error) { ok.disabled = false; err.textContent = msgErr(r2, "No se pudo enviar la solicitud"); if (pp.nDir) { K.t = 0; } return; }
         msgs.push("✓ Solicitud enviada a administración");
       }
       ok.disabled = false;
@@ -789,12 +800,12 @@
       var mot = prompt(d.puedeEditar ? "¿Eliminar a esta clienta? Escribe el motivo (queda en el registro; sus tickets no se borran):" : "Motivo para pedir la eliminación:");
       if (!mot || !mot.trim()) return;
       var r = d.puedeEditar ? await api("cl_borrar", { key: d.key, motivo: mot }) : await api("solicitud_crear", { tabla: "cliente_beta", fila: d.key, tipo: "eliminacion", motivo: mot });
-      if (!r || r.error) { toast2((r && r.error) || "No se pudo", true); return; }
+      if (!r || r.error) { toast2(msgErr(r, "No se pudo"), true); return; }
       toast2(d.puedeEditar ? "Clienta eliminada" : "✓ Solicitud enviada"); K.t = 0;
       if (d.puedeEditar) go("#/m/clientes"); else draw();
     };
     var rest = main.querySelector("#mccl-rest");
-    if (rest) rest.onclick = async function () { var r = await api("cl_restaurar", { key: d.key }); if (!r || r.error) { toast2((r && r.error) || "No se pudo", true); return; } K.t = 0; draw(); };
+    if (rest) rest.onclick = async function () { var r = await api("cl_restaurar", { key: d.key }); if (!r || r.error) { toast2(msgErr(r, "No se pudo"), true); return; } K.t = 0; draw(); };
   }
 
   async function ensureList() {

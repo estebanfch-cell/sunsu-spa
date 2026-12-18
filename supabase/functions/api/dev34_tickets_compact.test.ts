@@ -16,7 +16,7 @@ describe("DEV-34 lista de Tickets compacta (opción 1)", () => {
     assert.equal(enSw, enHtml);
 assert.equal(enSw, "sunsu-2026-12-18-PAGODIR");
     assert.match(html, /beta-screens\.js\?v=20261217gcdup/);
-    assert.match(html, /mc-tickets\.js\?v=20261126tk226/);
+    assert.match(html, /mc-tickets\.js\?v=20261215dev98iva/);
   });
 
   it("línea 1: número · Fac. 3014 + estado + cosmetóloga a la derecha + menú ⋯", () => {
