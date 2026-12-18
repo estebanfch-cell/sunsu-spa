@@ -2517,49 +2517,6 @@ function _renderP2GCSlots(n){
 }
 
 
-/** TK149: la GC de una conversión nace con el facial y el valor real del paquete (Reset $95, no $65). */
-function facialDePackTxt(packTxt){
-  var txt=String(packTxt||'');
-  var sku=(txt.match(/SUNSU-\d+/i)||[''])[0].toUpperCase();
-  var map={
-    'SUNSU-17':'SUNSU-01','SUNSU-23':'SUNSU-01',
-    'SUNSU-18':'SUNSU-02','SUNSU-24':'SUNSU-02',
-    'SUNSU-19':'SUNSU-03','SUNSU-25':'SUNSU-03',
-    'SUNSU-20':'SUNSU-04','SUNSU-26':'SUNSU-04',
-    'SUNSU-21':'SUNSU-05','SUNSU-27':'SUNSU-05',
-    'SUNSU-22':'SUNSU-06','SUNSU-28':'SUNSU-06',
-    'SUNSU-44':'SUNSU-40','SUNSU-48':'SUNSU-40',
-    'SUNSU-45':'SUNSU-41','SUNSU-49':'SUNSU-41',
-    'SUNSU-46':'SUNSU-42','SUNSU-50':'SUNSU-42',
-    'SUNSU-47':'SUNSU-43','SUNSU-51':'SUNSU-43',
-    'SUNSU-53':'SUNSU-52','SUNSU-54':'SUNSU-52',
-    'SUNSU-58':'SUNSU-57','SUNSU-59':'SUNSU-57'
-  };
-  var facSku=map[sku]||'';
-  var fac=null;
-  var list=(typeof FACIALES!=='undefined'&&FACIALES)||[];
-  if(facSku) for(var i=0;i<list.length;i++) if(list[i].sku===facSku){fac=list[i];break;}
-  if(!fac){
-    var blob=txt.toLowerCase();
-    for(var j=0;j<list.length;j++){
-      var n=String(list[j].n||'').toLowerCase().replace(/^facial\s+/,'').replace(/\s*\(.*$/,'').trim();
-      var key=n.split(/\s+/)[0];
-      if(key && key.length>=4 && blob.indexOf(key)!==-1){fac=list[j];break;}
-    }
-  }
-  return {sku:sku, facSku:fac&&fac.sku||facSku, nombre:fac&&fac.n||'', precio:fac&&Number(fac.p)||0};
-}
-function notasConvPaqueteGC(s){
-  var info=facialDePackTxt((typeof T!=='undefined' && (T.pack3||T.pack6))||'');
-  var tipo=(s&&s.tipo==='fisica')?'Física':'Digital';
-  var parts=[];
-  if(info.nombre) parts.push(info.nombre);
-  if(info.precio>0) parts.push('$'+info.precio);
-  parts.push('Conv. paquete'+(info.sku?' '+info.sku:'')+'→GC');
-  parts.push(tipo);
-  return parts.join(' · ');
-}
-
 function selPaqGCTipo(idx, tipo, n){
   n = n || T.paq2gcN || (T.pack3?3:6);
   var slotKey = n===3?'paq2gcSlots3':'paq2gcSlots6';
@@ -4238,41 +4195,14 @@ function enviarTicket(){
       ).catch(function(){return null;})
     : Promise.resolve(null);
 
-  // Registrar todos los slots de conversión paquete→GC
-  // Registrar GCs en sheet GIFT CARDS (slots de ambos packs)
+  // Conversiones paquete→GC: las vende crearTicket. Registrarlas aquí (registrarGC) las dejaba
+  // vendidas y el servidor, al ver el código ocupado, creaba una copia con sufijo -B.
+  // gcFila del slot solo evita repetir un código en el formulario; no escribe la hoja.
+  // La gift card vendida aparte (_gcPromise, con gcFila) y «Generar» uno por uno no pasan por aquí.
   const _slotsGC = (T.paq2gcSlots3||[]).concat(T.paq2gcSlots6||[]).filter(function(s){return s&&s.codigo;});
-  const _slotPromises = _slotsGC.map(function(s){
-    return fetch(APPS_SCRIPT_URL+'?action=registrarGC'
-        +'&fila='+encodeURIComponent(s.gcFila||'')
-        +'&codigo='+encodeURIComponent(s.codigo)
-        +'&cedula='+encodeURIComponent((payload.cedula||''))
-        +'&nombre='+encodeURIComponent((payload.nombre||''))
-        +'&apellido='+encodeURIComponent((payload.apellido||''))
-        +'&notas='+encodeURIComponent(notasConvPaqueteGC(s))+'&valor='+encodeURIComponent((function(){var i=facialDePackTxt((T&&(T.pack3||T.pack6))||'');return i.nombre&&i.precio?(i.nombre+' $'+i.precio):(i.nombre||'');})())+'&pack='+encodeURIComponent((facialDePackTxt((T&&(T.pack3||T.pack6))||'').sku))+'&facial='+encodeURIComponent((facialDePackTxt((T&&(T.pack3||T.pack6))||'').nombre))+'&precio='+encodeURIComponent((facialDePackTxt((T&&(T.pack3||T.pack6))||'').precio||''))
-      ).catch(function(){return null;});
-  });
-
-  // Marcar usos como GC en sheet PAQUETES — DIFERIDO hasta después del POST del ticket,
-  // porque el paquete comprado en este mismo ticket recién se crea en ese POST.
-  var _paqGCUrls = [];
-  if(T.paq2gcSlots3&&T.paq2gcSlots3.length&&T.pack3){
-    var _s3 = T.paq2gcSlots3.filter(function(s){return s&&s.codigo;});
-    if(_s3.length){
-      _paqGCUrls.push(APPS_SCRIPT_URL+'?action=marcarUsoGC'
-        +'&cedula='+encodeURIComponent(payload.cedula||'')
-        +'&sku='+encodeURIComponent(T.pack3)
-        +'&slots='+encodeURIComponent(JSON.stringify(_s3.map(function(s){return {codigo:s.codigo,tipo:s.tipo};}))));
-    }
-  }
-  if(T.paq2gcSlots6&&T.paq2gcSlots6.length&&T.pack6){
-    var _s6 = T.paq2gcSlots6.filter(function(s){return s&&s.codigo;});
-    if(_s6.length){
-      _paqGCUrls.push(APPS_SCRIPT_URL+'?action=marcarUsoGC'
-        +'&cedula='+encodeURIComponent(payload.cedula||'')
-        +'&sku='+encodeURIComponent(T.pack6)
-        +'&slots='+encodeURIComponent(JSON.stringify(_s6.map(function(s){return {codigo:s.codigo,tipo:s.tipo};}))));
-    }
-  }
+  // Las sesiones del paquete las marca crearTicket (marcarSlotsGC) con los códigos finales.
+  // marcarUsoGC de aquí mandaba cedula/sku/slots y el servidor espera fila/slot/codigo: fallaba
+  // y, si coincidía, podía apuntar sesiones a códigos de antes del sufijo.
   var _packsNuevos=[];
   if(T.pack3) _packsNuevos.push({sku:T.pack3, nombre:(_p3&&_p3.n)||pack3Txt||T.pack3});
   if(T.pack6) _packsNuevos.push({sku:T.pack6, nombre:(_p6&&_p6.n)||pack6Txt||T.pack6});
@@ -4294,7 +4224,7 @@ function enviarTicket(){
       return d;
     });
   };
-  Promise.all([_gcPromise].concat(_slotPromises)).then(function(){
+  _gcPromise.then(function(){
     return _postTk(0);
   })
   .then((d)=>{
@@ -4345,28 +4275,8 @@ function enviarTicket(){
     }
     try{ if(typeof window._onTicketGuardado==='function') window._onTicketGuardado(d, payload); }catch(eHook){}
     if(d&&d.paqueteFila&&_packsNuevos.length) _packsNuevos[0].fila=d.paqueteFila;
-    // Conversiones a gift card. La primera sesión del paquete NO se marca sola.
-    (function(){
-      window._paqMarcasPendientes=_paqGCUrls.length;
-      var _fin=function(){window._paqMarcasPendientes=Math.max(0,(window._paqMarcasPendientes||0)-1);};
-      var _marcaHecha={};
-      var _marca=function(u, okMsg, failMsg, intento){
-        if(_marcaHecha[u]==='ok'||_marcaHecha[u]==='inflight') return;
-        _marcaHecha[u]='inflight';
-        fetch(u).then(function(r){return r.json();})
-          .then(function(d){
-            if(d.ok){ _marcaHecha[u]='ok'; toast(okMsg(d),'var(--green)'); _fin(); }
-            else if(!intento && (d.error||'').indexOf('no encontrado')>=0){
-              _marcaHecha[u]='retry';
-              setTimeout(function(){_marca(u, okMsg, failMsg, 1);}, 4000);
-            } else { _marcaHecha[u]='fail'; toast('⚠️ '+failMsg+': '+(d.error||'')+' — revisa en Paquetes','#C9A227'); _fin(); }
-          })
-          .catch(function(){_marcaHecha[u]='fail'; toast('⚠️ '+failMsg+' — revisa en Paquetes','#C9A227'); _fin();});
-      };
-      _paqGCUrls.forEach(function(u){
-        _marca(u, function(d){return '📦 Paquete: '+d.filled+' sesión(es) marcadas como Gift Card';}, 'No se marcó la conversión', 0);
-      });
-    })();
+    // Las sesiones convertidas ya quedaron marcadas en crearTicket. No hay marcas pendientes.
+    window._paqMarcasPendientes=0;
     // Si el ticket incluyó venta de Gift Card DIGITAL → abrir el generador de la tarjeta
     // con el código y la compradora prellenados (todo editable)
     var _gcVendida=(_gcV&&_gcV.activo&&_gcV.codigo);
@@ -4404,7 +4314,9 @@ function enviarTicket(){
     // Digitales → se arman de una; físicas → se pregunta; varias → botón ➡️ Siguiente
     window._gcdCola=[];
     if(_gcVendida) window._gcdCola.push({codigo:_gcV.codigo, de:_cliNom, tipo:_gcV.tipo||'digital'});
-    (_slotsGC||[]).forEach(function(s){ window._gcdCola.push({codigo:s.codigo, de:_cliNom, tipo:s.tipo||'digital'}); });
+    // Códigos finales del servidor (si hubo sufijo -B, la cola no arma la tarjeta con el número viejo).
+    var _slotsFin=(d&&d.gc_slots&&d.gc_slots.length)?d.gc_slots:(_slotsGC||[]);
+    _slotsFin.forEach(function(s){ window._gcdCola.push({codigo:s.codigo, de:_cliNom, tipo:s.tipo||'digital'}); });
     // Redirección pendiente (canjes) para DESPUÉS de terminar la cola
     window._gcdPostCola=null;
     var _cosmeT=payload.cosmetologa||(CU?CU.name:'');

@@ -39,6 +39,7 @@ describe("DEV-100 · Leyenda de colores en Tickets", () => {
     const sw = file("sw.js").match(/const CACHE = "([^"]+)"/)![1];
     assert.equal(html.match(/window\.SUNSU_CACHE = "([^"]+)"/)![1], sw);
     assert.notEqual(sw, "sunsu-2026-12-15-DEV102-CAJA-MIGO");
-    assert.doesNotMatch(html, /beta-screens\.js\?v=20261215dev98iva/);
+    assert.match(html, /beta-screens\.js\?v=20261217gcdup/);
+    assert.doesNotMatch(html, /beta-screens\.js\?v=20261216cajasgc/);
   });
 });

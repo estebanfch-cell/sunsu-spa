@@ -20,13 +20,12 @@ type Slot = { codigo: string; gcFila: unknown; tipo: string };
 
 function bloquePantalla(): string {
   const a = js.indexOf("function _allReservedFilas(");
-  const b = js.indexOf("function notasConvPaqueteGC(");
   const c = js.indexOf("function selPaqGCTipo(");
   const d = js.indexOf("/* TK188:");
   const e = js.indexOf("function _cajaGiftKeys(");
   const f = js.indexOf("function toggleCajaGift(");
-  assert.ok(a > 0 && b > a && c > b && d > c && e > d && f > e, "bloques de conversión y de cajas");
-  return js.slice(a, b) + "\n" + js.slice(c, d) + "\n" + js.slice(e, f);
+  assert.ok(a > 0 && c > a && d > c && e > d && f > e, "bloques de conversión y de cajas");
+  return js.slice(a, c) + "\n" + js.slice(c, d) + "\n" + js.slice(e, f);
 }
 
 /** Misma cuenta que el desglose del ticket: unitario sin IVA, subtotal, IVA y total con IVA. */
