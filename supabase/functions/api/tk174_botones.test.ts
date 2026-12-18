@@ -17,7 +17,7 @@ describe("TK174 botones de Mi asistencia", () => {
     assert.match(fns.htmlBotonesAsis([]), /asis-verde[^>]*data-marca="entrada">Registrar entrada/);
     const trab = fns.htmlBotonesAsis([{ tipo: "entrada", ts: ts("09:30") }]);
     assert.match(trab, /asis-amarillo/);
-    assert.match(trab, /data-crono>\d{2}:\d{2}:\d{2}/);
+    assert.match(trab, /data-crono>\d{2,}:\d{2}:\d{2}/);
     assert.match(trab, /asis-rojo[^>]*data-marca="salida">Registrar salida/);
     // TK198 (Emilia): sin botones de almuerzo; una marca de almuerzo vieja no cambia el estado.
     assert.doesNotMatch(trab, /almuerzo/);

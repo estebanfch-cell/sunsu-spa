@@ -4,6 +4,7 @@
 // No toca líneas, gift cards, cajas, paquetes, stock ni el snapshot de costos.
 import { extend } from "./handlers.ts";
 import { ADMIN, esCancelado, n, s, type Row } from "./domain.ts";
+import { redactarAuditoria } from "./audit_redact.ts";
 import { actorOf, logAccion, type Ctx, type Ses } from "./lib.ts";
 import { esAdmin } from "./permisos.ts";
 import { esPagoDirecto, ticketPorClave } from "./tickets_beta_api.ts";
@@ -133,7 +134,8 @@ export async function marcarPagoDirecto(ctx: Ctx, ses: Ses, p: Row): Promise<Row
   const despues = { notas_generales: recortar(notas), estimado, justificacion_descuento: just, ...(motivo ? { nota: motivo } : {}) };
   try {
     await ctx.db.write(actor, "audit_log", "insert", {}, {
-      actor, actor_fuente: "app.user", tabla: "tickets", fila_id: clave, accion: accionAud, antes, despues,
+      actor, actor_fuente: "app.user", tabla: "tickets", fila_id: clave, accion: accionAud,
+      antes: redactarAuditoria(antes), despues: redactarAuditoria(despues),
     });
   } catch { /* el trigger de audit_log también anota */ }
   try {

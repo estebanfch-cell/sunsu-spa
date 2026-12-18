@@ -66,6 +66,7 @@ import "./voucher_ocr_api.ts";
 import "./fecha_atencion_api.ts";
 import "./portal_api.ts";
 import "./etiquetas_cola_api.ts";
+import { activarCacheProceso } from "./cache_proceso.ts";
 import { SupabaseDb } from "./db.ts";
 import { LEGACY_APPS_SCRIPT_URL } from "./domain.ts";
 import type { Row } from "./domain.ts";
@@ -76,6 +77,8 @@ declare const Deno: {
   serve: (h: (req: Request) => Promise<Response> | Response) => void;
   env: { get(k: string): string | undefined };
 };
+
+activarCacheProceso();
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
