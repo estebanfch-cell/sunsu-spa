@@ -133,6 +133,55 @@
     mostrarAviso();
     return clon(mem.get(k).d);
   }
+  /* 18/12/2026: Daniela abrió la app en una ráfaga 546 y vio la asistencia de AYER (entrada 09:34,
+     botón «Registrar salida» y un contador de 23 h). La copia local no miraba el día. America/Guayaquil. */
+  function ymdEc(d) {
+    try {
+      var p = new Intl.DateTimeFormat("en-US", { timeZone: "America/Guayaquil", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(d);
+      var g = function (t) { for (var i = 0; i < p.length; i++) if (p[i].type === t) return p[i].value; return ""; };
+      var y = g("year"), m = g("month"), da = g("day");
+      return y && m && da ? y + "-" + m + "-" + da : "";
+    } catch (e) { return ""; }
+  }
+  function asisMomento() {
+    try { if (typeof window.__asisAhora === "function") return new Date(window.__asisAhora()); } catch (e) {}
+    return new Date();
+  }
+  function fechaAsis(d) {
+    if (!d || typeof d !== "object") return "";
+    var f = String(d.fecha || "").slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(f)) return f;
+    var ms = d.marcajes || [];
+    for (var i = 0; i < ms.length; i++) {
+      var t = new Date((ms[i] && ms[i].ts) || "");
+      if (!isNaN(t.getTime())) { var y = ymdEc(t); if (y) return y; }
+    }
+    return "";
+  }
+  function asisDeOtroDia(d) {
+    var f = fechaAsis(d);
+    if (!f) return false;
+    var hoy = ymdEc(asisMomento());
+    return !!hoy && f < hoy;
+  }
+  function sanearAsis(d) {
+    if (!d || typeof d !== "object" || d.error || !asisDeOtroDia(d)) return d;
+    var dia = {};
+    var src = d.dia || {};
+    Object.keys(src).forEach(function (k) { dia[k] = src[k]; });
+    dia.abierto = false; dia.diaContado = false; dia.ordinaryMin = 0; dia.workedMin = 0;
+    var out = {};
+    Object.keys(d).forEach(function (k) { out[k] = d[k]; });
+    out.fecha = ymdEc(asisMomento());
+    out.marcajes = [];
+    if (Array.isArray(d.equipo)) out.equipo = [];
+    out.dia = dia;
+    out.reloj = { accion: "entrada", etiqueta: "Marcar entrada", almuerzo: null, abierto: false, transcurridoMin: 0, recuerda: "Recuerda marcar tu entrada." };
+    out.horarioHoy = null;
+    out._asisDiaLimpio = true;
+    return out;
+  }
+  function entregar(accion, d) { return accion === "asis_hoy" ? sanearAsis(d) : d; }
   function refrescar(k, accion, body, red) {
     if (inflight.has(k)) return inflight.get(k);
     var p = Promise.resolve(red(accion, body)).then(function (d) {
@@ -144,12 +193,12 @@
         if (guardar(k, accion, d) && habia) avisar(k, accion);
         return d;
       }
-      if (esFalloRed(d)) { var copia = copiaSiCayo(k); if (copia) return copia; }
+      if (esFalloRed(d)) { var copia = copiaSiCayo(k); if (copia) return entregar(accion, copia); }
       return d;
     }, function () {
       inflight.delete(k);
       var copia = copiaSiCayo(k);
-      if (copia) return copia;
+      if (copia) return entregar(accion, copia);
       return { error: "No hay conexión con el servidor. Inténtalo de nuevo.", red: true, transitorio: true };
     });
     inflight.set(k, p);
@@ -167,12 +216,18 @@
       var vieja = e.t < escT;
       if (vieja && RX_STOCK.test(accion)) {
         // Tras un guardado el stock NUNCA se muestra viejo: se espera el dato del servidor (si falla la red, el último conocido).
-        return refrescar(k, accion, body, red).then(function (d) { return d && !d.error ? clon(d) : clon(e.d); }, function () { return clon(e.d); });
+        return refrescar(k, accion, body, red).then(function (d) { return d && !d.error ? clon(d) : entregar(accion, clon(e.d)); }, function () { return entregar(accion, clon(e.d)); });
+      }
+      var inmediato = clon(e.d);
+      // Asistencia de un día anterior: no se pinta (el contador seguiría desde la entrada de ayer). Se pide el día de hoy.
+      if (accion === "asis_hoy" && asisDeOtroDia(inmediato)) {
+        refrescar(k, accion, body, red).catch(function () {});
+        return Promise.resolve(sanearAsis(inmediato));
       }
       if (vieja || ahora - e.t > EDAD_REVALIDAR) refrescar(k, accion, body, red).catch(function () {});
-      return Promise.resolve(clon(e.d));
+      return Promise.resolve(entregar(accion, inmediato));
     }
-    return refrescar(k, accion, body, red).then(function (d) { return d && !d.error ? clon(d) : d; });
+    return refrescar(k, accion, body, red).then(function (d) { return d && !d.error ? entregar(accion, clon(d)) : d; });
   }
   /** Tras cualquier guardado: todo lo guardado pasa a «viejo» y lo de la pantalla actual se revalida YA. */
   function trasEscritura(red) {
@@ -230,12 +285,25 @@
     calentando = trabajo.then(function () { calentando = null; }, function () { calentando = null; });
     return calentando;
   }
+  function poner(accion, body, d) {
+    var cu = cuenta();
+    if (!cu || !accion || !d || d.error) return;
+    guardar(clave(cu, accion, body), accion, d);
+  }
+  function olvidar(accion) {
+    var cu = cuenta();
+    if (!cu || !accion) return;
+    var pref = cu + "|" + accion + "|";
+    Array.from(mem.keys()).forEach(function (k) { if (k.indexOf(pref) === 0) { mem.delete(k); pendientes.delete(k); } });
+    var rg = rango(pref);
+    if (rg) tx("readwrite", function (s) { try { s.delete(rg); } catch (e) {} return null; });
+  }
   function limpiar() {
     mem.clear(); usadas.clear(); inflight.clear(); rutaKeys.clear(); pendientes.clear(); cuentaHid = null; hidP = null; ultCalentar = 0;
     tx("readwrite", function (s) { return s.clear(); });
   }
   window.SunsuDatos = {
-    cacheable: cacheable, hidratar: hidratar, leerOPedir: leerOPedir, trasEscritura: trasEscritura, calentar: calentar, limpiar: limpiar,
+    cacheable: cacheable, hidratar: hidratar, leerOPedir: leerOPedir, trasEscritura: trasEscritura, calentar: calentar, limpiar: limpiar, poner: poner, olvidar: olvidar,
     nuevaRuta: function () { rutaKeys.clear(); rutaT = Date.now(); },
     alCambiar: function (f) { oyentes.push(f); },
     esStock: function (a) { return RX_STOCK.test(a); },

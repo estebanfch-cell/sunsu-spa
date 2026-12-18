@@ -157,8 +157,8 @@ describe("TK156 Tickets instantáneo (stale-while-revalidate)", () => {
 
 describe("TK156 versión", () => {
   it("caché y motor en TK156", () => {
-assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-18-PAGODIR"/);
-    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-18-PAGODIR"/);
+assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-18-CPU546"/);
+    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-18-CPU546"/);
     assert.match(file("supabase/functions/api/sunsu_version.ts"), /sunsu-engine-2026-11-19-TK157/);
   });
 });

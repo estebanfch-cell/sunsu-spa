@@ -16,6 +16,7 @@ import { saldoDe } from "./asistencia_api.ts";
 import { claveCliente, claveRegistro } from "./ventas.ts";
 import { LINEA_CAMPOS, patchLineas } from "./ticket_total.ts";
 import { borrarComision, guardarComisionCampos, vistaConfig } from "./comision_cfg.ts";
+import { redactarAuditoria } from "./audit_redact.ts";
 
 const CAMPOS: Record<string, string> = {
   nombre: "nombre",
@@ -39,7 +40,8 @@ async function anotar(ctx: Ctx, ses: Ses, tabla: string, fila: string, accion: "
   const actor = actorOf(ses);
   try {
     await ctx.db.write(actor, "audit_log", "insert", {}, {
-      actor, actor_fuente: "app.user", tabla, fila_id: fila, accion, antes, despues,
+      actor, actor_fuente: "app.user", tabla, fila_id: fila, accion,
+      antes: redactarAuditoria(antes), despues: redactarAuditoria(despues),
     });
   } catch { /* 0006 ya anota la fila si el trigger está enganchado */ }
   await logAccion(ctx.db, actor, accion + " " + tabla, fila);

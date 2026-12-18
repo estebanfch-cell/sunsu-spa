@@ -2819,11 +2819,11 @@ async function apiSWR(accion, body = {}, opts = {}) {
     if (!opts.noRefresh) {
       api(accion, body).then((fresh) => { if (fresh && !fresh.error) swrSet(accion, body, fresh); }).catch(() => {});
     }
-    return hit.d;
+    return accion === "asis_hoy" && typeof asisParaPintar === "function" ? asisParaPintar(hit.d) : hit.d;
   }
   const fresh = await api(accion, body);
   if (fresh && !fresh.error) swrSet(accion, body, fresh);
-  return fresh;
+  return accion === "asis_hoy" && typeof asisParaPintar === "function" ? asisParaPintar(fresh) : fresh;
 }
 window.apiSWR = apiSWR;
 window.sunsuSwrGet = swrGet;
@@ -6412,7 +6412,7 @@ function htmlAsisCalendario(cal, vista, fecha) {
 async function renderAsistencia() {
   const ajena = state.admin; // DEV-31b: la administradora no es empleada; siempre elige a una empleada
   const sel = ajena ? await htmlSelectorPersona() : "";
-  const hoy = await api("asis_hoy", ajena && state.persona ? { nombre: state.persona } : {});
+  const hoy = asisParaPintar(await api("asis_hoy", ajena && state.persona ? { nombre: state.persona } : {}));
   if (hoy.error) return fail(hoy);
   const vistaAsis = state.asisVista || "mes";
   const fechaAsis = state.asisFecha || hoy.fecha;
@@ -6505,6 +6505,63 @@ function fmtCrono(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
   return String(Math.floor(s / 3600)).padStart(2, "0") + ":" + String(Math.floor((s % 3600) / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
 }
+// 18/12/2026: la copia local de «Mi asistencia hoy» es de un día de Ecuador (UTC-5), no del reloj del teléfono.
+function asisMomento(ahora) {
+  if (ahora instanceof Date) return ahora;
+  try { if (typeof window.__asisAhora === "function") return new Date(window.__asisAhora()); } catch (e) {}
+  return new Date();
+}
+function asisYmdEc(d) {
+  try {
+    const p = new Intl.DateTimeFormat("en-US", { timeZone: "America/Guayaquil", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(d || new Date());
+    const g = (t) => (p.find((x) => x.type === t) || {}).value || "";
+    const y = g("year"), m = g("month"), da = g("day");
+    return y && m && da ? y + "-" + m + "-" + da : "";
+  } catch (e) { return ""; }
+}
+function asisFechaDe(data) {
+  if (!data || typeof data !== "object") return "";
+  const f = String(data.fecha || "").slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(f)) return f;
+  for (const m of data.marcajes || []) {
+    const t = new Date(m && m.ts || "");
+    if (!Number.isNaN(t.getTime())) { const y = asisYmdEc(t); if (y) return y; }
+  }
+  return "";
+}
+function asisCacheEsDeHoy(data, ahora) {
+  const f = asisFechaDe(data);
+  if (!f) return true;
+  const hoy = asisYmdEc(asisMomento(ahora));
+  return !hoy || f >= hoy;
+}
+function asisParaPintar(data, ahora) {
+  if (!data || typeof data !== "object" || data.error) return data;
+  if (asisCacheEsDeHoy(data, ahora)) return data;
+  const dia = Object.assign({}, data.dia || {}, { abierto: false, diaContado: false, ordinaryMin: 0, workedMin: 0 });
+  return Object.assign({}, data, {
+    fecha: asisYmdEc(asisMomento(ahora)),
+    marcajes: [],
+    equipo: Array.isArray(data.equipo) ? [] : data.equipo,
+    dia,
+    reloj: { accion: "entrada", etiqueta: "Marcar entrada", almuerzo: null, abierto: false, transcurridoMin: 0, recuerda: "Recuerda marcar tu entrada." },
+    horarioHoy: null,
+    _asisDiaLimpio: true,
+  });
+}
+function asisErrorDesfase(msg) {
+  const t = String(msg || "");
+  return /primero marca la entrada/i.test(t)
+    || /no hay entrada/i.test(t)
+    || /sin entrada abierta/i.test(t)
+    || /jornada ya cerr/i.test(t)
+    || /jornada cerrad/i.test(t)
+    || /ya (termin[oó]|cerr[oó]) la jornada/i.test(t)
+    || /ya tienes una entrada abierta/i.test(t);
+}
+window.asisParaPintar = asisParaPintar;
+window.asisCacheEsDeHoy = asisCacheEsDeHoy;
+window.asisErrorDesfase = asisErrorDesfase;
 function htmlBotonesAsis(marcajes) {
   const e = estadoAsisHoy(marcajes);
   const ahora = Date.now();
@@ -7580,6 +7637,7 @@ function pintarCrearMenu() {
 // mismos botones (htmlBotonesAsis) con la misma cámara + ubicación + validación del servidor (abrirCamara).
 let asisHoyCrear = null;
 function htmlCrearAsis(hoy) {
+  hoy = asisParaPintar(hoy);
   const cfg = hoy.config || {};
   const h = hoy.horarioHoy;
   const hor = h ? (h.trabaja ? `${esc(h.desde || "")}–${esc(h.hasta || "")}` : "Hoy es tu día libre") : (cfg.hora_entrada ? `${esc(cfg.hora_entrada)}–${esc(cfg.hora_salida || "")}` : "Sin horario asignado");
@@ -7619,13 +7677,18 @@ function pintarReloj() {
   document.querySelectorAll("[data-reloj-host]").forEach((el) => { el.innerHTML = htmlReloj(); });
   wireReloj(document.getElementById("app"));
 }
+// TK196: pintarCrearMenu() tiene que quedar en los primeros 400 caracteres de cargarReloj. `f` pide el día de hoy al servidor.
+function guardarAsisHoy(data) {
+  try { if (window.SunsuDatos && window.SunsuDatos.poner) window.SunsuDatos.poner("asis_hoy", {}, data); swrSet("asis_hoy", {}, data); } catch (e) {}
+}
 async function cargarReloj() {
   if (!muestraReloj()) return;
-  const data = await api("asis_hoy");
-  if (data && data.reloj) reloj = { ...data.reloj, _t0: Date.now() };
-  if (data && data.ok) asisHoyCrear = data;
-  pintarReloj();
-  pintarCrearMenu();
+  const f=cargarReloj.f; cargarReloj.f=0;
+  let data; try { data = await (f ? apiRed("asis_hoy", { fresco: 1 }) : api("asis_hoy")); } catch (e) { data = null; }
+  if (f && data && data.ok) guardarAsisHoy(data);
+  data = asisParaPintar(data);
+  if (data && data.ok) { if (data.reloj) reloj = { ...data.reloj, _t0: Date.now() }; asisHoyCrear = data; }
+  pintarReloj(); pintarCrearMenu();
   if (relojTick) clearInterval(relojTick);
   relojTick = null;
   if (reloj.abierto) relojTick = setInterval(() => pintarReloj(), 1000);
@@ -9546,13 +9609,38 @@ async function marcarAsistencia(tipo, foto) {
     const msg = "No se registró la marca: " + ((data && data.error) || "error desconocido");
     if (err) err.textContent = msg;
     toast(msg);
-    void cargarReloj().catch(() => null);
+    if (asisErrorDesfase(data && data.error)) await refrescarWidgetAsis();
+    else void cargarReloj().catch(() => null);
     return;
   }
   cerrarCamara();
   const hecho = { entrada: "Entrada registrada ✓", salida: "Salida registrada ✓", almuerzo_inicio: "Inicio de almuerzo registrado ✓", almuerzo_fin: "Fin de almuerzo registrado ✓" }[tipo] || "Marca registrada ✓";
   toast(hecho + (data.sinFoto ? " (sin foto)" : ""));
-  await cargarReloj();
+  cargarReloj.f = 1; await cargarReloj();
+  if ((location.hash || "").indexOf("asistencia") >= 0) recargarAsis();
+}
+async function refrescarWidgetAsis() {
+  try { if (window.SunsuDatos && window.SunsuDatos.olvidar) window.SunsuDatos.olvidar("asis_hoy"); } catch (e) {}
+  try {
+    const ks = [];
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.indexOf("|asis_hoy:") >= 0) ks.push(k); }
+    ks.forEach((k) => localStorage.removeItem(k));
+  } catch (e2) {}
+  let data = null;
+  try { data = await apiRed("asis_hoy", { fresco: true }); } catch (e3) { data = null; }
+  if (data && data.ok && !data.error) {
+    try { if (window.SunsuDatos && window.SunsuDatos.poner) window.SunsuDatos.poner("asis_hoy", {}, data); } catch (e4) {}
+    try { swrSet("asis_hoy", {}, data); } catch (e5) {}
+    const pint = asisParaPintar(data);
+    if (pint && pint.reloj) reloj = { ...pint.reloj, _t0: Date.now() };
+    if (pint && pint.ok) asisHoyCrear = pint;
+  } else {
+    const limpio = asisParaPintar({ ok: true, fecha: "2000-01-01", marcajes: [{ tipo: "entrada", ts: "2000-01-01T09:00:00-05:00" }] });
+    reloj = { ...(limpio.reloj || {}), _t0: Date.now() };
+    asisHoyCrear = limpio;
+  }
+  pintarReloj();
+  pintarCrearMenu();
   if ((location.hash || "").indexOf("asistencia") >= 0) recargarAsis();
 }
 function wirePersonal(main) {
@@ -9827,7 +9915,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-18-PAGODIR"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-18-CPU546"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -10022,7 +10110,7 @@ function mostrarNuevaVersion() { if (window.SunsuUpdate) window.SunsuUpdate.pint
 function revisarVersionServidor() { if (window.SunsuUpdate) window.SunsuUpdate.revisarVersionServidor(); }
 window.SunsuUpdate.init();
 </script>
-<script src="mc-datos.js?v=20261217err522"></script>
+<script src="mc-datos.js?v=20261218cpu546"></script>
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261204etq"></script>
 <script src="descuento_justif.js?v=20261211dev89"></script>

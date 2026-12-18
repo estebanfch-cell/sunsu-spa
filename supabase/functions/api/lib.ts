@@ -1,3 +1,4 @@
+import { cacheProcesoActiva, expMsDe, guardarSesionResuelta, leerSesionResuelta, sesionVigente } from "./cache_proceso.ts";
 import { enPrueba, type Db } from "./db.ts";
 import { ecuadorParts, siguienteBetaNum, siguienteTestTicket, s, type Row } from "./domain.ts";
 import { normalizarRol, puedePriv, type PrivFlag } from "./permisos.ts";
@@ -42,14 +43,36 @@ export function expSesion(now: Date, ms = SESION_MS): string {
   return new Date(now.getTime() + ms).toISOString();
 }
 
+const inflightSes = new Map<string, Promise<Ses | null>>();
+
+function copiaSes(ses: Ses): Ses {
+  return { ...ses, ...(ses.priv ? { priv: { ...ses.priv } } : {}), ...(ses.personas ? { personas: [...ses.personas] } : {}) };
+}
+
 export async function loadSes(ctx: Ctx, token: unknown): Promise<Ses | null> {
   const tk = s(token);
   if (!tk) return null;
+  // Caché de proceso: bootstrap llama loadSes una vez por lectura (hasta 40). Sin esto cada una
+  // vuelve a copiar la tabla de sesiones y el worker se pasa de CPU (HTTP 546).
+  if (cacheProcesoActiva()) {
+    const hit = leerSesionResuelta(tk, ctx.now.getTime());
+    if (hit) return copiaSes(hit as unknown as Ses);
+    const ya = inflightSes.get(tk);
+    if (ya) return ya.then((s0) => s0 ? copiaSes(s0) : null);
+    const p = loadSesDesdeDb(ctx, tk).finally(() => { if (inflightSes.get(tk) === p) inflightSes.delete(tk); });
+    inflightSes.set(tk, p);
+    return p.then((s0) => s0 ? copiaSes(s0) : null);
+  }
+  return loadSesDesdeDb(ctx, tk);
+}
+
+async function loadSesDesdeDb(ctx: Ctx, tk: string): Promise<Ses | null> {
   const rows = await ctx.db.all("sesiones");
   const ses = rows.find((r) => r.token === tk);
   if (!ses) return null;
-  const expMs = new Date(String(ses.exp)).getTime();
-  if (!(expMs > ctx.now.getTime())) return null;
+  // exp / expires_at se validan SIEMPRE, también si la fila salió de la caché de la tabla.
+  const expMs = expMsDe(ses);
+  if (!sesionVigente(ses, ctx.now.getTime())) return null;
   const app = await ctx.db.all("app_usuarios");
   const a = app.find((x) => String(x.id ?? x.usuario) === String(ses.uid));
   let u: Row | undefined = a
@@ -66,15 +89,21 @@ export async function loadSes(ctx: Ctx, token: unknown): Promise<Ses | null> {
     const m = marks.find((x) => x.id === u.id);
     rol = m && m.es_cosmetologa === true ? "cosmetologa" : "asistente_cosmetologia";
   }
+  let vigente = expMs;
   const queda = expMs - ctx.now.getTime();
   if (queda < SESION_RENOVAR_SI_QUEDA_MS) {
-    await ctx.db.write(s(u.nombre) || "sesion", "sesiones", "update", { token: tk }, { exp: expSesion(ctx.now) }).catch(() => null);
+    const nuevo = expSesion(ctx.now);
+    await ctx.db.write(s(u.nombre) || "sesion", "sesiones", "update", { token: tk }, { exp: nuevo }).catch(() => null);
+    const ms = new Date(nuevo).getTime();
+    if (ms > 0) vigente = ms;
   }
-  return {
+  const out: Ses = {
     uid: String(u.id), rol, name: String(u.nombre),
     short: s(u.short) || String(u.nombre), color: s(u.color), token: tk,
     prueba: ses.modo_prueba === true,
   };
+  if (cacheProcesoActiva() && vigente > ctx.now.getTime()) guardarSesionResuelta(tk, out as unknown as Record<string, unknown>, vigente);
+  return out;
 }
 
 /** La persona a mirar, sin su sesión. La vista no hereda el modo prueba del admin. */

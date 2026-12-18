@@ -31,6 +31,7 @@ export function copiaFilas<T>(rows: T[]): T[] {
   }
   return out;
 }
+import { guardarTablaCache, leerTablaCache, notarEscrituraAuth, notarRpcAuth } from "./cache_proceso.ts";
 import type { Row } from "./domain.ts";
 import { type Consulta, type Resultado, urlConsulta } from "./query.ts";
 import { armarLote, ColumnaInexistente, cubrir, servir, type Lote, type LoteDef, type RangoRed } from "./lote.ts";
@@ -125,7 +126,8 @@ export const BETA_TABLAS = new Set(["beta_portal_cuentas", "beta_portal_sesiones
 /* DEV-100 (Emilia 12/12/2026, «arregla de profundo»): cada acción leía 5–60 tablas UNA DETRÁS DE OTRA (~100 ms cada viaje):
    la sesión (sesiones, usuarios, módulos, permisos, alias) y luego los datos. Ahora cada instancia aprende qué tablas lee cada
    acción y, al empezar el pedido, las pide TODAS EN PARALELO a la memoria del pedido. Los datos siguen siendo de ESTE pedido
-   (nada se guarda entre pedidos) y cualquier escritura vacía la memoria igual que antes: nunca se lee algo viejo. */
+   (nada se guarda entre pedidos) y cualquier escritura vacía la memoria igual que antes: nunca se lee algo viejo.
+   18/12/2026: la excepción es la caché de proceso de sesiones/usuarios/permisos (cache_proceso.ts), con TTL corta. */
 const NUNCA_PRECARGAR = new Set(["app_archivos", "audit_log", "log_acciones", "asistencia_auditoria", "jibble_time_entries", "jibble_historial", "historial_ventas", "clientas_antiguas"]);
 const TABLAS_SESION = ["sesiones", "app_usuarios", "app_modulos", "app_usuario_permisos", "beta_cliente_alias"];
 const SIN_SESION = new Set(["version", "getVersion", "login", "login_pass", "logout", "reset_pedir", "reset_validar", "reset_aplicar"]);
@@ -314,9 +316,15 @@ export class SupabaseDb implements Db {
   /* DEV-99 (Emilia 12/12/2026, «la app es lenta»): antes las páginas de 1000 filas se pedían UNA DETRÁS DE OTRA (asistencia_marcajes
      = 9 viajes seguidos, app_archivos = 36). Ahora la primera página trae el total (count=exact) y el resto se pide EN PARALELO. */
   private async allRed(table: string): Promise<Row[]> {
+    const hit = leerTablaCache(table);
+    if (hit) {
+      this.anotar("cache:" + table, Date.now(), hit.length);
+      return hit;
+    }
     const t0 = Date.now();
     const out = await this.allRed0(table);
     this.anotar("all:" + table, t0, out.length);
+    guardarTablaCache(table, out);
     return out;
   }
   private async allRed0(table: string): Promise<Row[]> {
@@ -449,6 +457,7 @@ export class SupabaseDb implements Db {
   }
   async write(actor: string, table: string, op: "insert" | "update" | "delete", match: Row, row: Row | null): Promise<Row | null> {
     // Tablas nuevas de la beta (0045+) van por app_beta_write; app_write sigue igual.
+    notarEscrituraAuth(table, op, match, row);
     if (this.memo) this.memo.clear();
     if (this.memoQ) this.memoQ.clear();
     this.loteP = null; this.loteTodo.clear(); this.loteParc.clear();
@@ -463,6 +472,7 @@ export class SupabaseDb implements Db {
     return (data as Row) || null;
   }
   async rpc(name: string, args: Row): Promise<unknown> {
+    notarRpcAuth(name);
     if (this.memo) this.memo.clear();
     if (this.memoQ) this.memoQ.clear();
     this.loteP = null; this.loteTodo.clear(); this.loteParc.clear();

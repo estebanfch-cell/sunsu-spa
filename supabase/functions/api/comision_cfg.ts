@@ -2,6 +2,7 @@
 // Un ciclo usa la última fila de cada clave con vigente_desde <= al inicio.
 // Los ciclos anteriores no se reescriben.
 
+import { redactarAuditoria } from "./audit_redact.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { actorOf, kvGet, kvSet, logAccion } from "./lib.ts";
 import { esAdmin } from "./permisos.ts";
@@ -60,7 +61,8 @@ async function anotar(ctx: Ctx, ses: Ses, fila: string, accion: "INSERT" | "UPDA
   const actor = actorOf(ses);
   try {
     await ctx.db.write(actor, "audit_log", "insert", {}, {
-      actor, actor_fuente: "app.user", tabla: "comision_reglas", fila_id: fila, accion, antes, despues,
+      actor, actor_fuente: "app.user", tabla: "comision_reglas", fila_id: fila, accion,
+      antes: redactarAuditoria(antes), despues: redactarAuditoria(despues),
     });
   } catch { /* el trigger de audit_log también anota */ }
   await logAccion(ctx.db, actor, accion + " comision_reglas", fila);
