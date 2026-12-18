@@ -7,7 +7,7 @@ const js = readFileSync(new URL("mc-productos.js", root), "utf8");
 const html = readFileSync(new URL("index.html", root), "utf8");
 const sw = readFileSync(new URL("sw.js", root), "utf8");
 
-const CACHE = "sunsu-2026-12-17-ERR522";
+const CACHE = "sunsu-2026-12-18-PAGODIR";
 
 describe("Productos: stock de consignación se ve en Venta (t973u)", () => {
   it("la versión de la página coincide con el service worker", () => {
@@ -15,7 +15,7 @@ describe("Productos: stock de consignación se ve en Venta (t973u)", () => {
     const enHtml = (html.match(/window\.SUNSU_CACHE = "([^"]+)"/) || [])[1];
     assert.equal(enHtml, enSw);
     assert.equal(enSw, CACHE);
-    assert.match(html, /mc-productos\.js\?v=20261126consui/);
+    assert.match(html, /mc-productos\.js\?v=20261207bod1/);
   });
 
   it("qtyVenta suma bodega Venta + bodega Consignación", () => {

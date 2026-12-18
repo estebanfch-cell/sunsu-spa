@@ -1180,7 +1180,9 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
       }
     } catch { /* el aviso no tumba el detalle */ }
   }
-  return { info, tiene_tel, falta_factura: faltaFac || undefined, pago_directo: pagoDir || undefined, campos: DATOS_TK.filter(([k]) => (k !== "telefono" || conTelefono(ses)) && (k !== "email" || conEmail(ses) || conTelefono(ses))), corregidos: Object.keys(d), pagos, pagosFaltan, giftcards, paquete, envios, flags, reagendada: reag, faseA: faseA(r), chips, clienteKey: claveCliente(r),
+  const marcaPd = d.pago_directo_marca;
+  const puedeQuitarPd = admin && pagoDir && !!marcaPd && typeof marcaPd === "object" && (marcaPd as Row).activo === true;
+  return { info, tiene_tel, falta_factura: faltaFac || undefined, pago_directo: pagoDir || undefined, puede_quitar_pago_directo: puedeQuitarPd || undefined, campos: DATOS_TK.filter(([k]) => (k !== "telefono" || conTelefono(ses)) && (k !== "email" || conEmail(ses) || conTelefono(ses))), corregidos: Object.keys(d), pagos, pagosFaltan, giftcards, paquete, envios, flags, reagendada: reag, faseA: faseA(r), chips, clienteKey: claveCliente(r),
     costosVisibles: admin, ...(posible_duplicado ? { posible_duplicado } : {}), ...(sugeridas.length ? { facturas_sugeridas: sugeridas, puede_elegir_factura: esAdmin(ses.rol) || ["recepcion", "reception", "gerente"].includes(s(ses.rol)) } : {}) };
 }
 

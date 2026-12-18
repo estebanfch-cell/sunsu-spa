@@ -282,6 +282,21 @@
     var d = K.d, t = d && d.ticket;
     return !!(d && d.admin && !d.soloLectura && !(t && t.cancelado) && typeof val === "function" && val("factura"));
   }
+  // Solo admin. Si ya es pago directo, «Quitar» solo cuando esta acción lo marcó (se puede deshacer sin tocar líneas).
+  function puedeMarcarPagoDirecto() {
+    var d = K.d, t = d && d.ticket;
+    if (!d || !d.admin || d.soloLectura || d.ajeno || (t && t.cancelado)) return false;
+    if (d.pago_directo) return !!d.puede_quitar_pago_directo;
+    return true;
+  }
+  function etiquetaPagoDirecto() {
+    return (K.d && K.d.pago_directo && K.d.puede_quitar_pago_directo) ? "Quitar pago directo" : "Marcar pago directo";
+  }
+  function pagoDirectoBtn(menu) {
+    if (!puedeMarcarPagoDirecto()) return "";
+    var id = menu ? "mctk-pago-directo-menu" : "mctk-pago-directo";
+    return '<button type="button"' + (menu ? "" : ' class="btn ghost small"') + ' id="' + id + '">' + e(etiquetaPagoDirecto()) + "</button>";
+  }
   function accionesItemsHtml() {
     var d = K.d, t = d.ticket;
     return (voucherBtnsHtml() ? '<div class="mctk-acc-sec">Comprobante</div>' + voucherBtnsHtml() : '') +
@@ -290,6 +305,7 @@
       '<div class="mctk-acc-sec">Ticket</div>' +
       (!d.soloLectura ? '<button type="button" id="mctk-ligar-fac-menu">' + ((typeof val === "function" && val("factura")) ? "Cambiar factura" : "Asociar factura") + "</button>" : "") +
       (puedeQuitarFactura() ? '<button type="button" id="mctk-quitar-fac-menu">Quitar factura</button>' : "") +
+      pagoDirectoBtn(true) +
       '<button type="button" id="mctk-print">Imprimir</button>' +
       '<button type="button" id="mctk-excl">Excluir comisión</button>' +
       (d.admin && window.MCMultas ? '<button type="button" id="mctk-multa">⚠️ Aplicar multa</button>' : "") +
@@ -310,6 +326,7 @@
       '<div class="mctk-menu"><button class="btn ghost small" type="button" data-menu="mctk-dd">Documentos ▾</button><div class="mctk-dd" id="mctk-dd" hidden>' + docsHtml2() + "</div></div>" +
       '<div class="mctk-menu"><button class="btn ghost small" type="button" data-menu="mctk-wa">WhatsApp ▾</button><div class="mctk-dd" id="mctk-wa" hidden>' + waHtml() + "</div></div>" +
       (puedeQuitarFactura() ? '<button class="btn ghost small" type="button" id="mctk-quitar-fac">Quitar factura</button>' : "") +
+      pagoDirectoBtn(false) +
       '<button class="btn ghost small" type="button" id="mctk-print">Imprimir</button><button class="btn ghost small" type="button" id="mctk-excl">Excluir comisión</button>' + (d.admin && window.MCMultas ? '<button class="btn ghost small" type="button" id="mctk-multa">⚠️ Aplicar multa</button>' : "") + (d.puedeCancelar ? '<button class="btn ghost small mctk-cancel" type="button" id="mctk-cancelar">🗑️ Eliminar ticket</button>' : "") + (!d.puedeCancelar && d.puedePedir && !(t && t.cancelado) && !(d.edicion && d.edicion.id) ? '<button class="btn ghost small mctk-cancel" type="button" id="mctk-solcancel">🗑️ Eliminar ticket</button>' : "") + "</div>";
   }
   /* DEV-95: abrir un ticket desde el historial de una clienta manda la clienta (el servidor autoriza la lectura de tickets ajenos). */
@@ -455,7 +472,7 @@
     window._tkVista[d.clave] = d;
     if (d.lineas && d.lineas.length) cacheLineasClave(d.clave, d.lineas);
     try {
-      var slim = { ok: d.ok, clave: d.clave, admin: d.admin, ticket: d.ticket, info: d.info, lineas: d.lineas, totales: d.totales, descuento: d.descuento, promo: d.promo, pagos: d.pagos, chips: d.chips, documentos: d.documentos, faltan: d.faltan, flags: d.flags, reagendada: d.reagendada, puedeEditar: d.puedeEditar, puedePedir: d.puedePedir, puedeCancelar: d.puedeCancelar, clienteKey: d.clienteKey, excluirCosmetologa: d.excluirCosmetologa, excluirNota: d.excluirNota, campos: d.campos, giftcards: d.giftcards, paquete: d.paquete, pagosFaltan: d.pagosFaltan, cuadre_lineas: d.cuadre_lineas, cuadre: d.cuadre, justificacion_descuento: d.justificacion_descuento, edicion: d.edicion, posible_duplicado: d.posible_duplicado, soloLectura: d.soloLectura, ajeno: d.ajeno };
+      var slim = { ok: d.ok, clave: d.clave, admin: d.admin, ticket: d.ticket, info: d.info, lineas: d.lineas, totales: d.totales, descuento: d.descuento, promo: d.promo, pagos: d.pagos, chips: d.chips, documentos: d.documentos, faltan: d.faltan, flags: d.flags, reagendada: d.reagendada, puedeEditar: d.puedeEditar, puedePedir: d.puedePedir, puedeCancelar: d.puedeCancelar, clienteKey: d.clienteKey, excluirCosmetologa: d.excluirCosmetologa, excluirNota: d.excluirNota, campos: d.campos, giftcards: d.giftcards, paquete: d.paquete, pagosFaltan: d.pagosFaltan, cuadre_lineas: d.cuadre_lineas, cuadre: d.cuadre, justificacion_descuento: d.justificacion_descuento, edicion: d.edicion, posible_duplicado: d.posible_duplicado, soloLectura: d.soloLectura, ajeno: d.ajeno, pago_directo: !!d.pago_directo, puede_quitar_pago_directo: !!d.puede_quitar_pago_directo };
       sessionStorage.setItem("sunsu.tk." + d.clave, JSON.stringify(slim));
     } catch (x) {}
   }
@@ -1603,6 +1620,16 @@
         });
       };
     });
+    main.querySelectorAll("#mctk-pago-directo, #mctk-pago-directo-menu").forEach(function (pBtn) {
+      pBtn.onclick = function (ev) {
+        ev.preventDefault(); ev.stopPropagation(); cerrarMenuDe(pBtn);
+        if (typeof window.SunsuMarcarPagoDirecto !== "function" || !K.d || !K.d.clave) return;
+        var quitar = !!(K.d.pago_directo && K.d.puede_quitar_pago_directo);
+        window.SunsuMarcarPagoDirecto(K.d.clave, quitar, function () {
+          return tkGet(K.d.clave).then(function (nd) { if (nd && nd.ok) { cargarEstado(nd); repintar(main); } });
+        });
+      };
+    });
     // DEV-83 (d): «Es esta» / «Ninguna» de una ticket Pre-asociada.
     var recargar = function () { return tkGet(K.d.clave).then(function (nd) { if (nd && nd.ok) { cargarEstado(nd); repintar(main); } }); };
     main.querySelectorAll("[data-elegir-fac]").forEach(function (b) {
@@ -2100,6 +2127,71 @@
     if (window._preAsocAt && now - window._preAsocAt < 60000) { poner(window._preAsocN || 0); return; }
     window._preAsocAt = now;
     Promise.resolve(window.api("tk_preasociadas", {})).then(function (r) { window._preAsocN = r && r.ok ? (r.n || 0) : 0; poner(window._preAsocN); }).catch(function () {});
+  };
+  function soltarVistaTicket(clave) {
+    try { sessionStorage.removeItem("sunsu.tk." + clave); } catch (e) {}
+    if (window._tkVista && clave) delete window._tkVista[clave];
+  }
+  function pintarListaPagoDirecto(clave, quitar) {
+    [window._histData, window._histVisibles].forEach(function (L) {
+      (L || []).forEach(function (it) {
+        if (!it || (it.so_num !== clave && it.beta_num !== clave && it.clave !== clave)) return;
+        if (quitar) {
+          it.pago_directo = false;
+          if (it.led) delete it.led.pagoDirecto;
+          return;
+        }
+        it.pago_directo = true;
+        it.total = 0;
+        it.estimado = 0;
+        it.estado_doc = "cerrado";
+        it.saldo = 0;
+        it.led = it.led || {};
+        it.led.pagoDirecto = 1;
+        delete it.led.faltaFactura;
+      });
+    });
+  }
+  // «Marcar pago directo» (admin). Confirma, nota opcional, y llama a tk_marcar_pago_directo.
+  // api() lleva «marcar» en el nombre: mc-datos.js (SunsuDatos.trasEscritura) revalida la caché al instante.
+  window.SunsuMarcarPagoDirecto = function (clave, quitar, onDone) {
+    if (!clave) { toast2("No pude identificar el ticket", true); return; }
+    if (document.getElementById("mctk-pd-box")) return;
+    var titulo = quitar ? "Quitar pago directo" : "Marcar pago directo";
+    var box = document.createElement("div");
+    box.id = "mctk-pd-box";
+    box.style.cssText = "position:fixed;inset:0;background:rgba(30,36,50,.45);z-index:9999;display:flex;align-items:flex-start;justify-content:center;padding:12vh 12px 24px;overflow:auto";
+    box.innerHTML = '<div role="dialog" aria-label="' + esc(titulo) + '" style="background:#fff;border-radius:14px;max-width:440px;width:100%;padding:16px 16px 14px;box-shadow:0 12px 40px rgba(0,0,0,.18)">'
+      + '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:8px"><b>' + esc(titulo) + '</b><button type="button" class="btn ghost small" data-x>×</button></div>'
+      + '<p style="margin:0 0 8px;font-size:.86rem">' + (quitar
+        ? "Se vuelve al total y a las notas de antes de marcarlo. Las líneas, gift cards, cajas y paquetes siguen igual."
+        : "El ticket queda en <b>$0</b>: no suma a ventas y no pide factura (queda cerrado). Las líneas, gift cards, cajas, paquetes y el stock no cambian. Los productos en consignación siguen descontando y se siguen pagando al proveedor.") + "</p>"
+      + '<label style="display:block;font-size:.8rem;margin-bottom:4px">Nota (opcional)</label>'
+      + '<input id="mctk-pd-nota" class="mctk-in" maxlength="300" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1.5px solid #EDE6D8;border-radius:8px" placeholder="Ej. lo pagó la dueña directo">'
+      + '<p class="err" data-err style="margin:6px 0 0"></p>'
+      + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button type="button" class="btn ghost small" data-x>Cancelar</button><button type="button" class="btn small" data-conf>' + esc(titulo) + "</button></div>"
+      + "</div>";
+    document.body.appendChild(box);
+    var errBox = box.querySelector("[data-err]"), nota = box.querySelector("#mctk-pd-nota");
+    box.addEventListener("click", function (ev) {
+      if (ev.target === box || (ev.target.getAttribute && ev.target.getAttribute("data-x") != null)) { ev.preventDefault(); cerrar(box); }
+    });
+    nota.onkeydown = function (ev) { if (ev.key === "Escape") cerrar(box); };
+    box.querySelector("[data-conf]").onclick = function (ev) {
+      ev.preventDefault();
+      var btn = ev.currentTarget;
+      btn.disabled = true; errBox.textContent = "";
+      Promise.resolve(window.api("tk_marcar_pago_directo", { clave: clave, nota: (nota.value || "").trim(), quitar: !!quitar })).then(function (r) {
+        if (!r || r.error) { errBox.textContent = (r && r.error) || "No se pudo guardar"; btn.disabled = false; return; }
+        soltarVistaTicket(clave);
+        pintarListaPagoDirecto(clave, !!quitar);
+        toast2(quitar ? "Se quitó el pago directo" : "Marcado como pago directo");
+        cerrar(box);
+        if (typeof onDone === "function") Promise.resolve(onDone(r));
+        else if (window.MCTickets && typeof window.MCTickets.reload === "function") window.MCTickets.reload();
+      }).catch(function (err) { errBox.textContent = (err && err.message) || String(err); btn.disabled = false; });
+    };
+    setTimeout(function () { try { nota.focus(); } catch (x) {} }, 30);
   };
   // DEV-83: «Quitar factura» (admin). Confirma, pide motivo opcional y llama a tk_factura_quitar (el servidor revisa que sea admin).
   window.SunsuQuitarFactura = function (clave, factura, onDone) {
