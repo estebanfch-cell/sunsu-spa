@@ -9,8 +9,12 @@
 -- Qué cambia: antes de insertar, se redacta cualquier string que sea un data URI base64 o un
 -- base64 grande (data_b64 y equivalentes, en cualquier tabla). Se guarda id, nombre, mime, kind,
 -- fechas y actor como siempre, y en el campo del blob solo {omitido, chars, bytes}.
+--
+-- La función en producción ya NO es la de 0006: quita pin y pin_hash del antes/después y, si el
+-- único cambio es el hash, anota {"pin_hash":"(cambiado)"} sin guardar el secreto. Eso se conserva
+-- tal cual. El base64 se redacta DESPUÉS de quitar el PIN.
 -- No borra filas viejas. No reengancha triggers: trg_audit ya llama a audit_trigger().
--- Deshacer: volver a crear audit_trigger() como en docs/supabase/0006_audit.sql.
+-- Deshacer: restaurar el audit_trigger de producción (con la protección de PIN), no el de 0006.
 
 create or replace function public.audit_es_blob(p_clave text, p_txt text) returns boolean
 language plpgsql immutable as $$
@@ -67,19 +71,26 @@ begin
   return acc;
 end $$;
 
--- Misma firma y mismas reglas que 0006 (no registra un update sin cambios reales).
--- La única diferencia: antes/despues/cambios pasan por audit_redactar, así que el base64 no se inserta.
+-- Producción (posterior a 0006) más la redacción de blobs.
+-- 1) pin y pin_hash no entran en antes/después.
+-- 2) Si el update no cambia nada más y el hash tampoco, no se registra.
+-- 3) Si solo cambió el hash, el diff es {"pin_hash":"(cambiado)"} — nunca el valor.
+-- 4) El resto del JSON pasa por audit_redactar (data_b64 y demás base64 grandes).
 create or replace function public.audit_trigger() returns trigger
-language plpgsql security definer set search_path = public as $$
+language plpgsql
+security definer
+set search_path to 'public'
+as $$
 declare a record; o jsonb; n jsonb; d jsonb;
 begin
   select * into a from public.audit_actor();
-  if tg_op in ('UPDATE', 'DELETE') then o := public.audit_redactar(to_jsonb(old)); end if;
-  if tg_op in ('INSERT', 'UPDATE') then n := public.audit_redactar(to_jsonb(new)); end if;
+  if tg_op in ('UPDATE', 'DELETE') then o := public.audit_redactar(to_jsonb(old) - 'pin_hash' - 'pin'); end if;
+  if tg_op in ('INSERT', 'UPDATE') then n := public.audit_redactar(to_jsonb(new) - 'pin_hash' - 'pin'); end if;
   if tg_op = 'UPDATE' then
     select jsonb_object_agg(k, jsonb_build_object('antes', o->k, 'despues', n->k)) into d
     from jsonb_object_keys(n) k where k <> 'updated_at' and (o->k) is distinct from (n->k);
-    if d is null then return new; end if;
+    if d is null and to_jsonb(old)->>'pin_hash' is not distinct from to_jsonb(new)->>'pin_hash' then return new; end if;
+    if d is null then d := '{"pin_hash":"(cambiado)"}'; end if;
   end if;
   insert into public.audit_log(actor, actor_fuente, tabla, fila_id, accion, antes, despues, cambios)
   values (a.actor, a.fuente, tg_table_name,

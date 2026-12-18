@@ -315,11 +315,15 @@ describe("audit_log no copia el base64 de app_archivos", () => {
     assert.match(sql, /create or replace function public\.audit_es_blob/i);
     assert.match(sql, /create or replace function public\.audit_redactar/i);
     assert.match(sql, /create or replace function public\.audit_trigger\(\)/i);
-    assert.match(sql, /o := public\.audit_redactar\(to_jsonb\(old\)\)/);
-    assert.match(sql, /n := public\.audit_redactar\(to_jsonb\(new\)\)/);
+    assert.match(sql, /security definer/i);
+    assert.match(sql, /set search_path to 'public'/i);
+    assert.match(sql, /o := public\.audit_redactar\(to_jsonb\(old\) - 'pin_hash' - 'pin'\)/);
+    assert.match(sql, /n := public\.audit_redactar\(to_jsonb\(new\) - 'pin_hash' - 'pin'\)/);
+    assert.match(sql, /to_jsonb\(old\)->>'pin_hash' is not distinct from to_jsonb\(new\)->>'pin_hash'/);
+    assert.match(sql, /\{"pin_hash":"\(cambiado\)"\}/);
     assert.match(sql, /insert into public\.audit_log\(actor, actor_fuente, tabla, fila_id, accion, antes, despues, cambios\)/);
     assert.match(file("supabase/functions/api/inline_api.ts"), /redactarAuditoria\(antes\)/);
     assert.equal(sql.includes("to_jsonb(new)"), true);
-    assert.ok(sql.indexOf("audit_redactar(to_jsonb(new))") > 0);
+    assert.ok(sql.indexOf("audit_redactar(to_jsonb(new) - 'pin_hash' - 'pin')") > 0);
   });
 });
