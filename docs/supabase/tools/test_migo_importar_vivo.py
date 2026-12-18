@@ -88,6 +88,24 @@ class TestPdfs(unittest.TestCase):
         finally:
             shutil.rmtree(d)
 
+    def test_no_reenvia_pdfs_ya_vistos(self):
+        import tempfile, shutil
+        d = Path(tempfile.mkdtemp())
+        try:
+            pdf = b"%PDF-1.1\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+            (d / "001-001-000002951.pdf").write_bytes(pdf)
+            (d / "2961.pdf").write_bytes(pdf)
+            items = m.pdfs_de_dir(d)
+            ya = {"001-001-000002951"}
+            pend = m.pdfs_pendientes(items, ya)
+            self.assertEqual([x["factura"] for x in pend], ["001-001-000002961"])
+            m.guardar_cache_pdfs(d, ya | {"001-001-000002961"})
+            cache = m.cargar_cache_pdfs(d)
+            self.assertEqual(cache, {"001-001-000002951", "001-001-000002961"})
+            self.assertEqual(m.pdfs_pendientes(items, cache), [])
+        finally:
+            shutil.rmtree(d)
+
 
 class TestResumen(unittest.TestCase):
     def test_lista_novedades_de_la_corrida(self):

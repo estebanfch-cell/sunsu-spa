@@ -7667,10 +7667,10 @@ function _tkVoucherCard(ev, i){
         if (!/^data:image\//.test(url)) return res(url);
         var im = new Image();
         im.onload = function () {
-          var k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)), cv = document.createElement("canvas");
+          var k = Math.min(1, 1280 / Math.max(im.naturalWidth, im.naturalHeight)), cv = document.createElement("canvas");
           cv.width = Math.round(im.naturalWidth * k); cv.height = Math.round(im.naturalHeight * k);
           cv.getContext("2d").drawImage(im, 0, 0, cv.width, cv.height);
-          res(cv.toDataURL("image/jpeg", 0.85));
+          res(cv.toDataURL("image/jpeg", 0.75));
         };
         im.onerror = function () { res(url); };
         im.src = url;
