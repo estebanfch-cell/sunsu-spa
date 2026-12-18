@@ -237,8 +237,8 @@ describe("asistencia de ayer no pinta Registrar salida", () => {
     assert.equal(fns.asisErrorDesfase("La marca pide una selfie."), false);
     assert.match(html, /asisErrorDesfase\(data && data\.error\)\) await refrescarWidgetAsis/);
     assert.match(html, /cargarReloj\.f = 1; await cargarReloj\(\)/);
-    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-18-RCP"/);
-    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-18-RCP"/);
+    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-18-MIGOPDF"/);
+    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-18-MIGOPDF"/);
     assert.match(html, /mc-datos\.js\?v=20261218rcp/);
   });
 

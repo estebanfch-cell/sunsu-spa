@@ -909,7 +909,7 @@
     }).join("");
     return '<div class="mctk-vthumbs pg-thumbs" id="mctk-vthumbs">' + h + "</div>";
   }
-  function comprimir(file) {
+  function comprimirCon(file, maxPx, calidad) {
     return new Promise(function (res, rej) {
       var fr = new FileReader();
       fr.onerror = function () { rej(new Error("No se pudo leer el archivo")); };
@@ -918,10 +918,10 @@
         if (!/^data:image\//.test(url)) return res(url);
         var im = new Image();
         im.onload = function () {
-          var k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement("canvas");
+          var k = Math.min(1, maxPx / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement("canvas");
           c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
           c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
-          res(c.toDataURL("image/jpeg", 0.85));
+          res(c.toDataURL("image/jpeg", calidad));
         };
         im.onerror = function () { res(url); };
         im.src = url;
@@ -929,6 +929,9 @@
       fr.readAsDataURL(file);
     });
   }
+  /** Voucher nuevo: JPEG ≤1280 px, calidad 0.75. Las fotos de facial siguen en 1600 / 0.85. */
+  function comprimir(file) { return comprimirCon(file, 1280, 0.75); }
+  function comprimirFacial(file) { return comprimirCon(file, 1600, 0.85); }
   function relHtml() {
     var d = K.d, h = "", G = d.giftcards || [], p = d.paquete || {}, E = d.envios || [];
     if (G.length) h += '<div class="mccf-card"><b>Gift cards</b><table class="mccf-t mctk-t" style="margin-top:6px"><thead><tr><th>Código</th><th>En este ticket</th><th>Compró</th><th>Para</th><th>Facial</th><th class="num">Saldo</th></tr></thead><tbody>' +
@@ -1682,7 +1685,7 @@
             if (!listas.length) return;
           } else {
             listas = [];
-            for (var j = 0; j < fs.length; j++) listas.push(await (window.MCVoucher && window.MCVoucher.comprimir ? window.MCVoucher.comprimir(fs[j]) : comprimir(fs[j])));
+            for (var j = 0; j < fs.length; j++) listas.push(await comprimirFacial(fs[j]));
           }
           toast2("⏳ Subiendo " + listas.length + (listas.length === 1 ? " foto" : " fotos") + "…");
           for (var i = 0; i < listas.length; i++) {

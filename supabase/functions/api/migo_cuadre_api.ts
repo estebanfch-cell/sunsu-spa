@@ -570,36 +570,146 @@ export async function cuadreEnFondo(ctx: Ctx, actor: string): Promise<Row> {
 }
 
 
+function idDeUrlArchivo(url: unknown): string {
+  const u = s(url);
+  return u.startsWith("archivo:") ? u.slice(8) : "";
+}
+
+function nombrePdfMigo(fac: string): string {
+  return "Factura " + fac;
+}
+
+function pdfYaEnlazado(datos: Row, fac: string): string {
+  const uno = datos.factura_pdf && typeof datos.factura_pdf === "object" ? datos.factura_pdf as Row : null;
+  if (uno) {
+    const f = facturaNorm(uno.factura) || fac;
+    if (f === fac) {
+      const id = idDeUrlArchivo(uno.url);
+      if (id) return id;
+    }
+  }
+  if (Array.isArray(datos.factura_pdfs)) {
+    for (const x of datos.factura_pdfs as Row[]) {
+      if (!x || typeof x !== "object") continue;
+      const f = facturaNorm(x.factura) || fac;
+      if (f !== fac) continue;
+      const id = idDeUrlArchivo(x.url);
+      if (id) return id;
+    }
+  }
+  return "";
+}
+
+/** Metadatos de PDFs Migo (sin data_b64). Nunca se baja app_archivos entera. */
+async function archivosFacturaMigo(ctx: Ctx): Promise<Row[]> {
+  try {
+    return (await consultar(ctx.db, "app_archivos", {
+      cols: ["id", "kind", "nombre", "created_at"],
+      filtros: [{ col: "kind", op: "eq", val: "factura_migo" }],
+    })).rows;
+  } catch {
+    return [];
+  }
+}
+
+function indexarPdfsMigo(rows: Row[]): { byId: Map<string, Row>; byFac: Map<string, Row[]> } {
+  const byId = new Map<string, Row>();
+  const byFac = new Map<string, Row[]>();
+  for (const r of rows) {
+    const id = s(r.id);
+    if (!id) continue;
+    byId.set(id, r);
+    const fac = facturaNorm(r.nombre);
+    if (!fac) continue;
+    const L = byFac.get(fac) || [];
+    L.push(r);
+    byFac.set(fac, L);
+  }
+  return { byId, byFac };
+}
+
+function pdfMasReciente(rows: Row[]): string {
+  if (!rows.length) return "";
+  const ord = [...rows].sort((a, b) => s(b.created_at).localeCompare(s(a.created_at)) || s(b.id).localeCompare(s(a.id)));
+  return s(ord[0].id);
+}
+
+function registrarPdfMigo(idx: { byId: Map<string, Row>; byFac: Map<string, Row[]> }, fac: string, id: string, createdAt: string): void {
+  const row: Row = { id, kind: "factura_migo", nombre: nombrePdfMigo(fac), created_at: createdAt };
+  idx.byId.set(id, row);
+  const L = idx.byFac.get(fac) || [];
+  L.push(row);
+  idx.byFac.set(fac, L);
+}
+
+async function facturasConPdfMigo(ctx: Ctx): Promise<string[]> {
+  const idx = indexarPdfsMigo(await archivosFacturaMigo(ctx));
+  const set = new Set<string>(idx.byFac.keys());
+  for (const r of await todas(ctx, "beta_migo_facturas_vivo")) {
+    const fac = facturaNorm(r.factura);
+    const id = idDeUrlArchivo(r.pdf_archivo);
+    if (fac && id && idx.byId.has(id)) set.add(fac);
+  }
+  return [...set].sort();
+}
+
 async function adjuntarPdfsMigo(ctx: Ctx, actor: string, raw: unknown): Promise<Row> {
   const items = Array.isArray(raw) ? raw as Row[] : [];
-  if (!items.length) return { ok: true, adjuntos: 0, tickets: 0, pendientes: 0, omitidos: 0 };
+  if (!items.length) return { ok: true, adjuntos: 0, tickets: 0, pendientes: 0, omitidos: 0, reutilizados: 0 };
   const now = ctx.now.toISOString();
   const tickets = await ticketsParaCuadre(ctx);
   const links = await todas(ctx, "beta_cuadre_link");
   const cabs = new Map((await todas(ctx, "beta_tickets")).map((c) => [s(c.clave), c]));
   const vivos = new Map((await todas(ctx, "beta_migo_facturas_vivo")).map((r) => [s(r.factura), r]));
-  let adjuntos = 0, nTk = 0, omitidos = 0;
+  const idx = indexarPdfsMigo(await archivosFacturaMigo(ctx));
+  let adjuntos = 0, nTk = 0, omitidos = 0, reutilizados = 0;
   const pendientes: string[] = [];
   for (const it of items) {
     const fac = facturaNorm(it.factura || it.nombre);
     const data = s(it.data || it.data_url || it.imagen || it.pdf);
     if (!fac || facSeq(fac) === null) { omitidos++; continue; }
     if (!data.includes("base64,")) { omitidos++; continue; }
-    const id = await guardarArchivo(ctx.db, actor, "factura_migo", "Factura " + fac, data);
-    if (!id) { omitidos++; continue; }
-    const url = "archivo:" + id;
-    const vivo = vivos.get(fac);
-    if (vivo) {
-      try { await ctx.db.write(actor, "beta_migo_facturas_vivo", "update", { factura: fac }, { pdf_archivo: url, updated_at: now }); }
-      catch { /* columna nueva opcional */ }
-      vivos.set(fac, { ...vivo, pdf_archivo: url });
-    }
+
     const seq = facSeq(fac)!;
     const ids = new Set<number>();
     for (const L of links) if (s(L.factura) === fac && n(L.ticket_id) !== NUNCA_TICKET_ID) ids.add(n(L.ticket_id));
     for (const tk of tickets) {
       if (n(tk.id) === NUNCA_TICKET_ID) continue;
       if (facSeq(tk.facturaBeta || tk.fac_7) === seq) ids.add(n(tk.id));
+    }
+
+    // 1) Si un ticket o la factura viva ya apunta a un archivo que existe, se reutiliza ese id.
+    let id = "";
+    const vivo = vivos.get(fac);
+    const vivoId = vivo ? idDeUrlArchivo(vivo.pdf_archivo) : "";
+    if (vivoId && idx.byId.has(vivoId)) id = vivoId;
+    if (!id) {
+      for (const tid of ids) {
+        const tk = tickets.find((x) => n(x.id) === tid);
+        if (!tk) continue;
+        const clave = s(tk.clave) || claveDe(tk, leerSerie(tk, "so_num"));
+        const cab = clave ? cabs.get(clave) : undefined;
+        const prev = (cab?.datos && typeof cab.datos === "object" ? cab.datos : {}) as Row;
+        const ligado = pdfYaEnlazado(prev, fac);
+        if (ligado && idx.byId.has(ligado)) { id = ligado; break; }
+      }
+    }
+    // 2) Si ya hay un factura_migo con el mismo nombre / número, se reutiliza el más reciente.
+    if (!id) id = pdfMasReciente(idx.byFac.get(fac) || []);
+    // 3) Primera vez: se inserta una sola fila y las corridas siguientes la reutilizan.
+    if (!id) {
+      id = (await guardarArchivo(ctx.db, actor, "factura_migo", nombrePdfMigo(fac), data)) || "";
+      if (!id) { omitidos++; continue; }
+      registrarPdfMigo(idx, fac, id, now);
+    } else {
+      reutilizados++;
+    }
+
+    const url = "archivo:" + id;
+    if (vivo && s(vivo.pdf_archivo) !== url) {
+      try { await ctx.db.write(actor, "beta_migo_facturas_vivo", "update", { factura: fac }, { pdf_archivo: url, updated_at: now }); }
+      catch { /* columna nueva opcional */ }
+      vivos.set(fac, { ...vivo, pdf_archivo: url });
     }
     if (!ids.size) { adjuntos++; pendientes.push(fac); continue; }
     for (const tid of ids) {
@@ -609,6 +719,9 @@ async function adjuntarPdfsMigo(ctx: Ctx, actor: string, raw: unknown): Promise<
       if (!clave) continue;
       const cab = cabs.get(clave);
       const prev = { ...((cab?.datos && typeof cab.datos === "object" ? cab.datos : {}) as Row) };
+      const ya = pdfYaEnlazado(prev, fac);
+      // El ticket ya apunta a un archivo vivo de esta factura: no se reescribe.
+      if (ya && idx.byId.has(ya)) continue;
       const next: Row = {
         ...prev,
         factura: s(prev.factura) || fac,
@@ -623,8 +736,8 @@ async function adjuntarPdfsMigo(ctx: Ctx, actor: string, raw: unknown): Promise<
     }
     adjuntos++;
   }
-  await logSafe(ctx, actor, "MIGO PDF", adjuntos + " pdfs, " + nTk + " tickets, " + pendientes.length + " sin ticket");
-  return { ok: true, adjuntos, tickets: nTk, pendientes: pendientes.length, pendientes_fac: pendientes, omitidos };
+  await logSafe(ctx, actor, "MIGO PDF", adjuntos + " pdfs, " + nTk + " tickets, " + pendientes.length + " sin ticket, " + reutilizados + " reutilizados");
+  return { ok: true, adjuntos, tickets: nTk, pendientes: pendientes.length, pendientes_fac: pendientes, omitidos, reutilizados };
 }
 
 async function importarFacturas(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
@@ -677,6 +790,10 @@ async function importarFacturas(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
 
 extend("migo_importar", ADMIN, (p, ctx, ses) => importarFacturas(ctx, ses, p));
 extend("migo_adjuntar_pdfs", ADMIN, (p, ctx, ses) => adjuntarPdfsMigo(ctx, actorOf(ses), p.pdfs));
+extend("migo_pdfs_adjuntos", ADMIN, async (_p, ctx) => {
+  const facturas = await facturasConPdfMigo(ctx);
+  return { ok: true, facturas, n: facturas.length };
+});
 extend("migo_cuadre_hora", ADMIN, async (_p, ctx, ses) => {
   const actor = actorOf(ses);
   const out = await correrCuadre(ctx, actor);

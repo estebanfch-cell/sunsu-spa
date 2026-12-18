@@ -369,6 +369,58 @@ def pdfs_de_dir(folder: Path) -> list[dict]:
     return out
 
 
+def cache_pdfs_path(folder: Path) -> Path:
+    return folder / ".migo_pdfs_enviados.json"
+
+
+def cargar_cache_pdfs(folder: Path) -> set[str]:
+    """Facturas cuyo PDF ya se envió desde esta carpeta (corridas anteriores)."""
+    p = cache_pdfs_path(folder)
+    if not p.is_file():
+        return set()
+    try:
+        raw = json.loads(p.read_text())
+    except Exception:
+        return set()
+    facs = raw.get("facturas") if isinstance(raw, dict) else raw
+    out: set[str] = set()
+    if isinstance(facs, list):
+        for x in facs:
+            fac = fac_norm(x)
+            if fac:
+                out.add(fac)
+    return out
+
+
+def guardar_cache_pdfs(folder: Path, facturas: set[str]) -> None:
+    p = cache_pdfs_path(folder)
+    try:
+        p.write_text(json.dumps({"facturas": sorted(facturas)}, indent=0) + "\n")
+    except Exception:
+        pass
+
+
+def facturas_pdf_en_servidor(url: str, token: str | None, cron_key: str | None) -> set[str] | None:
+    """Consulta migo_pdfs_adjuntos. None = el servidor viejo no tiene el endpoint (se sigue igual)."""
+    try:
+        r = post_accion(url, "migo_pdfs_adjuntos", {}, token, cron_key)
+    except Exception:
+        return None
+    if not isinstance(r, dict) or not r.get("ok") or not isinstance(r.get("facturas"), list):
+        return None
+    out: set[str] = set()
+    for x in r["facturas"]:
+        fac = fac_norm(x)
+        if fac:
+            out.add(fac)
+    return out
+
+
+def pdfs_pendientes(pdfs: list[dict], ya: set[str]) -> list[dict]:
+    """Deja fuera los PDFs cuya factura el servidor (o el cache local) ya tiene."""
+    return [x for x in pdfs if x.get("factura") not in ya]
+
+
 def cliente_de_ride(texto: str) -> dict:
     """TK132: datos de la clienta del RIDE (solo lectura): RUC/CI, e-mail, teléfono (+593) y dirección.
     Nunca se imprimen."""
@@ -584,9 +636,19 @@ def main():
             cuadre.get("borradores_nuevos"),
         )
     if pdfs:
+        pdf_dir = Path(args.pdf_dir)
+        ya = cargar_cache_pdfs(pdf_dir)
+        en_servidor = facturas_pdf_en_servidor(args.url, token, cron)
+        if en_servidor is not None:
+            ya |= en_servidor
+        pendientes_pdf = pdfs_pendientes(pdfs, ya)
+        saltados = len(pdfs) - len(pendientes_pdf)
+        if saltados:
+            print("PDFs ya en el servidor o en cache:", saltados, "· a enviar:", len(pendientes_pdf))
         adjuntos = tickets = pendientes = omitidos = 0
-        for i in range(0, len(pdfs), 6):
-            lote = [{k: x[k] for k in ("factura", "nombre", "data")} for x in pdfs[i:i+6]]
+        enviados: set[str] = set()
+        for i in range(0, len(pendientes_pdf), 6):
+            lote = [{k: x[k] for k in ("factura", "nombre", "data")} for x in pendientes_pdf[i:i+6]]
             r = post_accion(args.url, "migo_adjuntar_pdfs", {"pdfs": lote}, token, cron)
             if not r.get("ok"):
                 sys.stderr.write("Error PDFs: " + str(r.get("error") or r) + "\n")
@@ -595,6 +657,10 @@ def main():
             tickets += int(r.get("tickets") or 0)
             pendientes += int(r.get("pendientes") or 0)
             omitidos += int(r.get("omitidos") or 0)
+            for x in lote:
+                enviados.add(x["factura"])
+        if enviados or (en_servidor is not None):
+            guardar_cache_pdfs(pdf_dir, ya | enviados)
         print("PDFs ok:", adjuntos, "adjuntos,", tickets, "tickets,", pendientes, "sin ticket,", omitidos, "omitidos")
         # TK132: cédula/RUC, correo, teléfono y dirección de la clienta del RIDE → la beta (no se imprimen).
         clis = clientes_de_pdfs(Path(args.pdf_dir))
