@@ -23,7 +23,21 @@ import { cargarPreciosConsig, ocLegacyDelPeriodo } from "./consig_precios.ts";
 import { etiquetaDescuento, parseDescuento } from "./consig_descuento.ts";
 import { controlConsig } from "./consig_tope.ts";
 
-async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
+/** Tabla que aún no existe (migración pendiente). Cualquier otro fallo se propaga. */
+function tablaAusente(e: unknown): boolean {
+  const code = e && typeof e === "object" ? String((e as { code?: unknown }).code || "") : "";
+  const msg = e instanceof Error ? e.message : String(e ?? "");
+  return code === "42P01" || /\b42P01\b|does not exist|Could not find the table|schema cache/i.test(msg);
+}
+
+/** 18/12/2026: no tragar timeout / 5xx / corte de red. Solo tabla inexistente → []. */
+async function todas(ctx: Ctx, t: string): Promise<Row[]> {
+  try { return await ctx.db.all(t); }
+  catch (e) {
+    if (tablaAusente(e)) return [];
+    throw e;
+  }
+}
 const soloAdmin = (ses: Ses): Row | null => esAdmin(ses.rol) ? null : { error: "Solo administradores" };
 const ec = (d: Date) => { const x = new Date(d.getTime() - 5 * 3600e3); return { y: x.getUTCFullYear(), m: x.getUTCMonth() + 1, d: x.getUTCDate() }; };
 
@@ -124,8 +138,7 @@ extend("cns_calc", "any", async (p, ctx, ses) => {
     .sort((a, b) => s(a.fecha).localeCompare(s(b.fecha)))
     .map((c) => ({ fecha: s(c.fecha), sku: skuCode(s(c.sku)), producto: nomDe.get(skuCode(s(c.sku))) || skuCode(s(c.sku)), cantidad: n(c.cantidad), costo: round2(n(c.costo_unit)), origen: /apertura:/.test(s(c.nota)) ? "📦 Abrir producto" : s(c.transferencia_id) ? "🔁 Transferencia a cabina" : "Consumo", detalle: s(c.nota).replace(/\s*·?\s*apertura:[0-9a-f-]+/i, ""), por: s(c.creado_por) }));
   const historial = ocs.map((o) => ({ id: s(o.id), numero: s(o.numero), fecha: s(o.fecha), total: n(o.total), ...periodoDe(o) })).sort((a, b) => s(b.desde).localeCompare(s(a.desde)));
-  let ordenes: Row[] = [];
-  try { ordenes = await todas(ctx, "ordenes_compra"); } catch { ordenes = []; }
+  const ordenes = await todas(ctx, "ordenes_compra");
   const ocLegacy = ocLegacyDelPeriodo(ordenes, s(prov.familia), s(r.qLabel));
   const precios = await cargarPreciosConsig(ctx.db, s(prov.familia));
   return {
@@ -153,8 +166,7 @@ extend("cns_crear_oc", "any", async (p, ctx, ses) => {
   if (r.error) return r;
   const ya = (await todas(ctx, "erp_oc")).find((o) => o.proveedor_id === prov.id && s(o.tipo) === "consignacion" && s(o.estado) !== "cancelada" && periodoDe(o).desde === r.ini && periodoDe(o).hasta === r.fin);
   if (ya) return { error: `Ya existe ${s(ya.numero)} para este periodo`, id: s(ya.id) };
-  let ordenes: Row[] = [];
-  try { ordenes = await todas(ctx, "ordenes_compra"); } catch { ordenes = []; }
+  const ordenes = await todas(ctx, "ordenes_compra");
   const yaLegacy = ocLegacyDelPeriodo(ordenes, s(prov.familia), s(r.qLabel));
   if (yaLegacy) return { error: `Ya existe ${s(yaLegacy.numero)} para este periodo (enviada el ${s(yaLegacy.fecha)})`, numero: s(yaLegacy.numero) };
   const fact = ((r.fact || []) as Row[]);
@@ -493,8 +505,7 @@ extend("cns_conteo_transferir", "any", async (p, ctx, ses) => {
 });
 
 async function upsertPreciosDeFact(ctx: Ctx, actor: string, familia: string, proveedorId: unknown, ocNumero: string, fact: Row[]): Promise<void> {
-  let rows: Row[] = [];
-  try { rows = await todas(ctx, "beta_consig_precios"); } catch { return; }
+  const rows = await todas(ctx, "beta_consig_precios");
   for (const it of fact) {
     const sku = skuCode(s(it.sku));
     // El precio que se guarda es el normal. El % del periodo no se convierte en el precio de siempre.
@@ -518,7 +529,11 @@ extend("cns_descuento_guardar", "any", async (p, ctx, ses) => {
   const desde = s(p.desde).slice(0, 10), hasta = s(p.hasta).slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(desde) || !/^\d{4}-\d{2}-\d{2}$/.test(hasta) || desde > hasta) return { error: "Las fechas del descuento no son válidas" };
   let rows: Row[] = [];
-  try { rows = await todas(ctx, "beta_consig_descuentos"); } catch { return { error: "Falta la tabla de descuentos de consignación (20261216_consig_descuento_allskin.sql)" }; }
+  try { rows = await ctx.db.all("beta_consig_descuentos"); }
+  catch (e) {
+    if (tablaAusente(e)) return { error: "Falta la tabla de descuentos de consignación (20261216_consig_descuento_allskin.sql)" };
+    throw e;
+  }
   const fam = s(prov.familia).toUpperCase();
   const prev = rows.find((r) => s(r.id) === s(p.id)) || rows.find((r) => s(r.familia).toUpperCase() === fam && s(r.desde).slice(0, 10) === desde && s(r.hasta).slice(0, 10) === hasta);
   const row = {
@@ -545,7 +560,11 @@ extend("cns_precios_guardar", "any", async (p, ctx, ses) => {
   const prods = await todas(ctx, "erp_productos");
   const porSku = new Map(prods.map((x) => [skuCode(s(x.sku)), x]));
   let rows: Row[] = [];
-  try { rows = await todas(ctx, "beta_consig_precios"); } catch { return { error: "Falta la tabla de precios de consignación (20261118_tk70_consig_precios.sql)" }; }
+  try { rows = await ctx.db.all("beta_consig_precios"); }
+  catch (e) {
+    if (tablaAusente(e)) return { error: "Falta la tabla de precios de consignación (20261118_tk70_consig_precios.sql)" };
+    throw e;
+  }
   const out: Row[] = [];
   for (const l of (Array.isArray(p.precios) ? p.precios : []) as Row[]) {
     const sku = skuCode(s(l.sku));

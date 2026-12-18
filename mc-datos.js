@@ -116,6 +116,17 @@
     var s = String(d.error || "");
     return /<!doctype|<html[\s>]/i.test(s) || /\b(502|503|504|52\d)\b/.test(s);
   }
+  function esRcp(accion) { return accion === "rcp_lista" || accion === "rcp_get"; }
+  /** Una lectura solo entra al almacén si es éxito real. Recepciones exige ok:true: un {ok:true, items:[]}
+      de un fallo de BD no puede pisar la copia buena, y un error nunca se guarda. */
+  function respuestaGuardable(accion, d) {
+    if (!d || typeof d !== "object" || Array.isArray(d)) return false;
+    if (d.error || d.transitorio || d.red || d.timeout) return false;
+    if (d.ok === false) return false;
+    if (esRcp(accion) && d.ok !== true) return false;
+    if (d.ok !== true && (d.code != null || d.message)) return false;
+    return true;
+  }
   var AVISO_CACHE = "Mostrando la última copia guardada. El servidor de datos no responde.";
   function mostrarAviso() {
     try { window.__sunsuAvisoRed = AVISO_CACHE; } catch (e) {}
@@ -132,6 +143,19 @@
     if (!mem.has(k) || cuenta() !== k.slice(0, k.indexOf("|"))) return null;
     mostrarAviso();
     return clon(mem.get(k).d);
+  }
+  /** Si Recepciones no pudo leer el servidor, no devolver una lista vacía fingida. */
+  function copiaRcpSiCayo(k, accion) {
+    if (!mem.has(k) || cuenta() !== k.slice(0, k.indexOf("|"))) return null;
+    var d = mem.get(k).d;
+    if (!d || d.ok !== true || d.error) return null;
+    if (accion === "rcp_lista" && Array.isArray(d.items) && !d.items.length) return null;
+    mostrarAviso();
+    return clon(d);
+  }
+  function errorRcp(d) {
+    if (d && typeof d === "object" && d.error) return d;
+    return { error: "No se pudo cargar Recepciones. Inténtalo de nuevo.", red: true, transitorio: true };
   }
   /* 18/12/2026: Daniela abrió la app en una ráfaga 546 y vio la asistencia de AYER (entrada 09:34,
      botón «Registrar salida» y un contador de 23 h). La copia local no miraba el día. America/Guayaquil. */
@@ -187,16 +211,26 @@
     var p = Promise.resolve(red(accion, body)).then(function (d) {
       inflight.delete(k);
       if (cuenta() !== k.slice(0, k.indexOf("|"))) return d;
-      if (d && typeof d === "object" && !d.error) {
+      if (respuestaGuardable(accion, d)) {
         quitarAviso();
         var habia = mem.has(k);
         if (guardar(k, accion, d) && habia) avisar(k, accion);
         return d;
       }
+      if (esRcp(accion)) {
+        var copiaR = copiaRcpSiCayo(k, accion);
+        if (copiaR) return entregar(accion, copiaR);
+        return errorRcp(d);
+      }
       if (esFalloRed(d)) { var copia = copiaSiCayo(k); if (copia) return entregar(accion, copia); }
       return d;
     }, function () {
       inflight.delete(k);
+      if (esRcp(accion)) {
+        var copiaR2 = copiaRcpSiCayo(k, accion);
+        if (copiaR2) return entregar(accion, copiaR2);
+        return errorRcp(null);
+      }
       var copia = copiaSiCayo(k);
       if (copia) return entregar(accion, copia);
       return { error: "No hay conexión con el servidor. Inténtalo de nuevo.", red: true, transitorio: true };
@@ -212,6 +246,16 @@
     usadas.set(k, { k: k, a: accion, b: body || {}, t: ahora }); guardarUsadas();
     if (ahora - rutaT < 10000) rutaKeys.add(k);
     var e = mem.get(k);
+    // 18/12/2026: Recepciones siempre espera el dato vivo. Otra usuaria pudo recibir sin que esta sesión escribiera,
+    // y una copia vacía de un corte de Postgres no puede quedarse pintada como «No hay nada por recibir».
+    if (esRcp(accion)) {
+      return refrescar(k, accion, body, red).then(function (d) {
+        if (d && d.ok === true && !d.error) return entregar(accion, clon(d));
+        if (d && d.error) return d;
+        var copia = copiaRcpSiCayo(k, accion);
+        return copia ? entregar(accion, copia) : errorRcp(d);
+      });
+    }
     if (e) {
       var vieja = e.t < escT;
       if (vieja && RX_STOCK.test(accion)) {
@@ -271,7 +315,7 @@
           var hechos = {};
           res.r.forEach(function (x) {
             var u = x && enBoot[x.i];
-            if (!u || !x.d || typeof x.d !== "object" || x.d.error) return;
+            if (!u || !respuestaGuardable(u.a, x.d)) return;
             hechos[x.i] = 1;
             var habia = mem.has(u.k);
             if (guardar(u.k, u.a, x.d) && habia) avisar(u.k, u.a);
@@ -287,7 +331,7 @@
   }
   function poner(accion, body, d) {
     var cu = cuenta();
-    if (!cu || !accion || !d || d.error) return;
+    if (!cu || !accion || !respuestaGuardable(accion, d)) return;
     guardar(clave(cu, accion, body), accion, d);
   }
   function olvidar(accion) {
@@ -307,6 +351,7 @@
     nuevaRuta: function () { rutaKeys.clear(); rutaT = Date.now(); },
     alCambiar: function (f) { oyentes.push(f); },
     esStock: function (a) { return RX_STOCK.test(a); },
+    esRcp: esRcp,
     _mem: mem, _usadas: usadas, _clave: clave,
   };
 })();

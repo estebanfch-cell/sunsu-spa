@@ -14,8 +14,27 @@ import { barrasFabrica, codigoSunsuDe } from "./etiquetas.ts";
 import { crearActa } from "./actas_api.ts";
 import { famsConsig } from "./consig_config.ts";
 import { recibirRestock, restockParaRecibir, restocksAbiertos, restocksRecibidosRecientes } from "./consignacion_beta_api.ts";
+import { respuestaErrorApi } from "./upstream.ts";
 
-async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
+/** Tabla que aún no existe (migración pendiente). Cualquier otro fallo se propaga. */
+export function tablaAusente(e: unknown): boolean {
+  const code = e && typeof e === "object" ? String((e as { code?: unknown }).code || "") : "";
+  const msg = e instanceof Error ? e.message : String(e ?? "");
+  return code === "42P01" || /\b42P01\b|does not exist|Could not find the table|schema cache/i.test(msg);
+}
+
+/** 18/12/2026: un timeout / 5xx / reinicio de Postgres NO puede verse como lista vacía. */
+async function todas(ctx: Ctx, t: string): Promise<Row[]> {
+  try { return await ctx.db.all(t); }
+  catch (e) {
+    if (tablaAusente(e)) return [];
+    throw e;
+  }
+}
+
+function errorLectura(e: unknown): Row {
+  return respuestaErrorApi(e).body;
+}
 const BODEGAS_OK = ["VENTA", "CASA", "CABINA", "CAB2", "CAB3"];
 
 /** Si la bodega destino no existe (p. ej. sin la SQL de CONSIGNACION), entra a Venta como antes. */
@@ -48,6 +67,7 @@ function conEtiqueta(grupos: Row[], prods: Map<string, Row>, cats: Row[], cabs: 
 }
 
 extend("rcp_lista", "any", async (_p, ctx, ses) => {
+  try {
   const [ocs, lineas, provs, prods, hoja] = await Promise.all([todas(ctx, "erp_oc"), todas(ctx, "erp_oc_lineas"), todas(ctx, "erp_proveedores"), todas(ctx, "erp_productos"), hojaProveedores(ctx.db)]);
   const skuDe = new Map(prods.map((p) => [s(p.id), s(p.sku)]));
   const items: Row[] = [];
@@ -66,9 +86,11 @@ extend("rcp_lista", "any", async (_p, ctx, ses) => {
   const recibidas = await restocksRecibidosRecientes(ctx, esAdmin(ses.rol));
   items.sort((a, b) => s(a.fecha).localeCompare(s(b.fecha)));
   return { ok: true, items, recibidas };
+  } catch (e) { return errorLectura(e); }
 });
 
 extend("rcp_get", "any", async (p, ctx, ses) => {
+  try {
   if (/^rst:/.test(s(p.id))) { const r = await restockParaRecibir(ctx, s(p.id).slice(4), esAdmin(ses.rol)); return r || { error: "Pedido no encontrado" }; }
   const o = (await todas(ctx, "erp_oc")).find((r) => r.id === s(p.id) || s(r.numero) === s(p.id));
   if (!o) return { error: "OC no encontrada" };
@@ -83,6 +105,7 @@ extend("rcp_get", "any", async (p, ctx, ses) => {
     bodegas: bods.filter((b) => BODEGAS_OK.includes(s(b.codigo))).map((b) => ({ id: s(b.id), codigo: s(b.codigo), nombre: s(b.nombre), tipo: s(b.tipo) })),
     recepciones: recs.filter((r) => r.oc_id === o.id).map((r) => ({ id: s(r.id), numero: s(r.numero), fecha: s(r.fecha), por: s(r.recibido_por), anulada: r.anulada === true })),
   };
+  } catch (e) { return errorLectura(e); }
 });
 
 /** grupos: [{producto_id, accion: "recibido"|"no_recibido", cantidad, bodega_id?}] */
