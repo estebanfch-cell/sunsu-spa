@@ -54,7 +54,30 @@
     if (r.ok !== true && (r.code != null || r.message)) return "El servidor no respondió bien (" + (r.code != null ? r.code : "error") + (r.message ? ": " + r.message : "") + "). No se guardó nada: vuelve a intentar.";
     return "";
   }
-  async function A(act, p) { var r = await api(act, p || {}); var m = errDe(r); if (m) throw new Error(m); return r; }
+  async function A(act, p) {
+    var body = p || {};
+    // Lectura en vivo: no quedarse con la copia de IndexedDB si otra persona ya recibió.
+    if (act === "rcp_lista" || act === "rcp_get") body = Object.assign({ fresco: true }, body);
+    var r = await api(act, body);
+    var m = errDe(r);
+    if (m) throw new Error(m);
+    if ((act === "rcp_lista" || act === "rcp_get") && (!r || r.ok !== true)) throw new Error((r && r.error) || "No se pudo cargar Recepciones. Inténtalo de nuevo.");
+    try { if ((act === "rcp_lista" || act === "rcp_get") && window.SunsuDatos && window.SunsuDatos.poner) window.SunsuDatos.poner(act, p || {}, r); } catch (e2) {}
+    return r;
+  }
+  function invalidarRcp() {
+    try {
+      if (window.SunsuDatos && window.SunsuDatos.olvidar) {
+        window.SunsuDatos.olvidar("rcp_lista");
+        window.SunsuDatos.olvidar("rcp_get");
+      }
+    } catch (e) {}
+  }
+  function avisoFallo(msg) {
+    return '<p class="err">' + e(msg || "No se pudo cargar Recepciones. Inténtalo de nuevo.") + '</p>' +
+      '<button class="btn small" type="button" data-sunsu-reintentar>Reintentar</button> ' +
+      '<button class="btn ghost small" type="button" data-go="#/m/recepciones">← Recepciones</button>';
+  }
   function idem() { return "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
   // Líneas marcadas «Recibido» o con etiquetas impresas que todavía no se guardaron en el servidor.
   function sinGuardar() { return Object.keys(K.sel || {}).filter(function (k) { var x = K.sel[k]; return x && !x.guardado && (x.accion === "recibido" || x.impresa || x.pegadas); }).length; }
@@ -70,11 +93,11 @@
   function listaHtml() {
     var rows = K.items.map(function (o) {
       return '<tr class="tk-row" data-oc="' + e(o.id) + '"><td class="mcoc-num" style="font-weight:800">' + e(o.numero) + (o.tipo === "restock" ? " " + pill("Restock", "consignacion") : "") + "</td><td>" + e(o.proveedor || "—") + "</td><td>" + e(f(o.fecha)) + "</td><td>" + e(f(o.fecha_esperada) || "—") + '</td><td class="num">' + e(o.productos) + '</td><td class="num">' + e(o.pendiente) + "</td><td>" + pill(o.estado) + "</td></tr>";
-    }).join("") || '<tr><td colspan="7" class="mccf-sub">No hay nada por recibir 🎉</td></tr>';
+    }).join("") || (K.listaOk ? '<tr><td colspan="7" class="mccf-sub">No hay nada por recibir 🎉</td></tr>' : '<tr><td colspan="7" class="err">No se pudo cargar Recepciones. Inténtalo de nuevo.</td></tr>');
     var cards = K.items.map(function (o) {
       var l2 = [e(o.proveedor || "—"), e(o.productos) + " prod.", (o.pendiente ? e(o.pendiente) + " pend." : "")].filter(Boolean);
       return '<div class="mob-card ss-card" role="button" tabindex="0" data-oc="' + e(o.id) + '"><div class="mob-l1"><span class="mob-num">' + e(o.numero) + (o.fecha ? ' <span class="ss-code">' + e(f(o.fecha)) + "</span>" : "") + "</span>" + pill(o.estado) + '</div><div class="mob-l2 ss-meta">' + l2.join(" · ") + "</div></div>";
-    }).join("") || '<p class="mccf-sub">No hay nada por recibir 🎉</p>';
+    }).join("") || (K.listaOk ? '<p class="mccf-sub">No hay nada por recibir 🎉</p>' : '<p class="err">No se pudo cargar Recepciones. Inténtalo de nuevo.</p>');
     return '<div class="mob-cards ss-cards" id="mcrc-cards">' + cards + "</div>" +
       '<div id="mcrc-lista" class="sheet-scroll mcrc-sheet"><table class="tk-table nowrap-table"><thead><tr><th>Orden</th><th>Proveedor</th><th>Fecha</th><th>Esperada</th><th class="num">Productos</th><th class="num">Unid. pendientes</th><th>Estado</th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
       recibidasHtml() +
@@ -242,6 +265,7 @@
         var r = await A("rcp_recibir", { oc_id: d.oc.id, idem: x.idem, grupos: [{ producto_id: id, accion: "recibido", cantidad: cant, bodega_id: (bsel && bsel.value) || g.bodega_id }] });
         delete K.sel[id]; K.err = "";
         toast2((g.codigoSunsu || g.sku) + " +" + cant + " recibido" + (r.duplicado ? " (ya estaba guardado)" : r.recepcion ? " · " + r.recepcion : ""));
+        invalidarRcp();
         await cargar(d.oc.id); pintar(main);
       } catch (err) {
         x.guardando = false; x.errorLinea = err.message || String(err);
@@ -249,7 +273,7 @@
         pintar(main);
       }
     }; });
-    main.querySelectorAll("[data-undo]").forEach(function (b) { b.onclick = async function () { try { await A("rcp_no_recibido_undo", { oc_id: d.oc.id, producto_id: b.getAttribute("data-undo") }); toast2("Deshecho: vuelve a quedar pendiente"); await cargar(d.oc.id); pintar(main); } catch (x) { toast2(x.message || x, true); } }; });
+    main.querySelectorAll("[data-undo]").forEach(function (b) { b.onclick = async function () { try { await A("rcp_no_recibido_undo", { oc_id: d.oc.id, producto_id: b.getAttribute("data-undo") }); invalidarRcp(); toast2("Deshecho: vuelve a quedar pendiente"); await cargar(d.oc.id); pintar(main); } catch (x) { toast2(x.message || x, true); } }; });
     main.querySelectorAll("[data-origen],[data-uso]").forEach(function (s) { s.onchange = async function () { var p = {}; if (s.hasAttribute("data-origen")) { p.producto_id = s.getAttribute("data-origen"); p.origen = s.value; } else { p.producto_id = s.getAttribute("data-uso"); p.uso = s.value; } try { await A("rcp_producto_attr", p); toast2("Producto actualizado"); await cargar(d.oc.id); pintar(main); } catch (x) { toast2(x.message || x, true); } }; });
     var ok = main.querySelector("#rc-ok"); if (ok) ok.onclick = async function () {
       var G = [];
@@ -263,7 +287,7 @@
       if (no && !confirm(no + " producto(s) quedarán como No recibido (lo pendiente se anula)." + (rst ? "" : " Se puede deshacer durante 1 hora.") + " ¿Seguir?")) return;
       ok.disabled = true;
       K.idemOk = K.idemOk || idem();
-      try { var r = await A("rcp_recibir", { oc_id: d.oc.id, idem: K.idemOk, grupos: G }); K.idemOk = ""; K.err = ""; toast2((r.recepcion ? "Recepción " + r.recepcion + " registrada" : "Listo") + (r.acta ? " · acta " + r.acta + (rst ? " (se ve en la OC de consignación del periodo)" : " en la OC") : "")); K.sel = {}; await cargar(d.oc.id); pintar(main); if (window.MCRecepciones && window.MCRecepciones.trasRecibir) window.MCRecepciones.trasRecibir(main, d, r); }
+      try { var r = await A("rcp_recibir", { oc_id: d.oc.id, idem: K.idemOk, grupos: G }); K.idemOk = ""; K.err = ""; toast2((r.recepcion ? "Recepción " + r.recepcion + " registrada" : "Listo") + (r.acta ? " · acta " + r.acta + (rst ? " (se ve en la OC de consignación del periodo)" : " en la OC") : "")); K.sel = {}; invalidarRcp(); await cargar(d.oc.id); pintar(main); if (window.MCRecepciones && window.MCRecepciones.trasRecibir) window.MCRecepciones.trasRecibir(main, d, r); }
       catch (x) { ok.disabled = false; K.err = x.message || String(x); pintar(main); }
     };
   }
@@ -286,8 +310,22 @@
     try {
       var sub = route.sub ? decodeURIComponent(route.sub) : "";
       if (sub) { if (!K.d || K.d.oc.id !== sub) { K.sel = {}; K.err = ""; K.idemOk = ""; } await cargar(sub); return detHtml(); }
-      var L_ = await A("rcp_lista"); K.items = L_.items || []; K.recibidas = L_.recibidas || []; return listaHtml();
-    } catch (x) { return '<p class="err">' + e(x.message || x) + '</p><button class="btn ghost small" type="button" data-go="#/m/recepciones">← Recepciones</button>'; }
+      var L_ = await A("rcp_lista"); K.items = L_.items || []; K.recibidas = L_.recibidas || []; K.listaOk = true; return listaHtml();
+    } catch (x) { K.listaOk = false; return avisoFallo(x.message || x); }
+  }
+  function enPantalla() { return /^#\/m\/recepciones(?:\/|$|\?)/.test(String(location.hash || "").split("?")[0]); }
+  function refrescarEnVivo() {
+    if (document.visibilityState === "hidden") return;
+    if (!enPantalla()) return;
+    if (typeof hayEdicionAbierta === "function" && hayEdicionAbierta()) return;
+    if (sinGuardar()) return;
+    if (typeof draw === "function") void draw();
+  }
+  if (!window.__mcrcVivo) {
+    window.__mcrcVivo = true;
+    document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") refrescarEnVivo(); });
+    window.addEventListener("focus", refrescarEnVivo);
+    setInterval(refrescarEnVivo, 4000);
   }
   function cablearPistola() {
     if (K.wedge) return;
@@ -314,5 +352,5 @@
     if (route.sub && K.d) { wireDet(main); wireActasRst(main); cablearPistola(); return; }
     main.addEventListener("click", function (ev) { var tr = ev.target.closest && ev.target.closest("[data-oc]"); if (tr) go("#/m/recepciones/" + encodeURIComponent(tr.getAttribute("data-oc"))); });
   }
-  window.MCRecepciones = { render: render, wire: wire, ensureList: async function () { if ((K.items || []).length) return true; var L_ = await A("rcp_lista"); K.items = L_.items || []; K.recibidas = L_.recibidas || []; return true; }, _k: K };
+  window.MCRecepciones = { render: render, wire: wire, ensureList: async function () { var L_ = await A("rcp_lista"); K.items = L_.items || []; K.recibidas = L_.recibidas || []; K.listaOk = true; return true; }, refrescarEnVivo: refrescarEnVivo, _k: K };
 })();
