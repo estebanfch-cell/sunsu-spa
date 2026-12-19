@@ -12,7 +12,7 @@ import "./roles_crear_api.ts";
 import "./rol_descuentos_api.ts";
 import "./rol_config_api.ts";
 import "./rol_admin_api.ts";
-import { esAdminNombreRol } from "./rol_admin_api.ts";
+import { esAdminNombreRol, programarRefrescoPreRol } from "./rol_admin_api.ts";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -107,7 +107,7 @@ describe("DEV-31c pre-rol automático", () => {
     assert.equal((vacio.errores as Row[]).length, 2);
     const leer = await handle("rol_pre_leer", { token: "t-emi", persona: "Andrea" }, c) as Row;
     assert.equal(leer.vacio, false);
-    assert.equal(leer.deCache, true);
+    assert.equal(leer.deCache, false);
     assert.equal(leer.persona, "Andrea");
     assert.ok(leer.data);
     const logs1 = (await db.all("beta_roles_log")).length;
@@ -149,11 +149,51 @@ describe("DEV-31c pre-rol automático", () => {
     const c = await handle("rol_pre_auto", { token: "t-emi", persona: "Andrea" }, ctx(db)) as Row;
     assert.equal(c.estado, "aprobado");
     assert.equal(c.firmado, false);
+    const snapAprobado = JSON.stringify((await db.all("beta_roles")).find((r) => r.id === a.id)?.snapshot);
+    const leerAp = await handle("rol_pre_leer", { token: "t-emi", persona: "Andrea" }, ctx(db)) as Row;
+    assert.equal(leerAp.estado, "aprobado");
+    assert.equal(leerAp.deCache, true);
+    assert.equal(JSON.stringify((await db.all("beta_roles")).find((r) => r.id === a.id)?.snapshot), snapAprobado);
     const g = await handle("rol_get", { token: "t-andrea", id: a.id }, ctx(db)) as Row;
     assert.equal(g.error, undefined);
     assert.equal(g.contab, undefined);
     assert.equal(JSON.stringify(g).includes("aportesPatronal"), false);
     assert.equal((await db.all("beta_roles_log")).filter((l) => l.accion === "contabilidad").length, 2);
+  });
+
+  it("al leer un borrador viejo lo recalcula; un refresco en fondo que falla queda en el log", async () => {
+    const db = seed();
+    const c = ctx(db);
+    const a = await handle("rol_pre_auto", { token: "t-emi", persona: "Andrea" }, c) as Row;
+    const row = db.tables.get("beta_roles")!.find((r) => r.id === a.id)!;
+    row.updated_at = "2026-11-19T15:00:00.000Z";
+    const snapViejo = { ...(row.snapshot as Row), totalRecibir: 1, marcaStale: true };
+    row.snapshot = snapViejo;
+    const leer = await handle("rol_pre_leer", { token: "t-emi", persona: "Andrea" }, c) as Row;
+    assert.equal(leer.estado, "borrador");
+    assert.equal(leer.deCache, false);
+    assert.notEqual((leer.data as Row).totalRecibir, 1);
+    assert.equal((leer.data as Row).marcaStale, undefined);
+
+    const logs: string[] = [];
+    const orig = console.error;
+    console.error = (...args: unknown[]) => { logs.push(args.map(String).join(" ")); };
+    try {
+      const roto = {
+        db: {
+          all: async () => { throw new Error("beta_roles caído"); },
+          write: async () => { throw new Error("no escribe"); },
+        },
+        now: new Date("2026-11-25T15:00:00Z"),
+        env: {},
+        fetchImpl: fetch,
+        legacyLogin: async () => ({ ok: false }),
+      };
+      await programarRefrescoPreRol(roto as never, { forzarPreRol: true, rol: "admin", name: "Emi", uid: "emi" } as never, ["Andrea"]);
+    } finally {
+      console.error = orig;
+    }
+    assert.ok(logs.some((l) => l.includes("pre_rol_refresh")), logs.join(" | "));
   });
 });
 

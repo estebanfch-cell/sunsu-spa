@@ -1,7 +1,8 @@
 // DEV-31c (Emilia t910u/t911u) · Roles (admin) rediseñado: el PRE-ROL de cada empleada siempre existe y se recalcula solo.
 //  - rol_pre_auto: crea el borrador del mes si no existe y lo recalcula con lo último (marcas, comisiones, anticipos, multas…).
 //    Si ya está aprobado devuelve ese rol tal cual. Las empleadas no ven nada hasta que se aprueba (rol_get/roles_lista lo exigen).
-//  - rol_pre_leer: lee el último snapshot guardado, sin recalcular (para abrir el Rol al instante).
+//  - rol_pre_leer: si el rol está aprobado lo lee del snapshot; si es borrador del mes en curso lo recalcula
+//    (un refresco en fondo pudo fallar y dejar el borrador viejo). Nunca toca un rol aprobado.
 //  - El pre-rol se mantiene precalculado: programarRefrescoPreRol corre en fondo al guardar un ticket o una marca.
 //  - rol_pre_todos: lo mismo para todas las empleadas activas (PDF de Contabilidad de todas).
 //    Con recargar:false y periodo, solo lee los roles ya guardados (borradores y aprobados)
@@ -130,8 +131,13 @@ export function esAdminNombreRol(nombre: unknown): boolean {
   return false;
 }
 
+function logRefrescoPreRol(persona: string, err: unknown): void {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  console.error(JSON.stringify({ pre_rol_refresh: persona || "(lista)", error: msg.slice(0, 500) }));
+}
+
 /** Recalcula pre-roles en segundo plano (no bloquea tickets ni marcas). */
-export function programarRefrescoPreRol(ctx: Ctx, ses: Ses, nombres?: string[]): void {
+export function programarRefrescoPreRol(ctx: Ctx, ses: Ses, nombres?: string[]): Promise<void> | void {
   try {
     const nombreDb = (ctx.db as { constructor?: { name?: string } }).constructor?.name || "";
     // En los tests (MemoryDb) no disparamos recálculos en fondo: pelearían con el caso y dejarían promesas abiertas.
@@ -143,17 +149,24 @@ export function programarRefrescoPreRol(ctx: Ctx, ses: Ses, nombres?: string[]):
         ? nombres.filter((n) => n && !esAdminNombreRol(n))
         : (await empleadasDelRol(ctx)).map((e) => e.nombre).filter((n) => !esAdminNombreRol(n));
       for (const n of lista) {
-        await asegurarPreRol(ctx, ses, n).catch(() => null);
+        try {
+          const r = await asegurarPreRol(ctx, ses, n);
+          if (r && (r.error || r.aviso)) logRefrescoPreRol(n, r.error || r.aviso);
+        } catch (e) {
+          logRefrescoPreRol(n, e);
+        }
       }
-    } catch {
-      /* el ticket o la marca ya quedaron; el pre-rol se actualizará al abrir Roles o en el siguiente ciclo */
+    } catch (e) {
+      logRefrescoPreRol("", e);
     }
   };
+  const p = run();
   try {
     const er = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime;
-    if (er && typeof er.waitUntil === "function") { er.waitUntil(run()); return; }
+    if (er && typeof er.waitUntil === "function") { er.waitUntil(p); return p; }
   } catch { /* */ }
-  void run();
+  void p;
+  return p;
 }
 
 /**
@@ -190,6 +203,19 @@ extend("rol_pre_leer", "any", async (p, ctx, ses) => {
     && (s(r.origin || "beta") === "test") === (origin === "test")
   );
   if (!row) return { ok: true, vacio: true, persona: nombre, periodo, etiqueta: etiquetaPeriodo(periodo) };
+  // Borrador del mes en curso: recalcular al leer. Un rol aprobado o de otro mes se deja como está.
+  if (s(row.estado) === "borrador" && periodo === actual) {
+    try {
+      const fresco = await asegurarPreRol(ctx, ses, nombre);
+      if (!fresco.error) {
+        const firmaF = vistaFirma(await firmaDeRol(ctx, s(fresco.id || row.id)), true);
+        return { ...fresco, firma: firmaF, deCache: false, vacio: false };
+      }
+      logRefrescoPreRol(nombre, fresco.error);
+    } catch (e) {
+      logRefrescoPreRol(nombre, e);
+    }
+  }
   const snap = (row.snapshot && typeof row.snapshot === "object") ? row.snapshot as Row : {};
   const firma = vistaFirma(await firmaDeRol(ctx, s(row.id)), true);
   return { ...vista(row, snap, true), firma, deCache: true, vacio: false };

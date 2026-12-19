@@ -53,6 +53,57 @@ export function efectivoMigoPorRegistrar(facturas: Row[], movs: Row[], desde: st
   }
   return out;
 }
+
+/** Motivo con el que el sistema anula un MIGO:* cuando la factura ya no tiene efectivo. */
+export const MOTIVO_MIGO_SIN_EFECTIVO = "Migo: la factura ya no tiene efectivo";
+
+export type AjusteMigo = {
+  id: string;
+  ref: string;
+  accion: "anular" | "ajustar" | "reactivar";
+  entradaAntes: number;
+  entradaDespues: number;
+  motivo: string;
+};
+
+function anuladoPorSistemaMigo(m: Row): boolean {
+  return m.anulado === true && s(m.anulado_por) === "sistema";
+}
+
+/**
+ * Concilia movimientos MIGO:* ya registrados contra las facturas vivas.
+ * Si la factura ahora tiene $0 de efectivo, se anula (queda el historial).
+ * Si el monto de efectivo cambió, se ajusta la misma fila (el índice único impide otra ref).
+ * Si el sistema la anuló y el efectivo volvió, se reactiva. Un anulado de admin no se toca.
+ * Solo facturas con fecha >= desde (después del último cuadre / apertura).
+ */
+export function reconciliarEfectivoMigo(facturas: Row[], movs: Row[], desde: string): AjusteMigo[] {
+  const porRef = new Map<string, Row>();
+  for (const f of facturas) {
+    const ref = refMigo(f.factura);
+    if (ref && !porRef.has(ref)) porRef.set(ref, f);
+  }
+  const out: AjusteMigo[] = [];
+  for (const m of movs) {
+    const ref = s(m.ref);
+    if (!ref.startsWith("MIGO:")) continue;
+    const f = porRef.get(ref);
+    if (!f) continue;
+    if (s(f.fecha).slice(0, 10) < desde) continue;
+    const cash = efectivoDeFactura(f);
+    const antes = round2(n(m.entrada));
+    if (m.anulado !== true) {
+      if (!(cash > 0)) {
+        out.push({ id: s(m.id), ref, accion: "anular", entradaAntes: antes, entradaDespues: 0, motivo: MOTIVO_MIGO_SIN_EFECTIVO + " · $" + antes.toFixed(2) });
+      } else if (Math.abs(cash - antes) >= 0.01) {
+        out.push({ id: s(m.id), ref, accion: "ajustar", entradaAntes: antes, entradaDespues: cash, motivo: "Migo: efectivo $" + antes.toFixed(2) + " → $" + cash.toFixed(2) });
+      }
+    } else if (anuladoPorSistemaMigo(m) && cash > 0) {
+      out.push({ id: s(m.id), ref, accion: "reactivar", entradaAntes: antes, entradaDespues: cash, motivo: "Migo: volvió el efectivo $" + cash.toFixed(2) });
+    }
+  }
+  return out;
+}
 /** Fecha de la apertura de la caja: la de la hoja que trajo («… al dd/mm/yyyy»), si no la del movimiento. */
 export function desdeApertura(ap: Row | undefined, diaDe: (iso: unknown) => string): string {
   if (!ap) return "";

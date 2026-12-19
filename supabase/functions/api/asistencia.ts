@@ -581,11 +581,35 @@ export function turnosSinSalida<T extends { tipo: string; ts: string; anulado?: 
   return abiertos;
 }
 
+/** Ventana para tratar un reintento o doble toque como la misma marca (misma persona y tipo). */
+export const DEDUPE_MARCA_MS = 60_000;
+
+/** Marca viva del mismo tipo dentro de la ventana de reintento, o null. */
+export function marcaDuplicadaReciente(
+  marcajes: MarcajeIn[],
+  tipo: string,
+  ahoraIso: string,
+  ventanaMs = DEDUPE_MARCA_MS,
+): MarcajeIn | null {
+  const t = new Date(ahoraIso).getTime();
+  if (!Number.isFinite(t)) return null;
+  let best: MarcajeIn | null = null;
+  for (const m of marcajes) {
+    if (m.anulado || m.tipo !== tipo) continue;
+    const dt = Math.abs(new Date(m.ts).getTime() - t);
+    if (!Number.isFinite(dt) || dt > ventanaMs) continue;
+    if (!best || String(m.ts) < String(best.ts) || (String(m.ts) === String(best.ts) && String(m.id || "") < String(best.id || ""))) best = m;
+  }
+  return best;
+}
+
 /**
  * Se aplica después de las 21:00 America/Guayaquil del día de la entrada, o en cuanto corre
  * (cron o la siguiente marca) si la entrada es de un día anterior.
  * La salida registrada es la hora de fin del horario de ese día, nunca más tarde de las 21:00.
  * Si no hay horario se usa `horaSalida` (p. ej. la de asistencia_config, 18:00).
+ * Nunca genera una salida en el futuro ni anterior o igual a la entrada: si fichó después
+ * de la hora de salida, se cierra a las 21:00 del mismo día; si ni eso es válido, no cierra.
  */
 export function debeCerrarAutomaticamente(opts: {
   entradaTs: string;
@@ -598,13 +622,15 @@ export function debeCerrarAutomaticamente(opts: {
   let hora = opts.horaSalida || "18:00";
   if (hmToMin(hora) > hmToMin(CIERRE_AUTO_HORA)) hora = CIERRE_AUTO_HORA;
   let tsSalida = instanteEcuador(ymd, hora);
-  if (new Date(tsSalida).getTime() <= new Date(opts.entradaTs).getTime()) {
-    const [y, m, d] = ymd.split("-").map(Number);
-    const nx = new Date(Date.UTC(y, m - 1, d + 1));
-    const y2 = `${nx.getUTCFullYear()}-${pad(nx.getUTCMonth() + 1)}-${pad(nx.getUTCDate())}`;
-    tsSalida = instanteEcuador(y2, hora);
+  const entradaMs = new Date(opts.entradaTs).getTime();
+  const ahoraMs = new Date(opts.ahoraIso).getTime();
+  // Entrada tarde (después de la hora de salida): no empujar al día siguiente.
+  if (new Date(tsSalida).getTime() <= entradaMs) {
+    tsSalida = instanteEcuador(ymd, CIERRE_AUTO_HORA);
   }
+  const salidaMs = new Date(tsSalida).getTime();
   const ahora = ecuadorParts(new Date(opts.ahoraIso));
-  const aplicar = ahora.ymd > ymd || (ahora.ymd === ymd && ahora.hh >= 21);
+  let aplicar = ahora.ymd > ymd || (ahora.ymd === ymd && ahora.hh >= 21);
+  if (!(salidaMs > entradaMs) || salidaMs > ahoraMs) aplicar = false;
   return { aplicar, tsSalida, ymd };
 }
