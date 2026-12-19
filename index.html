@@ -2718,12 +2718,14 @@ async function apiRedSinDedupe(accion, body = {}) {
   let text = "";
   try { text = await res.text(); } catch { text = ""; }
   let data;
-  if (sunsuCuerpoSucio(text)) {
-    data = { error: MSG_DATOS, red: true, transitorio: true };
-  } else {
-    try {
-      data = text ? JSON.parse(text) : null;
-    } catch {
+  // 19/12/2026: montos como 526.08 / 530.41 / 520 coinciden con códigos Cloudflare.
+  // Un JSON válido NUNCA se inspecciona con sunsuCuerpoSucio sobre el cuerpo crudo.
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    if (sunsuCuerpoSucio(text)) {
+      data = { error: MSG_DATOS, red: true, transitorio: true };
+    } else {
       const trans = !res || !res.ok || res.status >= 500;
       data = trans
         ? { error: "La función no devolvió JSON.", red: true, transitorio: true }
@@ -2738,7 +2740,8 @@ async function apiRedSinDedupe(accion, body = {}) {
       data.error = "El servidor está ocupado. Inténtalo de nuevo en unos segundos."; data.red = true; data.transitorio = true;
     }
     // 17/12/2026: HTTP 200 con «sesiones 522 <!DOCTYPE…» (o un 503 marcado transitorio) también se reintenta en lecturas.
-    if (!Array.isArray(data) && (data.transitorio || data.red || sunsuCuerpoSucio(data.error || data.message || ""))) {
+    // Solo error/message de un objeto de error: un JSON con ok:true o sin error/message no se toca.
+    if (data.ok !== true && !Array.isArray(data) && (data.transitorio || data.red || sunsuCuerpoSucio(data.error || data.message || ""))) {
       data.red = true;
       data.transitorio = true;
       var st = res ? res.status : 0;
@@ -10204,7 +10207,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-19-FASTAPI"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-19-JSONFIX"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;

@@ -1,5 +1,6 @@
 // 19/12/2026 P0: el reintento de apiRed se esperaba a sí mismo; calentar disparaba 24 pantallas;
 // el Dashboard se quedaba en el esqueleto beige; el banner de actualización se podía cerrar con ×.
+// 19/12/2026 P0 JSONFIX: sunsuCuerpoSucio sobre el cuerpo crudo tiraba JSON 200 con montos 520–530.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -207,16 +208,135 @@ describe("Dashboard: ok:true pinta y el error deja Reintentar", () => {
 });
 
 describe("banner de actualización obligatorio", () => {
-  it("no hay × ni dismissed; Actualizar sigue; CACHE FASTAPI igual en SW e index", () => {
+  it("no hay × ni dismissed; Actualizar sigue; CACHE JSONFIX igual en SW e index", () => {
     const upd = html.slice(html.indexOf("window.SunsuUpdate ="), html.indexOf("function mostrarNuevaVersion"));
     assert.doesNotMatch(upd, /sunsu-nueva-ver-x/);
     assert.doesNotMatch(upd, /function dismissed\(/);
     assert.match(upd, /id=\\"sunsu-nueva-ver-btn\\">Actualizar/);
     assert.match(upd, /t\.n >= 2/);
     assert.match(upd, /sunsu\.upd\.try/);
-    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-19-FASTAPI"/);
-    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-19-FASTAPI"/);
+    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-19-JSONFIX"/);
+    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-19-JSONFIX"/);
     assert.match(html, /mc-datos\.js\?v=20261219fastapi/);
     assert.match(html, /beta-screens\.js\?v=20261219fastapi/);
+  });
+});
+
+const MSG_DATOS = "El servidor de datos no responde en este momento. Inténtalo de nuevo.";
+const HTML522 = "<!DOCTYPE html> Error 522";
+
+function montarApiRedSinDedupe(fetchImpl: () => Promise<Response>) {
+  const sandbox: Record<string, unknown> = {
+    console, Promise, JSON, Date, Math, Object, Array, String, Number, Map, Error,
+    AbortController, setTimeout, clearTimeout,
+    API: "https://api.test/",
+    API_LIMITE_MS: {},
+    STOCK_MUEVE: new Set(),
+    state: { vista: null, token: "tok", vistaPrueba: false },
+    previewOn: () => false,
+    window: { SunsuUpdate: null, MCFmt: null },
+    fetch: fetchImpl,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(
+    [
+      extraerConst(html, "API_LEE_EXTRA"),
+      extraerConst(html, "API_ESCRIBE"),
+      extraerFn(html, "lecturaEnVista"),
+      extraerFn(html, "sunsuEsLectura"),
+      "const MSG_DATOS = " + JSON.stringify(MSG_DATOS) + ";",
+      extraerFn(html, "sunsuCuerpoSucio"),
+      extraerFn(html, "sunsuDebeReintentar"),
+      extraerFn(html, "reintentarLectura").replace("1500 + Math.round(Math.random() * 1000)", "20"),
+      extraerFn(html, "apiRedSinDedupe"),
+    ].join("\n"),
+    sandbox,
+  );
+  return sandbox as {
+    apiRedSinDedupe: (a: string, b: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  };
+}
+
+describe("P0 JSONFIX: JSON 200 con montos 520–530 no se tira a la basura", () => {
+  it("apiRedSinDedupe parsea JSON primero y solo mira sunsuCuerpoSucio si el parseo falla", () => {
+    const src = extraerFn(html, "apiRedSinDedupe");
+    const iParse = src.indexOf("JSON.parse(text)");
+    const iSucio = src.indexOf("sunsuCuerpoSucio(text)");
+    assert.ok(iParse >= 0, "falta JSON.parse(text)");
+    assert.ok(iSucio > iParse, "sunsuCuerpoSucio(text) tiene que ir DESPUÉS de JSON.parse");
+    assert.match(src, /catch \{\s*if \(sunsuCuerpoSucio\(text\)\)/);
+    assert.doesNotMatch(src, /let data;\s*if \(sunsuCuerpoSucio\(text\)\)/);
+    assert.match(src, /data\.ok !== true/);
+    assert.match(src, /sunsuCuerpoSucio\(data\.error \|\| data\.message \|\| ""\)/);
+  });
+
+  it("HTTP 200 con JSON válido y montos 526.08 / 520 / 521.99 / 530.41 y codigo 503 se devuelve intacto", async () => {
+    const payload = {
+      ok: true,
+      valFac: 526.08,
+      giftSaldo: 520,
+      total: 521.99,
+      val: 530.41,
+      codigo: "503",
+      items: [{ giftSaldo: 520, total: 525.21 }],
+    };
+    let viajes = 0;
+    const api = montarApiRedSinDedupe(async () => {
+      viajes++;
+      return new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const r = await api.apiRedSinDedupe("getDashboard", { periodo: "hoy" });
+    assert.equal(viajes, 1, "un JSON 200 no puede reintentarse");
+    assert.equal(r.ok, true);
+    assert.equal(r.error, undefined);
+    assert.equal(r.red, undefined);
+    assert.equal(r.transitorio, undefined);
+    assert.equal(r.valFac, 526.08);
+    assert.equal(r.giftSaldo, 520);
+    assert.equal(r.total, 521.99);
+    assert.equal(r.val, 530.41);
+    assert.equal(r.codigo, "503");
+    assert.deepEqual(r.items, payload.items);
+  });
+
+  it("cl_list HTTP 200 con saldos 520–530 tampoco se descarta", async () => {
+    const payload = {
+      ok: true,
+      items: [
+        { codigo: "C-1", giftSaldo: 520, total: 521.99 },
+        { codigo: "C-2", giftSaldo: 12, total: 525.21 },
+      ],
+    };
+    let viajes = 0;
+    const api = montarApiRedSinDedupe(async () => {
+      viajes++;
+      return new Response(JSON.stringify(payload), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const r = await api.apiRedSinDedupe("cl_list", { _sinReintento: true });
+    assert.equal(viajes, 1);
+    assert.equal(r.ok, true);
+    assert.equal(r.error, undefined);
+    assert.deepEqual(r.items, payload.items);
+  });
+
+  it("HTML no-JSON <!DOCTYPE html> Error 522 sigue devolviendo MSG_DATOS transitorio", async () => {
+    const api = montarApiRedSinDedupe(async () => new Response(HTML522, { status: 200, headers: { "Content-Type": "text/html" } }));
+    const r = await api.apiRedSinDedupe("getDashboard", { periodo: "hoy", _sinReintento: true });
+    assert.equal(r.error, MSG_DATOS);
+    assert.equal(r.red, true);
+    assert.equal(r.transitorio, true);
+    assert.equal(r.ok, undefined);
+  });
+
+  it("JSON de error { error: \"sesiones 522 <!DOCTYPE html>\" } se normaliza a MSG_DATOS", async () => {
+    const api = montarApiRedSinDedupe(async () => new Response(
+      JSON.stringify({ error: "sesiones 522 <!DOCTYPE html>" }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ));
+    const r = await api.apiRedSinDedupe("cl_get", { key: "C-1", _sinReintento: true });
+    assert.equal(r.error, MSG_DATOS);
+    assert.equal(r.red, true);
+    assert.equal(r.transitorio, true);
+    assert.doesNotMatch(String(r.error), /<!DOCTYPE|522|sesiones/i);
   });
 });
