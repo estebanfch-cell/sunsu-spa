@@ -374,20 +374,63 @@ function top(map: Map<string, Row>, campo: string, k = 5): Row[] {
   return [...map.values()].sort((a, b) => n(b[campo]) - n(a[campo])).slice(0, k);
 }
 
+function mesMenos(hasta: string, n: number): string {
+  let y = +hasta.slice(0, 4), m = +hasta.slice(5, 7) - n;
+  while (m < 1) { m += 12; y--; }
+  return ymd(y, m, 1);
+}
+
+/** Ventana de hechos que el Dashboard realmente suma: periodo, anterior, historia y 6 meses de ventas vs compras. */
+export function ventanaDashboard(per: Periodo, R: { desde: string; hasta: string; pDesde: string; pHasta: string }): { desde: string; hasta: string } {
+  const hDesde = per === "hoy" ? addDays(R.hasta, -29) : R.desde;
+  const vcDesde = mesMenos(R.hasta, 5);
+  const desde = [R.desde, R.pDesde, hDesde, vcDesde].reduce((a, b) => (a < b ? a : b));
+  return { desde, hasta: R.hasta };
+}
+
+/** Migo solo aplica a fechas < CORTE_MIGO. Si ni el periodo, ni el anterior, ni la historia/6 meses tocan esas fechas, no se lee. */
+export function necesitaMigo(desde: string): boolean {
+  return !!desde && desde < CORTE_MIGO;
+}
+
+function ticketClave(r: Row): string {
+  return claveDe(r, leerSerie(r, "so_num"));
+}
+
+function ticketPideSnap(r: Row): boolean {
+  if (productQtys(r).length) return true;
+  return !!(s(r.compra_pack_3) || s(r.compra_pack_6));
+}
+
 /** Hechos de venta: Migo antes del corte (mayo 2026) y tickets del sistema desde el corte. */
-async function hechosTodos(db: Db, pr: Precios): Promise<Hecho[]> {
-  const [rows, facs, lins] = await Promise.all([
-    db.all("tickets"),
-    db.all("beta_migo_facturas").catch(() => [] as Row[]),
-    db.all("beta_migo_lineas").catch(() => [] as Row[]),
-  ]);
-  try { await asegurarSnapshots(db, "sistema-tk114", false, rows.filter((r) => !r.borrado_at), (r) => claveDe(r, leerSerie(r, "so_num"))); } catch { /* columnas aún no aplicadas */ }
-  const snaps = await snapsPorClave(db);
+async function hechosTodos(db: Db, pr: Precios, opts: { desde?: string; hasta?: string; conMigo?: boolean } = {}): Promise<Hecho[]> {
+  const conMigo = opts.conMigo !== false && (!opts.desde || necesitaMigo(opts.desde));
+  const rowsP = db.all("tickets");
+  const facsP = conMigo ? db.all("beta_migo_facturas").catch(() => [] as Row[]) : Promise.resolve([] as Row[]);
+  const linsP = conMigo ? db.all("beta_migo_lineas").catch(() => [] as Row[]) : Promise.resolve([] as Row[]);
+  const [rows, facs, lins] = await Promise.all([rowsP, facsP, linsP]);
+  const snaps0 = await snapsPorClave(db);
+  const claveTk = (r: Row) => ticketClave(r);
+  const candidatos = rows.filter((r) => {
+    if (r.borrado_at) return false;
+    if (!opts.desde && !opts.hasta) return true;
+    const k = ymdUtc(r.timestamp);
+    if (!k) return false;
+    if (opts.desde && k < opts.desde) return false;
+    if (opts.hasta && k > opts.hasta) return false;
+    return true;
+  });
+  const faltan = candidatos.filter((r) => ticketPideSnap(r) && !(snaps0.get(claveTk(r)) || []).length);
+  if (faltan.length) {
+    const solo = new Set(faltan.map(claveTk).filter(Boolean));
+    try { await asegurarSnapshots(db, "sistema-tk114", false, faltan, claveTk, solo); } catch { /* columnas aún no aplicadas */ }
+  }
+  const snaps = faltan.length ? await snapsPorClave(db) : snaps0;
   const hechos: Hecho[] = [];
   const hayMigo = facs.length > 0;
   for (const t of rows) {
     if (t.borrado_at || esCancelado(t)) continue;
-    const clave = claveDe(t, leerSerie(t, "so_num"));
+    const clave = claveTk(t);
     const h = hechoDe(t, pr, snaps.get(clave));
     if (!h || (hayMigo && h.k < CORTE_MIGO)) continue;
     h.fuente = "sistema"; h.ref = s(t.beta_num || t.sheet_row || t.id);
@@ -397,13 +440,52 @@ async function hechosTodos(db: Db, pr: Precios): Promise<Hecho[]> {
   return hechos;
 }
 
+const DASH_TTL_MS = 18_000;
+type DashHit = { at: number; d?: Row; p?: Promise<Row> };
+const dashPorDb = new WeakMap<Db, Map<string, DashHit>>();
+
+function dashMapa(db: Db): Map<string, DashHit> {
+  let m = dashPorDb.get(db);
+  if (!m) { m = new Map(); dashPorDb.set(db, m); }
+  return m;
+}
+
+function dashClaveCache(now: Date, p: Row): string {
+  const hoy = ecuadorParts(now).ymd;
+  return [hoy, s(p.periodo) || "hoy", s(p.desde), s(p.hasta), s(p.cosm || p.cosmetologa)].join("|");
+}
+
+function dashClon(d: Row): Row {
+  try { return structuredClone(d); } catch { return JSON.parse(JSON.stringify(d)) as Row; }
+}
+
+/** Caché corta + una sola promesa en vuelo por isolate, parámetros y fecha Ecuador. */
+export async function calcularDashboardCached(db: Db, now: Date, p: Row): Promise<Row> {
+  const mapa = dashMapa(db);
+  const key = dashClaveCache(now, p);
+  const ahora = Date.now();
+  const hit = mapa.get(key);
+  if (hit?.d && ahora - hit.at < DASH_TTL_MS) return dashClon(hit.d);
+  if (hit?.p) return hit.p.then(dashClon);
+  const pend = calcularDashboard(db, now, p).then((d) => {
+    mapa.set(key, { at: Date.now(), d });
+    return d;
+  }, (err) => {
+    mapa.delete(key);
+    throw err;
+  });
+  mapa.set(key, { at: ahora, p: pend });
+  return pend.then(dashClon);
+}
+
 export async function calcularDashboard(db: Db, now: Date, p: Row): Promise<Row> {
   const ec = ecuadorParts(now);
   const per = (["hoy", "semana", "mes", "ano", "rango"].includes(s(p.periodo)) ? s(p.periodo) : "hoy") as Periodo;
   const R = rangos(per, ec.ymd, s(p.desde), s(p.hasta));
   const pr = await precios(db);
   const cosm = s(p.cosm || p.cosmetologa);
-  const hechos0 = await hechosTodos(db, pr);
+  const ven = ventanaDashboard(per, R);
+  const hechos0 = await hechosTodos(db, pr, { desde: ven.desde, hasta: ven.hasta, conMigo: necesitaMigo(ven.desde) });
   const hechos = cosm ? hechos0.filter((h) => mismaCosmetologa(h.cosm, cosm)) : hechos0;
   const ocs = (await db.all("erp_oc").catch(() => [] as Row[]))
     .filter((o) => !["cancelada", "anulada", "borrador", "rechazada"].includes(s(o.estado).toLowerCase()))
@@ -565,7 +647,7 @@ export async function detalleDashboard(db: Db, p: Row): Promise<Row> {
   const desde = s(p.desde), hasta = s(p.hasta) || desde, tipo = s(p.tipo), k = s(p.k);
   if (!ymdRe.test(desde) || !ymdRe.test(hasta)) return { error: "Rango inválido" };
   const pr = await precios(db);
-  const hechos = (await hechosTodos(db, pr)).filter((h) => h.k >= desde && h.k <= hasta);
+  const hechos = (await hechosTodos(db, pr, { desde, hasta, conMigo: necesitaMigo(desde) })).filter((h) => h.k >= desde && h.k <= hasta);
   const fac = (h: Hecho) => h.facial ? [h.facial, ...(h.masFaciales || [])] : [];
   const pasa = (h: Hecho): boolean => {
     switch (tipo) {
@@ -601,7 +683,7 @@ export async function detalleDashboard(db: Db, p: Row): Promise<Row> {
 }
 extend("getDashboardDetalle", ADMIN, async (p, ctx: Ctx) => detalleDashboard(ctx.db, p));
 
-extend("getDashboard", ADMIN, async (p, ctx: Ctx) => calcularDashboard(ctx.db, ctx.now, p));
+extend("getDashboard", ADMIN, async (p, ctx: Ctx) => calcularDashboardCached(ctx.db, ctx.now, p));
 
 
 /** KPIs del personal (productos / paquetes / faciales) sin bajar todo el dashboard admin. */

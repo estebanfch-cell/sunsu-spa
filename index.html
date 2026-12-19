@@ -2626,7 +2626,38 @@ async function api(accion, body = {}) {
   if (escribe && D && r && !r.error) D.trasEscritura(apiRed);
   return r;
 }
+const dashApiInflight = new Map();
+function dashCopiaDeOtroDia(accion, body, d, tCache) {
+  if (!d || typeof d !== "object") return false;
+  const hoy = typeof ymdEc === "function" ? ymdEc() : "";
+  if (!hoy) return false;
+  if (accion === "getDashboardHoy") {
+    const f = typeof d.fecha === "string" ? d.fecha : (typeof d.hoy === "string" ? d.hoy : "");
+    if (f && f < hoy) return true;
+    if (!f && tCache) {
+      const dia = new Date(tCache).toLocaleDateString("en-CA", { timeZone: "America/Guayaquil" });
+      if (dia && dia < hoy) return true;
+    }
+    return false;
+  }
+  if (accion !== "getDashboard") return false;
+  const per = String((body && body.periodo) || d.periodo || "hoy");
+  if (per === "rango") return false;
+  if (d.hoy && String(d.hoy) !== hoy) return true;
+  if (per === "hoy" && ((d.desde && String(d.desde) !== hoy) || (d.hasta && String(d.hasta) !== hoy))) return true;
+  return false;
+}
 async function apiRed(accion, body = {}) {
+  if (accion === "getDashboard" || accion === "getDashboardHoy") {
+    const k = accion + "|" + JSON.stringify(body || {});
+    if (dashApiInflight.has(k)) return dashApiInflight.get(k);
+    const pend = apiRedSinDedupe(accion, body).finally(() => { dashApiInflight.delete(k); });
+    dashApiInflight.set(k, pend);
+    return pend;
+  }
+  return apiRedSinDedupe(accion, body);
+}
+async function apiRedSinDedupe(accion, body = {}) {
   const solPrueba = !!state.vista && accion === "solicitud_crear" && !!state.vistaPrueba;
   if (state.vista && accion !== "ver_como" && !lecturaEnVista(accion) && !solPrueba) {
     if (accion === "solicitud_crear") return { error: "Estás viendo como " + (state.vista.name || "otra persona") + ". Es una vista de solo lectura. Activa «Simular solicitudes» en la barra de arriba para enviar solicitudes que no cambian nada." };
@@ -2757,7 +2788,10 @@ function swrGet(accion, body) {
   if (!k) return null;
   try {
     const j = JSON.parse(localStorage.getItem(k) || "");
-    if (j && j.d && typeof j.d === "object") return j;
+    if (j && j.d && typeof j.d === "object") {
+      if (typeof dashCopiaDeOtroDia === "function" && dashCopiaDeOtroDia(accion, body, j.d, j.t)) return null;
+      return j;
+    }
   } catch {}
   return null;
 }
@@ -10072,7 +10106,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-19-FIX546"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-19-FIXDASH"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -10267,11 +10301,11 @@ function mostrarNuevaVersion() { if (window.SunsuUpdate) window.SunsuUpdate.pint
 function revisarVersionServidor() { if (window.SunsuUpdate) window.SunsuUpdate.revisarVersionServidor(); }
 window.SunsuUpdate.init();
 </script>
-<script src="mc-datos.js?v=20261219fix546"></script>
+<script src="mc-datos.js?v=20261219fixdash"></script>
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261204etq"></script>
 <script src="descuento_justif.js?v=20261211dev89"></script>
-<script src="beta-screens.js?v=20261219fix546"></script>
+<script src="beta-screens.js?v=20261219fixdash"></script>
 <script src="mc-rol.js?v=20261212dev101l"></script>
 <script src="beta-inline.js?v=20261212dev101l"></script>
 <script src="mc-productos.js?v=20261207bod1"></script>

@@ -336,6 +336,7 @@ async function dashboard(ctx: Ctx): Promise<R> {
     citasHoy: await citasAcuity(ctx, ec.ymd),
     gcHoy, gcVal: round2(gcVal), gcChips, paqChips,
     actualizado: ec.hm,
+    fecha: ec.ymd,
   };
 }
 
