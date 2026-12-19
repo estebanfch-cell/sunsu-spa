@@ -4,7 +4,7 @@ import { MemoryDb } from "./db.ts";
 import { handle } from "./handlers.ts";
 import "./tickets_beta_api.ts";
 import "./pagos_caja_api.ts";
-import { efectivoDeFactura, efectivoMigoPorRegistrar, refMigo } from "./pagos_caja.ts";
+import { efectivoDeFactura, efectivoMigoPorRegistrar, reconciliarEfectivoMigo, refMigo } from "./pagos_caja.ts";
 import type { Row } from "./domain.ts";
 
 // DEV-102 (Emilia t1192u): el efectivo de los tickets cobrados con factura Migo entra solo a la caja chica.
@@ -37,6 +37,25 @@ describe("DEV-102 · efectivo Migo → caja chica", () => {
     assert.equal(efectivoDeFactura({ forma: "", formas_pago: [], pendiente_pago: true, total: 448.5 }), 0); // DEV-99: emitida sin cobro
     const f = [{ factura: "1", fecha: "2026-12-01", forma: "efectivo", total: 5 }, { factura: "2", fecha: "2026-12-01", forma: "efectivo", total: 7 }];
     assert.deepEqual(efectivoMigoPorRegistrar(f, [{ ref: "MIGO:1", anulado: true }], "2026-11-13", new Set(["MIGO:2"])), []);
+    const rec = reconciliarEfectivoMigo(
+      [{ factura: "001-001-000003201", fecha: "2026-12-16", forma: "tarjeta", formas_pago: [{ forma: "tarjeta", valor: 178.5 }], total: 178.5 }],
+      [{ id: "m1", ref: "MIGO:000003201", entrada: 178.5, anulado: false }],
+      "2026-12-15",
+    );
+    assert.equal(rec.length, 1);
+    assert.equal(rec[0].accion, "anular");
+    const aj = reconciliarEfectivoMigo(
+      [{ factura: "001-001-000003201", fecha: "2026-12-16", forma: "mixto", formas_pago: [{ forma: "efectivo", valor: 50 }, { forma: "tarjeta", valor: 128.5 }], total: 178.5 }],
+      [{ id: "m1", ref: "MIGO:000003201", entrada: 178.5, anulado: false }],
+      "2026-12-15",
+    );
+    assert.equal(aj[0].accion, "ajustar");
+    assert.equal(aj[0].entradaDespues, 50);
+    assert.deepEqual(reconciliarEfectivoMigo(
+      [{ factura: "001-001-000003201", fecha: "2026-12-16", forma: "efectivo", total: 178.5 }],
+      [{ id: "m1", ref: "MIGO:000003201", entrada: 178.5, anulado: true, anulado_por: "Emilia" }],
+      "2026-12-15",
+    ), []);
   });
 
   it("la caja suma solo el efectivo Migo desde la apertura, una sola vez, y deja la entrega", async () => {
@@ -91,5 +110,45 @@ describe("DEV-102 · efectivo Migo → caja chica", () => {
     );
     const r2 = await h("cj_resumen", "rec", {});
     assert.equal(r2.saldo, 52.9);
+  });
+
+  it("si Migo corrige la factura a 100% tarjeta, anula el MIGO:* y la caja vuelve al saldo del cuadre", async () => {
+    const { db, h } = semilla("2026-12-16T22:00:00Z");
+    await h("cj_iniciar", "adm", { desdeHoja: true });
+    await h("cj_resumen", "adm", {});
+    const c = await h("cj_cuadre", "adm", { contado: 32.9, nota: "Saldo inicial 15/12/2026 acordado con Emi – reinicio de caja" });
+    assert.equal(c.ok, true);
+    db.tables.get("beta_migo_facturas_vivo")!.push(
+      { factura: "001-001-000003201", fecha: "2026-12-16", cliente: "CAJA", total: 178.5, forma: "efectivo", formas_pago: [{ forma: "efectivo", valor: 178.5 }] },
+    );
+    assert.equal((await h("cj_resumen", "rec", {})).saldo, 211.4);
+    const vivo = db.tables.get("beta_migo_facturas_vivo")!.find((f) => String(f.factura).includes("3201"))!;
+    vivo.forma = "tarjeta";
+    vivo.formas_pago = [{ forma: "tarjeta", valor: 178.5 }];
+    const r = await h("cj_resumen", "rec", {});
+    assert.equal(r.saldo, 32.9);
+    const mov = db.tables.get("beta_caja_movimientos")!.find((m) => m.ref === "MIGO:000003201")!;
+    assert.equal(mov.anulado, true);
+    assert.equal(mov.anulado_por, "sistema");
+    assert.equal(db.tables.get("beta_caja_movimientos")!.filter((m) => m.ref === "MIGO:000003201").length, 1);
+    assert.ok((db.tables.get("log_acciones") || []).some((l) => String(l.accion).includes("MIGO ANULAR")));
+  });
+
+  it("si el efectivo de la factura cambia, ajusta el mismo MIGO:* sin borrar el historial", async () => {
+    const { db, h } = semilla("2026-12-16T22:00:00Z");
+    await h("cj_iniciar", "adm", { desdeHoja: true });
+    await h("cj_cuadre", "adm", { contado: 32.9, nota: "reinicio" });
+    db.tables.get("beta_migo_facturas_vivo")!.push(
+      { factura: "001-001-000003201", fecha: "2026-12-16", cliente: "CAJA", total: 178.5, forma: "efectivo", formas_pago: [{ forma: "efectivo", valor: 178.5 }] },
+    );
+    assert.equal((await h("cj_resumen", "rec", {})).saldo, 211.4);
+    const vivo = db.tables.get("beta_migo_facturas_vivo")!.find((f) => String(f.factura).includes("3201"))!;
+    vivo.forma = "mixto";
+    vivo.formas_pago = [{ forma: "efectivo", valor: 50 }, { forma: "tarjeta", valor: 128.5 }];
+    assert.equal((await h("cj_resumen", "rec", {})).saldo, 82.9);
+    const movs = db.tables.get("beta_caja_movimientos")!.filter((m) => m.ref === "MIGO:000003201");
+    assert.equal(movs.length, 1);
+    assert.equal(movs[0].anulado === true, false);
+    assert.equal(Number(movs[0].entrada), 50);
   });
 });
