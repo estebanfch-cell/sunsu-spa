@@ -23,6 +23,7 @@ import { enPrueba, type Db } from "./db.ts";
 import { ventaErpPorCodigo } from "./stock_venta.ts";
 import { facturaTxt } from "./ticket_total.ts";
 import { cargarAlias } from "./clientes_alias.ts";
+import { cacheProcesoActiva, generacionCiclo } from "./cache_proceso.ts";
 import { autorizaDe, autorizaFotosCorregidas, siNo } from "./consent_override.ts";
 import { cedVariantes, consultar, type Filtro } from "./query.ts";
 import { comisionUnidad, preciosDe, tipoDe, utilidadProducto } from "./productos.ts";
@@ -141,7 +142,18 @@ export function descLineas(v: unknown): R[] {
     ...(s(x.promo).trim() ? { promo: s(x.promo).trim().slice(0, 120) } : {}),
   })).filter((x) => x.sku && x.monto > 0 && x.monto <= x.bruto + 0.01);
 }
-async function tickets(ctx: Ctx) {
+async function tickets(ctx: Ctx, ciclo?: string, fin?: string) {
+  if (ciclo && fin) {
+    try {
+      const rows = (await consultar(ctx.db, "tickets", {
+        filtros: [
+          { col: "timestamp", op: "gte", val: addDays(ciclo, -2) },
+          { col: "timestamp", op: "lt", val: addDays(fin, 3) + "T00:00:00" },
+        ],
+      })).rows;
+      return rows.filter((r) => !r.borrado_at);
+    } catch { /* sin filtro: se lee la tabla, ya en caché de proceso si aplica */ }
+  }
   return (await ctx.db.all("tickets")).filter((r) => !r.borrado_at);
 }
 const MESES_ES = ["", "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -369,35 +381,62 @@ async function adminsDe(ctx: Ctx) {
     nombre: s(u.nombre), short: s(u.short), id: s(u.id),
   }));
 }
+type PackCiclo = Awaited<ReturnType<typeof cicloDeSinMemo>>;
+const cicloMemo = new Map<string, { at: number; gen: number; pack: PackCiclo }>();
+const cicloInflight = new Map<string, Promise<PackCiclo>>();
+const CICLO_MEMO_MS = 20_000;
+
 export async function cicloDe(ctx: Ctx, fecha?: string) {
+  const ciclo = cicloInicio(fecha || hoy(ctx));
+  if (!cacheProcesoActiva()) return cicloDeSinMemo(ctx, fecha);
+  const k = ciclo + "|" + hoy(ctx);
+  const gen = generacionCiclo();
+  const hit = cicloMemo.get(k);
+  if (hit && hit.gen === gen && Date.now() - hit.at < CICLO_MEMO_MS) return hit.pack;
+  let pr = cicloInflight.get(k);
+  if (!pr) {
+    pr = cicloDeSinMemo(ctx, fecha).then((pack) => {
+      cicloMemo.set(k, { at: Date.now(), gen: generacionCiclo(), pack });
+      return pack;
+    }).finally(() => { if (cicloInflight.get(k) === pr) cicloInflight.delete(k); });
+    cicloInflight.set(k, pr);
+  }
+  return pr;
+}
+
+async function cicloDeSinMemo(ctx: Ctx, fecha?: string) {
   const ec = fecha || hoy(ctx);
   const ciclo = cicloInicio(ec);
-  const admins = await adminsDe(ctx);
-  const aplicado = await cfgAplicada(ctx.db, ciclo);
+  const finCiclo0 = cicloFin(ciclo);
+  const ovMod = await import("./ticket_beta.ts");
+  const [admins, aplicado, cmap, ovb, rowsTk0, factVivo, cabs, promos, ov, marcas] = await Promise.all([
+    adminsDe(ctx),
+    cfgAplicada(ctx.db, ciclo),
+    catMap(ctx),
+    ovMod.overlayDe(ctx.db),
+    tickets(ctx, ciclo, finCiclo0),
+    ctx.db.all("beta_migo_facturas_vivo").catch(() => [] as R[]),
+    ctx.db.all("beta_tickets").catch(() => [] as R[]),
+    ctx.db.all("promos").catch(() => [] as R[]),
+    ctx.db.all("ciclo_override"),
+    marks(ctx),
+  ]);
   const tramos = aplicado.tramos;
   const cfg = aplicado.cfg;
-  const cmap = await catMap(ctx);
-  const ovMod = await import("./ticket_beta.ts");
-  const ovb = await ovMod.overlayDe(ctx.db);
-  const rowsTk = (await tickets(ctx)).filter((r) => r.timestamp && !esCancelado(r));
+  const rowsTk = rowsTk0.filter((r) => r.timestamp && !esCancelado(r));
   const claveTk = (r: R) => claveDe(r, leerSerie(r, "so_num"));
   try { const { asegurarSnapshots } = await import("./costos_reales.ts"); await asegurarSnapshots(ctx.db, "sistema-tk114", false, rowsTk, claveTk); } catch { /* columnas o tabla aún no aplicadas */ }
-  const snaps = await snapsPorClave(ctx.db);
-  const factVivo = await ctx.db.all("beta_migo_facturas_vivo").catch(() => [] as R[]);
+  const snaps2 = await snapsPorClave(ctx.db);
   const mapaMigo = ovMod.mapaMigoPaquetesDet(factVivo);
-  const cabs = await ctx.db.all("beta_tickets").catch(() => [] as R[]);
   const cabBy = new Map(cabs.map((c) => [s(c.clave), c]));
-  const promos = await ctx.db.all("promos").catch(() => [] as R[]);
   const tks = rowsTk.map((r) => ovMod.aplicarNetosRealesPaquete(
-    aplicarSnapsATicket(ovb(r, toIn(r, cmap)), snaps.get(claveTk(r))),
+    aplicarSnapsATicket(ovb(r, toIn(r, cmap)), snaps2.get(claveTk(r))),
     r,
     mapaMigo,
     cabBy.get(claveTk(r)),
     { promos },
   ));
-  const ov = await ctx.db.all("ciclo_override");
   const hit = ov.find((r) => s(r.ciclo).slice(0, 10) === ciclo);
-  const marcas = await marks(ctx);
   const calc = calcularCiclo(tks, marcas, cfg, ciclo, hit ? n(hit.n_cosmetologas) : null, admins, tramos);
   const lineas = new Map<string, LineasPersona>();
   // DEV-77: comisión de cada «Diferencia por mejora de paquete» (misma función que Comisiones); el ticket la muestra con este valor.
@@ -3131,8 +3170,7 @@ function sanitizarVendidoComisiones(data: R, admin: boolean): R {
 reg("getComisionesTabla", "any", async (p, ctx, ses) => {
   const desde = s(p.desde) || cicloInicio(hoy(ctx));
   const hasta = s(p.hasta) || desde;
-  const packs = [];
-  for (const c of ciclosEntre(desde, hasta)) packs.push(await cicloDe(ctx, c));
+  const packs = await Promise.all(ciclosEntre(desde, hasta).map((c) => cicloDe(ctx, c)));
   const admins = packs[0]?.admins || [];
   const personas = new Map<string, string>();
   for (const pack of packs) {
