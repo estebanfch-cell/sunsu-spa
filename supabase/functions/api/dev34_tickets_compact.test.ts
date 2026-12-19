@@ -14,9 +14,9 @@ describe("DEV-34 lista de Tickets compacta (opción 1)", () => {
     const enSw = (sw.match(/const CACHE = "([^"]+)"/) || [])[1];
     const enHtml = (html.match(/window\.SUNSU_CACHE = "([^"]+)"/) || [])[1];
     assert.equal(enSw, enHtml);
-assert.equal(enSw, "sunsu-2026-12-18-MIGOPDF");
-    assert.match(html, /beta-screens\.js\?v=20261218migopdf/);
-    assert.match(html, /mc-tickets\.js\?v=20261218migopdf/);
+assert.equal(enSw, "sunsu-2026-12-19-PERF503");
+    assert.match(html, /beta-screens\.js\?v=20261219perf/);
+    assert.match(html, /mc-tickets\.js\?v=20261219perf/);
   });
 
   it("línea 1: número · Fac. 3014 + estado + cosmetóloga a la derecha + menú ⋯", () => {

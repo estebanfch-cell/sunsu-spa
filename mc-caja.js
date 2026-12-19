@@ -90,13 +90,40 @@
     return '<span class="pg-th">' + inner + (conX ? '<button type="button" class="pg-th-x" data-quitar="' + e(url) + '" title="Quitar voucher">×</button>' : "") + "</span>";
   }
   function cargarThumbs(root) {
+    var porId = {}, ids = [];
     (root.querySelectorAll("img[data-arch]") || []).forEach(function (im) {
       if (im.getAttribute("data-ok")) return;
-      api("fotoB64", { id: im.getAttribute("data-arch") }).then(function (r) {
-        if (r && r.ok && !/^application\/pdf/i.test(r.mime || "")) { im.src = "data:" + (r.mime || "image/jpeg") + ";base64," + r.b64; im.setAttribute("data-ok", "1"); }
-        else { im.replaceWith(Object.assign(document.createElement("button"), { type: "button", className: "pg-th-open", textContent: "📄" })); }
-      }).catch(function () {});
+      var id = im.getAttribute("data-arch");
+      if (!id) return;
+      if (!porId[id]) { porId[id] = []; ids.push(id); }
+      porId[id].push(im);
     });
+    function poner(id, mime, b64) {
+      (porId[id] || []).forEach(function (im) {
+        if (!/^application\/pdf/i.test(mime || "")) { im.src = "data:" + (mime || "image/jpeg") + ";base64," + b64; im.setAttribute("data-ok", "1"); }
+        else { im.replaceWith(Object.assign(document.createElement("button"), { type: "button", className: "pg-th-open", textContent: "📄" })); }
+      });
+    }
+    function uno(id) {
+      api("fotoB64", { id: id }).then(function (r) {
+        if (r && r.ok) poner(id, r.mime, r.b64);
+        else (porId[id] || []).forEach(function (im) { im.replaceWith(Object.assign(document.createElement("button"), { type: "button", className: "pg-th-open", textContent: "📄" })); });
+      }).catch(function () {});
+    }
+    function lote(L) {
+      if (!L.length) return;
+      Promise.resolve(api("fotos_batch", { ids: L.slice(0, 60) })).then(function (r) {
+        if (!r || !r.ok || !r.items) { L.forEach(uno); return; }
+        L.slice(0, 60).forEach(function (id) {
+          var x = r.items[id];
+          if (x && x.b64) poner(id, x.mime, x.b64);
+          else if ((r.faltan || []).indexOf(id) < 0) uno(id);
+        });
+        var resto = (r.faltan || []).concat(L.slice(60));
+        if (resto.length) lote(resto);
+      }).catch(function () { L.forEach(uno); });
+    }
+    lote(ids);
   }
   function wireQuitar(root, clave, recargar) {
     root.querySelectorAll("[data-quitar]").forEach(function (b) {

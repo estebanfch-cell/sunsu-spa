@@ -177,10 +177,10 @@ describe("DEV-96 ticket ajeno: solo lectura", () => {
 
 describe("DEV-96 caché PWA", () => {
   it("sw, index y ?v= de los archivos cambiados", () => {
-    assert.match(readFileSync(new URL("sw.js", root), "utf8"), /const CACHE = "sunsu-2026-12-18-MIGOPDF"/);
+    assert.match(readFileSync(new URL("sw.js", root), "utf8"), /const CACHE = "sunsu-2026-12-19-PERF503"/);
     const html = readFileSync(new URL("index.html", root), "utf8");
-    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-18-MIGOPDF"/);
-    assert.match(html, /mc-tickets\.js\?v=20261218migopdf/);
-    assert.match(html, /mc-clientes\.js\?v=20261217err522/);
+    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-19-PERF503"/);
+    assert.match(html, /mc-tickets\.js\?v=20261219perf/);
+    assert.match(html, /mc-clientes\.js\?v=20261219perf/);
   });
 });

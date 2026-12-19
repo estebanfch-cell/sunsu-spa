@@ -237,9 +237,9 @@ describe("asistencia de ayer no pinta Registrar salida", () => {
     assert.equal(fns.asisErrorDesfase("La marca pide una selfie."), false);
     assert.match(html, /asisErrorDesfase\(data && data\.error\)\) await refrescarWidgetAsis/);
     assert.match(html, /cargarReloj\.f = 1; await cargarReloj\(\)/);
-    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-18-MIGOPDF"/);
-    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-18-MIGOPDF"/);
-    assert.match(html, /mc-datos\.js\?v=20261218rcp/);
+    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-19-PERF503"/);
+    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-19-PERF503"/);
+    assert.match(html, /mc-datos\.js\?v=20261219perf/);
   });
 
   it("la lectura de la caché local ignora la asistencia de un día anterior en Guayaquil", async () => {

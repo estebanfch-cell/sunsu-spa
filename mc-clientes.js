@@ -504,7 +504,15 @@
         L.slice(0, 60).forEach(function (id) { var x = r.items[id]; if (x && x.b64) listo(id, x.mime, x.b64); else if (falt.indexOf(id) < 0) uno(id); });
         var resto = falt.concat(L.slice(60));
         if (resto.length) lote(resto);
-      }).catch(function () { L.forEach(uno); });
+      }).catch(function () {
+        var i = 0;
+        function paso() {
+          if (i >= L.length) return;
+          var trozo = L.slice(i, i + 3); i += 3;
+          Promise.all(trozo.map(uno)).then(paso);
+        }
+        paso();
+      });
     }
     lote(ids);
     drive.forEach(uno);

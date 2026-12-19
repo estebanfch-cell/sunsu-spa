@@ -74,8 +74,34 @@ export function urlConsulta(base: string, table: string, q: Consulta): string {
   if (q.orden && q.orden.length) ps.push("order=" + encodeURIComponent(q.orden.map((o) => o.col + (o.desc ? ".desc.nullslast" : ".asc")).join(",")));
   return `${base}/rest/v1/${encodeURIComponent(table)}?${ps.join("&")}`;
 }
+
+/** Columnas de filtro (incluye las de un `or`). */
+function colsDeFiltro(fs: Filtro[] | undefined, out = new Set<string>()): Set<string> {
+  for (const f of fs || []) {
+    if (f.op === "or") colsDeFiltro(f.de, out);
+    else if ("col" in f) out.add(f.col);
+  }
+  return out;
+}
+
+/**
+ * app_archivos guarda data_b64 (cientos de MB). Una lectura sin filtro por id/kind, o un select
+ * del blob sin id, tumba PostgREST (57014) y el resto de la app responde 503.
+ */
+export function exigirConsultaArchivos(q: Consulta): void {
+  const colsF = colsDeFiltro(q.filtros);
+  if (!colsF.has("id") && !colsF.has("kind")) {
+    throw new Error("app_archivos exige filtro por id o kind");
+  }
+  const pideBlob = !q.cols || !q.cols.length || q.cols.includes("*") || q.cols.includes("data_b64");
+  if (pideBlob && !colsF.has("id")) {
+    throw new Error("app_archivos: data_b64 solo se lee filtrando por id");
+  }
+}
+
 /** Usa la consulta del servidor si la base la tiene; si no, baja la tabla y filtra (memoria / pruebas). */
 export async function consultar(db: Db, table: string, q: Consulta): Promise<Resultado> {
+  if (table === "app_archivos") exigirConsultaArchivos(q);
   const x = db as unknown as Partial<DbConsulta>;
   if (typeof x.consultar === "function") return await x.consultar(table, q);
   return consultarEnJs(await db.all(table), q);

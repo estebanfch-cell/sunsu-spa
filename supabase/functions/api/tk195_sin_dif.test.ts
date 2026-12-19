@@ -32,9 +32,9 @@ describe("TK195 · nunca una línea DIF", () => {
   });
 
   it("cache TK195", () => {
-assert.match(html, /SUNSU_CACHE = "sunsu-2026-12-18-MIGOPDF"/);
-    assert.match(sw, /const CACHE = "sunsu-2026-12-18-MIGOPDF"/);
-    assert.match(html, /mc-tickets\.js\?v=20261218migopdf/);
+assert.match(html, /SUNSU_CACHE = "sunsu-2026-12-19-PERF503"/);
+    assert.match(sw, /const CACHE = "sunsu-2026-12-19-PERF503"/);
+    assert.match(html, /mc-tickets\.js\?v=20261219perf/);
   });
 
   it("asignarCobradoGift usa lo cobrado y no el PVP muerto de \$34.50", () => {

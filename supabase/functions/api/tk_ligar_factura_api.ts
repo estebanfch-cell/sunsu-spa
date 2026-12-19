@@ -8,7 +8,7 @@ import { actorOf, logAccion, type Ctx, type Ses } from "./lib.ts";
 import { acceso, esAdmin, esVisor, esPropio, matrizDe } from "./permisos.ts";
 import { clienteCoincide, facturaExcluida, facSeq, facturaNorm, fechaGye, namesMatch, skuCoincide, ticketCubiertoPorCanje, type LinkCuadre } from "./migo_cuadre.ts";
 import { diasEntre, VENTANA_DIAS } from "./cuadre_ventana.ts";
-import { cuadreTrasTicket } from "./migo_cuadre_api.ts";
+import { cuadreEnFondo } from "./migo_cuadre_api.ts";
 import { totalValorTicket } from "./ticket_lista_card.ts";
 import { canjeFacial } from "./tickets_beta_api.ts";
 import { consultar } from "./query.ts";
@@ -126,6 +126,12 @@ async function noEncontrada(ctx: Ctx, vivo: Row[], fac: string): Promise<Row> {
   const base = "No encontré la factura " + fac + " en Migo";
   let maxSeq = 0;
   for (const r of vivo) maxSeq = Math.max(maxSeq, n(r.seq) || seqDe(facturaNorm(r.factura) || ""));
+  if (!maxSeq) {
+    try {
+      const ults = (await consultar(ctx.db, "beta_migo_facturas_vivo", { cols: ["factura", "seq"], orden: [{ col: "seq", desc: true }], limite: 1 })).rows;
+      for (const r of ults) maxSeq = Math.max(maxSeq, n(r.seq) || seqDe(facturaNorm(r.factura) || ""));
+    } catch { /* sin seq: se informa solo que no está */ }
+  }
   const want = seqDe(fac);
   if (!maxSeq || !want || want <= maxSeq) return { error: base, factura: fac };
   let ult = "";
@@ -141,19 +147,41 @@ async function noEncontrada(ctx: Ctx, vivo: Row[], fac: string): Promise<Row> {
   return { error: msg, factura: fac, pendiente_sync: true, ultima_sincronizada: ultima, ultima_sync_at: ult || null };
 }
 
+async function filasDe(ctx: Ctx, table: string, q: { filtros?: { col: string; op: "eq" | "in"; val: string | number | (string | number)[] }[]; limite?: number }): Promise<Row[]> {
+  try {
+    return (await consultar(ctx.db, table, q as Parameters<typeof consultar>[2])).rows;
+  } catch {
+    return await todas(ctx, table);
+  }
+}
+
 export async function cargarTicket(ctx: Ctx, want: string): Promise<{ t: Row; cab?: Row; link?: Row } | { error: string }> {
   const q = s(want).trim();
   if (!q) return { error: "Indica el ticket" };
-  const tickets = await todas(ctx, "tickets");
+  const de: { col: string; op: "eq"; val: string | number }[] = [
+    { col: "so_num", op: "eq", val: q },
+    { col: "beta_num", op: "eq", val: q },
+  ];
+  if (/^\d{1,12}$/.test(q)) de.push({ col: "id", op: "eq", val: Number(q) }, { col: "sheet_row", op: "eq", val: Number(q) });
+  let tickets: Row[] = [];
+  try {
+    tickets = (await consultar(ctx.db, "tickets", { filtros: [{ op: "or", de }], limite: 8 })).rows;
+  } catch {
+    tickets = await todas(ctx, "tickets");
+  }
   const t = tickets.find((x) =>
+    !x.borrado_at && (claveTicket(x) === q || s(x.id) === q || s(x.beta_num) === q || s(x.sheet_row) === q)
+  ) || (await todas(ctx, "tickets")).find((x) =>
     !x.borrado_at && (claveTicket(x) === q || s(x.id) === q || s(x.beta_num) === q || s(x.sheet_row) === q)
   );
   if (!t) return { error: "No encontré ese ticket" };
   const anul = t.anulado === true || (t.orig && typeof t.orig === "object" && (t.orig as Row).anulado === true);
   if (anul) return { error: "Ese ticket está cancelado" };
   const clave = claveTicket(t);
-  const cab = (await todas(ctx, "beta_tickets")).find((c) => s(c.clave) === clave);
-  const link = (await todas(ctx, "beta_cuadre_link")).find((L) => n(L.ticket_id) === n(t.id));
+  const cab = (await filasDe(ctx, "beta_tickets", { filtros: [{ col: "clave", op: "eq", val: clave }], limite: 2 })).find((c) => s(c.clave) === clave)
+    || (await todas(ctx, "beta_tickets")).find((c) => s(c.clave) === clave);
+  const link = (await filasDe(ctx, "beta_cuadre_link", { filtros: [{ col: "ticket_id", op: "eq", val: n(t.id) }], limite: 2 })).find((L) => n(L.ticket_id) === n(t.id))
+    || (await todas(ctx, "beta_cuadre_link")).find((L) => n(L.ticket_id) === n(t.id));
   return { t, cab, link };
 }
 
@@ -240,16 +268,67 @@ async function preview(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
   if (no) return no;
   const fac = facturaNorm(p.factura);
   if (!fac) return { error: "Escribe el número de factura (ej. 3007 o 001-001-000003007)" };
-  const vivo = await todas(ctx, "beta_migo_facturas_vivo");
-  const borradores = await todas(ctx, "beta_migo_borradores");
+  // Con número de factura: no se bajan las tablas enteras de Migo / tickets / vínculos.
+  let vivo: Row[] = [];
+  let borradores: Row[] = [];
+  const padFac = String(seqDe(fac) || "").padStart(9, "0");
+  try {
+    vivo = (await consultar(ctx.db, "beta_migo_facturas_vivo", { filtros: [{ col: "factura", op: "eq", val: fac }], limite: 4 })).rows;
+    if (!vivo.length && seqDe(fac)) {
+      vivo = (await consultar(ctx.db, "beta_migo_facturas_vivo", { filtros: [{ col: "seq", op: "eq", val: seqDe(fac) }], limite: 4 })).rows;
+    }
+    if (!vivo.length && padFac !== "000000000") {
+      vivo = (await consultar(ctx.db, "beta_migo_facturas_vivo", { filtros: [{ op: "palabras", cols: ["factura"], val: [padFac] }], limite: 8 })).rows;
+    }
+  } catch { vivo = await todas(ctx, "beta_migo_facturas_vivo"); }
+  try {
+    borradores = (await consultar(ctx.db, "beta_migo_borradores", { filtros: [{ col: "factura", op: "eq", val: fac }], limite: 4 })).rows;
+    if (!borradores.length && padFac !== "000000000") {
+      borradores = (await consultar(ctx.db, "beta_migo_borradores", { filtros: [{ op: "palabras", cols: ["factura"], val: [padFac] }], limite: 8 })).rows;
+    }
+  } catch { borradores = await todas(ctx, "beta_migo_borradores"); }
   const hit = buscarFactura(vivo, borradores, fac);
   const src = hit.vivo || hit.borrador;
   if (!src) return await noEncontrada(ctx, vivo, fac);
   const cat = await catalogoMap(ctx);
-  const tickets = await todas(ctx, "tickets");
-  const cabs = new Map((await todas(ctx, "beta_tickets")).map((c) => [s(c.clave), c]));
-  const links = await todas(ctx, "beta_cuadre_link");
+  let links: Row[] = [];
+  try {
+    links = (await consultar(ctx.db, "beta_cuadre_link", { filtros: [{ col: "factura", op: "eq", val: fac }], limite: 40 })).rows;
+  } catch { links = (await todas(ctx, "beta_cuadre_link")).filter((L) => facturaNorm(L.factura) === fac); }
+  const idsLink = [...new Set(links.map((L) => n(L.ticket_id)).filter((x) => x > 0))];
+  let tickets: Row[] = [];
+  try {
+    const deFac: { col: string; op: "eq" | "in"; val: string | number | (string | number)[] }[] = [{ col: "fac_7", op: "eq", val: fac }];
+    if (idsLink.length) deFac.push({ col: "id", op: "in", val: idsLink });
+    tickets = (await consultar(ctx.db, "tickets", { filtros: [{ op: "or", de: deFac }] })).rows;
+    if (padFac !== "000000000") {
+      const porFac7 = (await consultar(ctx.db, "tickets", { filtros: [{ op: "palabras", cols: ["fac_7"], val: [padFac] }], limite: 40 })).rows;
+      for (const x of porFac7) if (!tickets.some((y) => n(y.id) === n(x.id))) tickets.push(x);
+    }
+  } catch { tickets = await todas(ctx, "tickets"); }
+  if (!tickets.some((x) => n(x.id) === n(t.id))) tickets = tickets.concat([t]);
+  const clavesTk = [...new Set(tickets.map((x) => claveTicket(x)).filter(Boolean))];
+  let cabRows: Row[] = [];
+  try {
+    cabRows = clavesTk.length ? (await consultar(ctx.db, "beta_tickets", { filtros: [{ col: "clave", op: "in", val: clavesTk }], limite: clavesTk.length + 4 })).rows : [];
+  } catch { cabRows = []; }
+  // Cabeceras cuya factura vive solo en datos.factura (sin link todavía).
+  try {
+    const extra = (await consultar(ctx.db, "beta_tickets", { filtros: [{ col: "datos->>factura", op: "eq", val: fac }], limite: 40 })).rows;
+    for (const c of extra) if (!cabRows.some((x) => s(x.clave) === s(c.clave))) cabRows.push(c);
+    const extraClaves = extra.map((c) => s(c.clave)).filter((k) => k && !tickets.some((x) => claveTicket(x) === k));
+    if (extraClaves.length) {
+      const mas = (await consultar(ctx.db, "tickets", { filtros: [{ col: "so_num", op: "in", val: extraClaves }] })).rows;
+      tickets = tickets.concat(mas);
+    }
+  } catch {
+    // Sin filtro JSON: solo las cabeceras de ESTE ticket y de los ya ligados, nunca la tabla tickets entera.
+    if (cab && !cabRows.some((c) => s(c.clave) === claveTicket(t))) cabRows.push(cab);
+  }
+  if (cab && !cabRows.some((c) => s(c.clave) === claveTicket(t))) cabRows.push(cab);
+  const cabs = new Map(cabRows.map((c) => [s(c.clave), c]));
   const linkById = new Map(links.map((L) => [n(L.ticket_id), L]));
+  if (link && n(link.ticket_id)) linkById.set(n(link.ticket_id), link);
   const totTk = totalTicket(t, cab, cat);
   const fechaTk = fechaTicket(t);
   const fechaFac = s(src.fecha).slice(0, 10);
@@ -426,7 +505,8 @@ async function confirmar(ctx: Ctx, ses: Ses, p: Row): Promise<Row> {
   // DEV-83 (d): la factura elegida sale de las candidatas de los demás tickets «Pre-asociada».
   try { const { quitarDePreAsociadas } = await import("./tk_preasociada_api.ts"); await quitarDePreAsociadas(ctx, actor, fac, clave); } catch { /* opcional */ }
   // Si la factura anterior queda sin tickets, el cuadre reabre el borrador.
-  await cuadreTrasTicket(ctx, actor);
+  // En producción corre en segundo plano (cuadreEnFondo); en tests sigue en línea.
+  await cuadreEnFondo(ctx, actor);
   const detalle = clave + " · " + (anterior || "(sin factura)") + " → " + fac
     + " · " + s(prevw.factura_cliente) + " · $" + totFac.toFixed(2)
     + (n(prevw.suma) && !cerca(totTk, totFac) ? " · suma tickets $" + suma.toFixed(2) : "")
