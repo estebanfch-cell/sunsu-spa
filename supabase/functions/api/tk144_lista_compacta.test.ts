@@ -161,7 +161,7 @@ describe("TK144 alertas de edición y cámara de voucher", () => {
     assert.match(edicion, /export async function avisarEdicionTicket/);
     assert.match(edicion, /edicion_ticket/);
     assert.match(edicion, /#\/m\/tickets\/t\//);
-    assert.match(edicion, /void reevaluarFlags/);
+    assert.match(edicion, /cuadreEnFondo/);
     assert.match(conteo, /avisosVivosAdmin/);
     assert.match(html, /navigator.setAppBadge/);
   });

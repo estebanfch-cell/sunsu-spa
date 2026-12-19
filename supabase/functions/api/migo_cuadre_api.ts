@@ -101,22 +101,73 @@ async function ticketsVentana(ctx: Ctx, v: VentanaTickets): Promise<Row[]> {
   }
 }
 
+/** Compara valores JSON sin importar el orden de claves (Postgres jsonb las devuelve ordenadas). */
+export function deepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a == null || b == null) return a == null && b == null;
+  if (typeof a !== typeof b) return false;
+  if (typeof a !== "object") return false;
+  const aArr = Array.isArray(a);
+  const bArr = Array.isArray(b);
+  if (aArr || bArr) {
+    if (!aArr || !bArr || a.length !== (b as unknown[]).length) return false;
+    for (let i = 0; i < a.length; i++) if (!deepEqual(a[i], (b as unknown[])[i])) return false;
+    return true;
+  }
+  const ao = a as Record<string, unknown>;
+  const bo = b as Record<string, unknown>;
+  const ak = Object.keys(ao);
+  if (ak.length !== Object.keys(bo).length) return false;
+  for (const k of ak) {
+    if (!Object.prototype.hasOwnProperty.call(bo, k)) return false;
+    if (!deepEqual(ao[k], bo[k])) return false;
+  }
+  return true;
+}
+
+function facturasDeLink(row: { factura?: unknown; facturas?: unknown }): string[] {
+  const arr = Array.isArray(row.facturas) ? (row.facturas as unknown[]).map((x) => s(x)).filter(Boolean) : [];
+  if (arr.length) return arr;
+  const una = s(row.factura);
+  return una ? [una] : [];
+}
+
+function linkSinCambio(prev: Row, L: LinkCuadre, facturasNext: string[]): boolean {
+  return s(prev.factura) === s(L.factura)
+    && deepEqual(facturasDeLink(prev), facturasNext)
+    && n(prev.total_factura) === n(L.total_factura)
+    && s(prev.tipo) === s(L.tipo)
+    && s(prev.motivo) === s(L.motivo);
+}
+
 export async function ticketsParaCuadre(ctx: Ctx, ventana?: VentanaTickets): Promise<Row[]> {
-  const tickets = ventana ? await ticketsVentana(ctx, ventana) : (await todas(ctx, "tickets")).filter((t) => !t.borrado_at);
-  const canc = new Set((await todas(ctx, "beta_ticket_cancelados")).filter((c) => c.revertido !== true).map((c) => n(c.ticket_id)));
+  const ticketsP = ventana
+    ? ticketsVentana(ctx, ventana)
+    : todas(ctx, "tickets").then((rows) => rows.filter((t) => !t.borrado_at));
+  const [tickets, cancRows, clientes, registros, facturasVivo, giftCards] = await Promise.all([
+    ticketsP,
+    todas(ctx, "beta_ticket_cancelados"),
+    todas(ctx, "beta_clientes"),
+    todas(ctx, "clientas_registro"),
+    todas(ctx, "beta_migo_facturas_vivo"),
+    todas(ctx, "gift_cards"),
+  ]);
+  const canc = new Set(cancRows.filter((c) => c.revertido !== true).map((c) => n(c.ticket_id)));
   const clavesTk = [...new Set(tickets.map((t) => claveDe(t, leerSerie(t, "so_num"))).filter(Boolean))];
   let cabRows: Row[] = [];
   let lineasAll: Row[] = [];
   if (ventana && clavesTk.length && clavesTk.length <= 400) {
-    try {
-      cabRows = (await consultar(ctx.db, "beta_tickets", { filtros: [{ col: "clave", op: "in", val: clavesTk }], limite: clavesTk.length + 8 })).rows;
-    } catch { cabRows = await todas(ctx, "beta_tickets"); }
-    try {
-      lineasAll = (await consultar(ctx.db, "beta_ticket_lineas", { filtros: [{ col: "ticket_clave", op: "in", val: clavesTk }] })).rows;
-    } catch { lineasAll = await todas(ctx, "beta_ticket_lineas"); }
+    const [cabRes, linRes] = await Promise.all([
+      consultar(ctx.db, "beta_tickets", { filtros: [{ col: "clave", op: "in", val: clavesTk }], limite: clavesTk.length + 8 }).then((r) => r.rows).catch(() => todas(ctx, "beta_tickets")),
+      consultar(ctx.db, "beta_ticket_lineas", { filtros: [{ col: "ticket_clave", op: "in", val: clavesTk }] }).then((r) => r.rows).catch(() => todas(ctx, "beta_ticket_lineas")),
+    ]);
+    cabRows = cabRes;
+    lineasAll = linRes;
   } else {
-    cabRows = await todas(ctx, "beta_tickets");
-    lineasAll = await todas(ctx, "beta_ticket_lineas");
+    [cabRows, lineasAll] = await Promise.all([
+      todas(ctx, "beta_tickets"),
+      todas(ctx, "beta_ticket_lineas"),
+    ]);
   }
   const cabs = new Map(cabRows.map((c) => [s(c.clave), c]));
   const lineasByClave = new Map<string, Row[]>();
@@ -130,19 +181,19 @@ export async function ticketsParaCuadre(ctx: Ctx, ventana?: VentanaTickets): Pro
   // TK210: correos de la ficha de la clienta (por cédula o clave) para el cruce con el correo del RIDE.
   const emailsPor = new Map<string, Set<string>>();
   const addMail = (k: string, e: unknown) => { const m = s(e).trim().toLowerCase(); if (!k || !m.includes("@")) return; const S = emailsPor.get(k) || new Set<string>(); S.add(m); emailsPor.set(k, S); };
-  for (const c of await todas(ctx, "beta_clientes")) {
+  for (const c of clientes) {
     const dc = (c.datos && typeof c.datos === "object" ? c.datos : {}) as Row;
     const ced = normCedula(s(c.cedula) || s(dc.cedula) || (s(c.key).startsWith("c:") ? s(c.key).slice(2) : ""));
     const mail = s(dc.email) || s(c.email);
     addMail(s(c.key), mail); if (ced) addMail("c:" + ced, mail);
   }
-  for (const c of await todas(ctx, "clientas_registro")) { const ced = normCedula(c.cedula); if (ced) addMail("c:" + ced, c.email); }
-  for (const f of await todas(ctx, "beta_migo_facturas_vivo")) { const ced = normCedula(f.cliente_ruc); if (ced) addMail("c:" + ced, f.cliente_email); }
+  for (const c of registros) { const ced = normCedula(c.cedula); if (ced) addMail("c:" + ced, c.email); }
+  for (const f of facturasVivo) { const ced = normCedula(f.cliente_ruc); if (ced) addMail("c:" + ced, f.cliente_email); }
   // DEV-83 (a): la clienta de la gift card del ticket cuenta como «clienta del ticket» (compradora / a quien va dirigida).
   const gcPor = new Map<string, string[]>();
   try {
     const { extraerCodigosGc, leerNotas } = await import("./gift_beta.ts");
-    for (const g of await todas(ctx, "gift_cards")) {
+    for (const g of giftCards) {
       const cod = s(g.codigo).trim();
       if (!cod) continue;
       const nt = leerNotas(g.notas);
@@ -211,7 +262,7 @@ function linkDesdeFila(p0: Row): LinkCuadre {
   };
 }
 
-async function guardarLinks(ctx: Ctx, actor: string, links: LinkCuadre[]): Promise<void> {
+export async function guardarLinks(ctx: Ctx, actor: string, links: LinkCuadre[]): Promise<void> {
   const prev = await todas(ctx, "beta_cuadre_link");
   const packed = new Map<number, LinkCuadre>();
   for (const L of links) {
@@ -234,14 +285,17 @@ async function guardarLinks(ctx: Ctx, actor: string, links: LinkCuadre[]): Promi
   const byId = new Map(prev.map((p0) => [n(p0.ticket_id), p0]));
   const now = ctx.now.toISOString();
   for (const L of packed.values()) {
+    const facturasNext = facturasDeLink(L);
+    const existente = byId.get(L.ticket_id);
+    if (existente && linkSinCambio(existente, L, facturasNext)) continue;
     const row: Row = { ...L, updated_at: now };
     if ((L.facturas || []).length <= 1) delete (row as { facturas?: string[] }).facturas;
     try {
-      if (byId.has(L.ticket_id)) await ctx.db.write(actor, "beta_cuadre_link", "update", { ticket_id: L.ticket_id }, row);
+      if (existente) await ctx.db.write(actor, "beta_cuadre_link", "update", { ticket_id: L.ticket_id }, row);
       else await ctx.db.write(actor, "beta_cuadre_link", "insert", {}, row);
     } catch {
       const { facturas: _f, ...rest } = row as Row & { facturas?: string[] };
-      if (byId.has(L.ticket_id)) await ctx.db.write(actor, "beta_cuadre_link", "update", { ticket_id: L.ticket_id }, rest);
+      if (existente) await ctx.db.write(actor, "beta_cuadre_link", "update", { ticket_id: L.ticket_id }, rest);
       else await ctx.db.write(actor, "beta_cuadre_link", "insert", {}, rest);
     }
   }
@@ -366,7 +420,7 @@ async function syncBorradores(ctx: Ctx, actor: string, facturas: FacturaVivo[], 
 }
 
 
-async function aplicarDatosMigo(ctx: Ctx, actor: string, tickets: Row[], links: LinkCuadre[], facturas: FacturaVivo[]): Promise<number> {
+export async function aplicarDatosMigo(ctx: Ctx, actor: string, tickets: Row[], links: LinkCuadre[], facturas: FacturaVivo[]): Promise<number> {
   const byFac = new Map(facturas.map((f) => [f.factura, f]));
   const vivoPdf = new Map((await todas(ctx, "beta_migo_facturas_vivo")).map((r) => [s(r.factura), s(r.pdf_archivo)]));
   const byId = new Map(tickets.map((t) => [n(t.id), t]));
@@ -402,7 +456,7 @@ async function aplicarDatosMigo(ctx: Ctx, actor: string, tickets: Row[], links: 
     }
     const pdfUrl = s((prev.factura_pdf && typeof prev.factura_pdf === "object" ? (prev.factura_pdf as Row).url : "") || vivoPdf.get(L.factura));
     if (pdfUrl) next.factura_pdf = { url: pdfUrl, factura: L.factura, fuente: "migo" };
-    if (JSON.stringify(prev) === JSON.stringify(next)) continue;
+    if (deepEqual(prev, next)) continue;
     try {
       if (cab) await ctx.db.write(actor, "beta_tickets", "update", { clave }, { datos: next, updated_at: now, actualizado_por: actor });
       else await ctx.db.write(actor, "beta_tickets", "insert", {}, { clave, sheet_row: t.sheet_row ?? null, datos: next, actualizado_por: actor, updated_at: now });

@@ -765,7 +765,14 @@ extend("tk_guardar", "any", async (p, ctx, ses) => {
 /** TK81 (Emilia 18/11): cada cambio de líneas o factura vuelve a evaluar los flags contra las líneas actuales (nunca quedan rancios). */
 async function reflags(ctx: Ctx, ses: Ses, p: Row, out: Row): Promise<Row> {
   if (!out || out.error || !(Array.isArray(p.lineas) || (p.datos && typeof p.datos === "object"))) return out;
-  try { const { reevaluarFlags } = await import("./migo_cuadre_api.ts"); await reevaluarFlags(ctx, actorOf(ses)); } catch { /* el guardado ya quedó; el cuadre de la hora lo recalcula */ }
+  try {
+    const { reevaluarFlags } = await import("./migo_cuadre_api.ts");
+    const { hayFondo, enFondoUnico } = await import("./fondo.ts");
+    const actor = actorOf(ses);
+    // En producción no frena la respuesta; en tests (sin EdgeRuntime) sigue en línea.
+    if (!hayFondo()) await reevaluarFlags(ctx, actor);
+    else void enFondoUnico("flags", () => reevaluarFlags(ctx, actor));
+  } catch { /* el guardado ya quedó; el cuadre de la hora lo recalcula */ }
   return out;
 }
 

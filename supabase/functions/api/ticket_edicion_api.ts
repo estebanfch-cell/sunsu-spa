@@ -564,12 +564,12 @@ export async function aplicarEdicionTicket(ctx: Ctx, ses: Ses, fila: string, pro
     });
     if (uso.error) return { error: "El ticket se actualizó pero el canje no se marcó: " + s(uso.error) };
   }
-  try {
-    const { cuadreTrasTicket, reevaluarFlags } = await import("./migo_cuadre_api.ts");
-    await cuadreTrasTicket(ctx, actor);
-    void reevaluarFlags(ctx, actor).catch(() => { /* no frena la aprobación */ });
-  } catch { /* el ticket ya quedó */ }
+  // El log sale antes del cuadre: si el worker se corta, EDITAR TICKET / APROBAR EDICIÓN ya quedó.
   try { await logAccion(ctx.db, actor, propuestos._directo === true ? "EDITAR TICKET" : "APROBAR EDICIÓN", (s(r.so_num) || fila) + (propuestos._directo === true ? " · edición directa" : " · pedido por " + s(sol?.solicitante)) + " · atendió " + cosm); } catch { /* */ }
+  try {
+    const { cuadreEnFondo } = await import("./migo_cuadre_api.ts");
+    await cuadreEnFondo(ctx, actor);
+  } catch { /* el ticket ya quedó */ }
   return { ok: true, clave: s(r.so_num) || fila, uso, atendido_por: cosm, total: g.total };
 }
 
