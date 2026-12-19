@@ -114,10 +114,12 @@ function mapaOverlays(rows: Row[]): Map<string, Row> {
 export async function overlays(ctx: Ctx): Promise<Map<string, Row>> {
   // Varias filas de la misma clienta (c:…001, c:… o unidas a mano) → una sola: la de la clave principal manda,
   // los datos que le falten salen de las otras, y el código es el más antiguo.
+  try { await cargarAlias(ctx.db); } catch { /* sin alias */ }
   return mapaOverlays(await todas(ctx, "beta_clientes"));
 }
 /** Overlay de UNA clienta: filtra beta_clientes por las claves con las que puede estar guardada. */
 export async function overlayDeClave(ctx: Ctx, key: string, extra?: { ced?: string; nom?: string; codigo?: string }): Promise<Row | undefined> {
+  try { await cargarAlias(ctx.db); } catch { /* sin alias */ }
   const claves = clavesGuardadas(key, extra);
   let rows: Row[] = [];
   try {
@@ -164,6 +166,7 @@ function mismaPersona(ced: string, nom: string, c2: unknown, n2: string): boolea
 }
 
 extend("cl_list", "any", async (_p, ctx, ses) => {
+  try { await cargarAlias(ctx.db); } catch { /* sin alias */ }
   const admin = esAdmin(ses.rol);
   const matriz = await matrizSes(ctx);
   const veTel = verPrivados(ses, matriz, "telefono");
@@ -467,6 +470,7 @@ export async function propagarDesdeTicket(ctx: Ctx, ses: Ses, key: string, datos
 }
 export async function guardarCliente(ctx: Ctx, ses: Ses, key0: string, cambios: Row, via: string): Promise<Row> {
   if (!(await hay(ctx))) return { error: FALTA };
+  try { await cargarAlias(ctx.db); } catch { /* sin alias */ }
   const key = canonDeClave(key0);
   const permitidos = new Set(CAMPOS_CLIENTE.map(([k]) => k));
   const limpio: Row = {};
@@ -496,6 +500,7 @@ export async function guardarCliente(ctx: Ctx, ses: Ses, key0: string, cambios: 
   return { ok: true, key, cambios: Object.keys(cambio) };
 }
 async function borrarCliente(ctx: Ctx, ses: Ses, key0: string, motivo: string, via: string): Promise<Row> {
+  try { await cargarAlias(ctx.db); } catch { /* sin alias */ }
   const key = canonDeClave(key0);
   if (!(await hay(ctx))) return { error: FALTA };
   if (!s(motivo).trim()) return { error: "El motivo es obligatorio" };
@@ -523,6 +528,7 @@ extend("cl_borrar", "any", async (p, ctx, ses) => {
 });
 extend("cl_restaurar", "any", async (p, ctx, ses) => {
   if (!esAdmin(ses.rol)) return { error: "Solo administradores" };
+  try { await cargarAlias(ctx.db); } catch { /* sin alias */ }
   const key = canonDeClave(s(p.key)), ov = (await overlays(ctx)).get(key);
   if (!ov?.borrado) return { error: "La clienta no está eliminada" };
   const historial = [...((ov.historial || []) as Row[]), { fecha: ctx.now.toISOString(), por: ses.name, accion: "restaurada" }];
@@ -630,6 +636,7 @@ export function puntajeClienta(r: Row, q: string, conTel = true): number {
   return pts;
 }
 extend("cl_buscar", "any", async (p, ctx, ses) => {
+  try { await cargarAlias(ctx.db); } catch { /* sin alias */ }
   const q = s(p.q).trim();
   if (q.length < 2) return { ok: true, items: [] };
   const matriz = await matrizSes(ctx);

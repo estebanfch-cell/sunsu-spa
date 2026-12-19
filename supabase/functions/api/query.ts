@@ -107,6 +107,13 @@ export async function consultar(db: Db, table: string, q: Consulta): Promise<Res
   return consultarEnJs(await db.all(table), q);
 }
 
+/** Una fila por igualdad (token, id, uid). En PostgREST es un lookup indexado; en memoria filtra igual. */
+export async function unaFila(db: Db, table: string, col: string, val: string | number): Promise<Row | undefined> {
+  const r = await consultar(db, table, { filtros: [{ col, op: "eq", val }], limite: 1 });
+  const want = String(val);
+  return r.rows.find((row) => String(row[col] ?? "") === want) || r.rows[0];
+}
+
 /** Formas en que la misma cédula aparece en las tablas del sheet (1712…, 1712….0, 0912…). */
 export function cedVariantes(ceds: unknown[]): string[] {
   const out = new Set<string>();

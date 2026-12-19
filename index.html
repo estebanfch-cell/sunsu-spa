@@ -2645,6 +2645,7 @@ async function api(accion, body = {}) {
   return r;
 }
 const dashApiInflight = new Map();
+const lecturasInflight = new Map();
 function dashCopiaDeOtroDia(accion, body, d, tCache) {
   if (!d || typeof d !== "object") return false;
   const hoy = typeof ymdEc === "function" ? ymdEc() : "";
@@ -2666,6 +2667,16 @@ function dashCopiaDeOtroDia(accion, body, d, tCache) {
   return false;
 }
 async function apiRed(accion, body = {}) {
+  // Lecturas idénticas en vuelo (abrir/foco/doble tap) comparten UN viaje. Las escrituras no se agrupan.
+  if (typeof sunsuEsLectura === "function" && sunsuEsLectura(accion)) {
+    const copia = Object.assign({}, body || {});
+    delete copia._reintento;
+    const k = accion + "|" + JSON.stringify(copia);
+    if (lecturasInflight.has(k)) return lecturasInflight.get(k);
+    const pend = apiRedSinDedupe(accion, body).finally(() => { if (lecturasInflight.get(k) === pend) lecturasInflight.delete(k); });
+    lecturasInflight.set(k, pend);
+    return pend;
+  }
   if (accion === "getDashboard" || accion === "getDashboardHoy") {
     const k = accion + "|" + JSON.stringify(body || {});
     if (dashApiInflight.has(k)) return dashApiInflight.get(k);
@@ -2737,7 +2748,7 @@ async function apiRedSinDedupe(accion, body = {}) {
       else if (!data.error) data.error = MSG_DATOS;
     }
   }
-  // DEV-103: una lectura con 5xx, corte de red o error transitorio (522/HTML) se reintenta sola, hasta 3 veces.
+  // Una lectura con 5xx, corte de red o error transitorio (522/HTML) se reintenta UNA vez, con espera.
   // Las escrituras nunca se reintentan aquí.
   if (sunsuDebeReintentar(res ? res.status : 0, data, accion, body)) return reintentarLectura(accion, body);
   try {
@@ -3941,8 +3952,8 @@ function sunsuErrorHtml(data) {
 }
 function sunsuDebeReintentar(status, data, accion, body) {
   if (body && body._sinReintento) return false;
-  // Tope 2 reintentos (3 viajes): un 503 momentáneo no puede multiplicar el tráfico ×4.
-  if ((Number(body && body._reintento) || 0) >= 2) return false;
+  // Tope 1 reintento (2 viajes): un 503/546 no puede multiplicar el tráfico.
+  if ((Number(body && body._reintento) || 0) >= 1) return false;
   var esEscritura = (typeof STOCK_MUEVE !== "undefined" && STOCK_MUEVE.has(String(accion))) || (!sunsuEsLectura(accion) && API_ESCRIBE.test(String(accion)));
   if (esEscritura || !sunsuEsLectura(accion)) return false;
   if (status >= 500) return true;
@@ -3953,8 +3964,7 @@ function sunsuDebeReintentar(status, data, accion, body) {
 }
 function reintentarLectura(accion, body) {
   var intento = Number(body && body._reintento) || 0;
-  var base = [700, 1800][intento] || 1800;
-  var espera = Math.round(base * (0.55 + Math.random() * 0.9));
+  var espera = 1500 + Math.round(Math.random() * 1000);
   return new Promise(function (r) { setTimeout(r, espera); }).then(function () {
     return apiRed(accion, Object.assign({}, body, { _reintento: intento + 1 }));
   });
@@ -10195,7 +10205,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-19-CLLIST"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-19-NOPRE"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -10390,7 +10400,7 @@ function mostrarNuevaVersion() { if (window.SunsuUpdate) window.SunsuUpdate.pint
 function revisarVersionServidor() { if (window.SunsuUpdate) window.SunsuUpdate.revisarVersionServidor(); }
 window.SunsuUpdate.init();
 </script>
-<script src="mc-datos.js?v=20261219cllist"></script>
+<script src="mc-datos.js?v=20261219nopre"></script>
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261204etq"></script>
 <script src="descuento_justif.js?v=20261211dev89"></script>

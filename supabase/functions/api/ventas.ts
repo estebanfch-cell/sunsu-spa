@@ -983,6 +983,7 @@ export async function registrosLigeros(db: Db): Promise<Row[]> {
   try { return (await consultar(db, "clientas_registro", { cols: REG_LIGERO })).rows; } catch { return await db.all("clientas_registro").catch(() => [] as Row[]); }
 }
 export async function clientesResumen(db: Db, ses: SesLite, admin: boolean, verTodos = admin): Promise<Row> {
+  try { await cargarAlias(db); } catch { /* sin alias: claves por cédula/nombre */ }
   let [rows, regs] = await Promise.all([ticketsLigeros(db), registrosLigeros(db)]);
   if (!verTodos) rows = rows.filter((r) => esPropio(s(r.atendido_por), ses));
   const map = new Map<string, GrupoCliente>();

@@ -149,7 +149,7 @@ describe("backend: 522 / 5xx / HTML de Supabase", () => {
 function helpersFront() {
   const html = file("index.html");
   const i = html.indexOf('const MSG_DATOS = "El servidor de datos no responde');
-  const j = html.indexOf("window.sunsuMsgError = sunsuMsgError");
+  const j = html.indexOf("function sunsuHayCopiaPintada");
   assert.ok(i > 0 && j > i);
   const src = html.slice(i, j);
   const prelude = `
@@ -194,6 +194,7 @@ describe("frontend: no mostrar HTML y reintentar lecturas", () => {
     assert.equal(H.sunsuDebeReintentar(522, { error: HTML522 }, "cl_get", body), true);
     assert.equal(H.sunsuDebeReintentar(200, { error: "No se encontró" }, "cl_get", body), false);
     assert.equal(H.sunsuDebeReintentar(503, { error: MSG_DATOS, transitorio: true }, "cl_guardar", body), false);
+    assert.equal(H.sunsuDebeReintentar(503, { transitorio: true }, "cl_get", { _reintento: 1 }), false);
     assert.equal(H.sunsuDebeReintentar(503, { transitorio: true }, "cl_get", { _reintento: 3 }), false);
     assert.equal(H.sunsuDebeReintentar(503, { transitorio: true }, "cl_get", { _sinReintento: true }), false);
     assert.match(file("index.html"), /red: true, transitorio: true/);

@@ -10,6 +10,7 @@
 import type { Db } from "./db.ts";
 import type { Row } from "./domain.ts";
 import { DEFAULT_MATRIZ, MODULOS, acceso, esAdmin, esSuperAdmin, lecturaEnVista, matrizDe, moduloDeAccion, normalizarRol, type Acceso } from "./permisos.ts";
+import { unaFila } from "./query.ts";
 
 export type Nivel = 0 | 1 | 2 | 3;
 export type Override = { uid: string; perfil?: string; niveles: Record<string, number>; alcance: Record<string, string>; flags: Record<string, boolean>; personas?: string[]; crud?: Record<string, string> };
@@ -155,10 +156,10 @@ export function vacio(o: Override | null): boolean {
 
 export async function cargarOverride(db: Db, uid: string): Promise<Override | null> {
   if (!uid) return null;
-  let rows: Row[] = [];
-  try { rows = await db.all("app_usuario_permisos"); } catch { return null; }
-  const r = rows.find((x) => String(x.uid) === uid);
-  const o = r ? limpiarOverride(r) : null;
+  let r: Row | undefined;
+  try { r = await unaFila(db, "app_usuario_permisos", "uid", uid); } catch { return null; }
+  if (!r || String(r.uid) !== uid) return null;
+  const o = limpiarOverride(r);
   return vacio(o) ? null : o;
 }
 

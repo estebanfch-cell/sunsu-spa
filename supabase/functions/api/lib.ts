@@ -2,7 +2,7 @@ import { cacheProcesoActiva, expMsDe, guardarSesionResuelta, leerSesionResuelta,
 import { enPrueba, type Db } from "./db.ts";
 import { ecuadorParts, siguienteBetaNum, siguienteTestTicket, s, type Row } from "./domain.ts";
 import { normalizarRol, puedePriv, type PrivFlag } from "./permisos.ts";
-import { consultar } from "./query.ts";
+import { consultar, unaFila } from "./query.ts";
 
 export interface Ses {
   uid: string;
@@ -66,27 +66,39 @@ export async function loadSes(ctx: Ctx, token: unknown): Promise<Ses | null> {
   return loadSesDesdeDb(ctx, tk);
 }
 
+async function usuarioAppPorId(db: Db, uid: string): Promise<Row | undefined> {
+  let a: Row | undefined;
+  try { a = await unaFila(db, "app_usuarios", "id", uid); } catch { a = undefined; }
+  if (!a) {
+    try { a = await unaFila(db, "app_usuarios", "usuario", uid); } catch { a = undefined; }
+  }
+  if (!a) return undefined;
+  if (String(a.id ?? a.usuario) !== uid && String(a.id ?? "") !== uid && String(a.usuario ?? "") !== uid) return undefined;
+  return { id: a.id ?? a.usuario, nombre: a.nombre ?? a.name ?? a.usuario, short: a.short ?? a.nombre ?? a.name, rol: a.rol ?? a.role, color: a.color, bloqueado: a.bloqueado };
+}
+
 async function loadSesDesdeDb(ctx: Ctx, tk: string): Promise<Ses | null> {
-  const rows = await ctx.db.all("sesiones");
-  const ses = rows.find((r) => r.token === tk);
+  let ses: Row | undefined;
+  try {
+    const rows = (await consultar(ctx.db, "sesiones", { filtros: [{ col: "token", op: "eq", val: tk }], limite: 1 })).rows;
+    ses = rows.find((r) => String(r.token ?? "") === tk);
+  } catch { ses = undefined; }
   if (!ses) return null;
   // exp / expires_at se validan SIEMPRE, también si la fila salió de la caché de la tabla.
   const expMs = expMsDe(ses);
   if (!sesionVigente(ses, ctx.now.getTime())) return null;
-  const app = await ctx.db.all("app_usuarios");
-  const a = app.find((x) => String(x.id ?? x.usuario) === String(ses.uid));
-  let u: Row | undefined = a
-    ? { id: a.id ?? a.usuario, nombre: a.nombre ?? a.name ?? a.usuario, short: a.short ?? a.nombre ?? a.name, rol: a.rol ?? a.role, color: a.color, bloqueado: a.bloqueado }
-    : undefined;
+  let u: Row | undefined = await usuarioAppPorId(ctx.db, String(ses.uid));
   if (!u) {
-    const users = await ctx.db.all("usuarios");
-    u = users.find((x) => x.id === ses.uid);
+    try {
+      const row = await unaFila(ctx.db, "usuarios", "id", String(ses.uid));
+      if (row && String(row.id) === String(ses.uid)) u = row;
+    } catch { u = undefined; }
   }
   if (!u || u.bloqueado === true) return null;
   let rol = normalizarRol(String(u.rol || ses.rol));
   if (String(u.rol) === "staff") {
-    const marks = await ctx.db.all("cosmetologas");
-    const m = marks.find((x) => x.id === u.id);
+    let m: Row | undefined;
+    try { m = await unaFila(ctx.db, "cosmetologas", "id", String(u.id)); } catch { m = undefined; }
     rol = m && m.es_cosmetologa === true ? "cosmetologa" : "asistente_cosmetologia";
   }
   let vigente = expMs;
@@ -110,21 +122,19 @@ async function loadSesDesdeDb(ctx: Ctx, tk: string): Promise<Ses | null> {
 export async function loadUsuario(ctx: Ctx, uid: unknown): Promise<Ses | null> {
   const id = s(uid);
   if (!id) return null;
-  const app = await ctx.db.all("app_usuarios");
-  const a = app.find((x) => String(x.id ?? x.usuario) === id);
-  let u: Row | undefined = a
-    ? { id: a.id ?? a.usuario, nombre: a.nombre ?? a.name ?? a.usuario, short: a.short ?? a.nombre ?? a.name, rol: a.rol ?? a.role, color: a.color, bloqueado: a.bloqueado }
-    : undefined;
+  let u: Row | undefined = await usuarioAppPorId(ctx.db, id);
   if (!u) {
-    const users = await ctx.db.all("usuarios");
-    u = users.find((x) => String(x.id) === id);
+    try {
+      const row = await unaFila(ctx.db, "usuarios", "id", id);
+      if (row && String(row.id) === id) u = row;
+    } catch { u = undefined; }
   }
   if (!u) return null;
   if (u.bloqueado === true) return { uid: String(u.id), rol: "", name: "", short: "", color: "", token: "", bloqueado: true };
   let rol = normalizarRol(String(u.rol || ""));
   if (String(u.rol) === "staff") {
-    const marks = await ctx.db.all("cosmetologas");
-    const m = marks.find((x) => x.id === u!.id);
+    let m: Row | undefined;
+    try { m = await unaFila(ctx.db, "cosmetologas", "id", String(u.id)); } catch { m = undefined; }
     rol = m && m.es_cosmetologa === true ? "cosmetologa" : "asistente_cosmetologia";
   }
   return {
