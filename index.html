@@ -2833,6 +2833,14 @@ function htmlEsqueleto() {
   // DEV-99: nunca más bloques grises de carga; el almacén local pinta la pantalla al instante.
   return `<div class="sk-vacio" aria-hidden="true"></div>`;
 }
+function htmlPermisosCascaron() {
+  return `<div class="perm-page">
+    <p class="perm-pedir"><button class="btn" type="button" id="perm-pedir">Solicitar permiso o vacaciones</button></p>
+    <h2>Solicitudes</h2>
+    <div class="perm-lista"><p class="note">Permisos y vacaciones</p></div>
+    <p><button class="btn small" type="button" data-sunsu-reintentar>Reintentar</button></p>
+  </div>`;
+}
 
 function applySession(data) {
   state.user = data.user || null;
@@ -3888,18 +3896,37 @@ function reintentarLectura(accion, body) {
     return apiRed(accion, Object.assign({}, body, { _reintento: intento + 1 }));
   });
 }
+function sunsuHayCopiaPintada() {
+  var host = document.getElementById("main") || document.getElementById("content");
+  if (!host) return false;
+  if (host.querySelector(".dsh-wrap .dsh-v, .dsh-wrap .dsh-kpi, .dsh-card")) return true;
+  if (host.querySelector(".perm-page .perm-saldo, .perm-page .perm-item")) return true;
+  if (host.querySelector(".sk, .sk-vacio, .sk-kpi, .sk-line")) return false;
+  var txt = String(host.textContent || "").replace(/\s+/g, " ").trim();
+  return txt.length > 48;
+}
+window.sunsuHayCopiaPintada = sunsuHayCopiaPintada;
 function sunsuPintarAvisoRed() {
   var msg = window.__sunsuAvisoRed;
-  if (!msg) return;
   var host = document.getElementById("main");
   if (!host) return;
   var prev = document.getElementById("sunsu-aviso-cache");
-  if (prev) { prev.textContent = msg; if (prev.parentNode !== host) host.insertBefore(prev, host.firstChild); return; }
+  if (!msg) {
+    if (prev && prev.parentNode) prev.parentNode.removeChild(prev);
+    return;
+  }
+  var cacheMsg = "Mostrando la última copia guardada. El servidor de datos no responde.";
+  if (msg === cacheMsg && !sunsuHayCopiaPintada()) {
+    msg = "El servidor de datos no responde. Inténtalo de nuevo.";
+    window.__sunsuAvisoRed = msg;
+  }
+  var html = msg + (sunsuHayCopiaPintada() ? "" : ' <button class="btn small" type="button" data-sunsu-reintentar>Reintentar</button>');
+  if (prev) { prev.innerHTML = html; if (prev.parentNode !== host) host.insertBefore(prev, host.firstChild); return; }
   var p = document.createElement("p");
   p.id = "sunsu-aviso-cache";
   p.className = "note";
   p.setAttribute("role", "status");
-  p.textContent = msg;
+  p.innerHTML = html;
   host.insertBefore(p, host.firstChild);
 }
 window.sunsuMsgError = sunsuMsgError;
@@ -4436,6 +4463,8 @@ async function draw() {
     pintado = banner() + rcHit;
     main.innerHTML = pintado;
     main.classList.add("rc-stale");
+  } else if (route.kind === "mod" && route.mod === "personal" && route.sub === "permisos") {
+    main.innerHTML = banner() + htmlPermisosCascaron();
   } else {
     main.innerHTML = banner() + htmlEsqueleto();
   }
@@ -6722,18 +6751,26 @@ function sheetRol(fecha) {
   const m = Number(parts.find((p) => p.type === "month").value);
   return meses[m - 1] + "_" + y;
 }
-async function htmlSelectorPersona(opts) {
-  if (!state.admin) return "";
-  const data = await api("personal_personas");
-  const personas = data.personas || [];
+function htmlSelectorPersonaDe(data, opts) {
+  const personas = (data && data.personas) || [];
   if (!(opts && opts.todas) && !state.persona && state.user) state.persona = state.user.name || "";
-  // DEV-31b: la administradora no es empleada; si su nombre no está en la lista, arranca con la primera empleada.
   if (!(opts && opts.todas) && personas.length && !personas.some((p) => p.nombre === state.persona)) state.persona = personas[0].nombre;
   const hit = personas.find((p) => p.nombre === state.persona);
   if (hit) state.personaCedula = hit.cedula || "";
   const todas = opts && opts.todas ? `<option value=""${!state.persona ? " selected" : ""}>Todas</option>` : "";
   const items = personas.map((p) => `<option value="${esc(p.nombre)}" data-cedula="${esc(p.cedula || "")}"${p.nombre === state.persona ? " selected" : ""}>${esc(p.nombre)}</option>`).join("");
   return `<div class="field"><label for="persona-sel">Persona</label><select id="persona-sel">${todas}${items}</select></div>`;
+}
+async function htmlSelectorPersona(opts) {
+  if (!state.admin) return "";
+  const cached = typeof swrDato === "function" ? swrDato("personal_personas", {}) : null;
+  if (cached && Array.isArray(cached.personas)) {
+    api("personal_personas").then((d) => { if (d && !d.error && typeof sunsuSwrSet === "function") sunsuSwrSet("personal_personas", {}, d); }).catch(() => {});
+    return htmlSelectorPersonaDe(cached, opts);
+  }
+  const data = await api("personal_personas");
+  if (data && !data.error && typeof sunsuSwrSet === "function") sunsuSwrSet("personal_personas", {}, data);
+  return htmlSelectorPersonaDe(data, opts);
 }
 const DIAS_HOR = [["Monday", "Lunes"], ["Tuesday", "Martes"], ["Wednesday", "Miércoles"], ["Thursday", "Jueves"], ["Friday", "Viernes"], ["Saturday", "Sábado"], ["Sunday", "Domingo"]];
 function etiquetaArreglo(a) {
@@ -7272,11 +7309,8 @@ function mostrarRolOficial(pack) {
   box.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
-async function renderPersonalPermisos() {
-  const sel = await htmlSelectorPersona();
+function htmlPersonalPermisos(hoy, sel) {
   const nombre = state.admin && state.persona ? state.persona : "";
-  const hoy = await api("asis_hoy", nombre ? { nombre } : {});
-  if (hoy.error) return fail(hoy);
   const yo = nombre || (state.user && state.user.name) || "";
   const ix = window.SunsuInline;
   const permisos = (hoy.permisos || []).map((p) => {
@@ -7325,6 +7359,45 @@ async function renderPersonalPermisos() {
     <div id="perm-nuevo">${ix && ix.edita() ? ix.mas("permisos") : ""}</div>
     <div class="perm-lista">${permisos || `<p class="note">Todavía no has pedido un permiso o vacaciones.</p>`}</div>
     <p class="note">Un permiso aprobado entra en tu calendario. Las vacaciones son 15 días por año (Código del Trabajo) y se habilitan al cumplir un año. La solicitud llega a administración para aprobarla o rechazarla.</p></div>`;
+}
+function bodyAsisPermisos() {
+  const nombre = state.admin && state.persona ? state.persona : "";
+  return nombre ? { nombre, soloPermisos: 1 } : { soloPermisos: 1 };
+}
+function refrescarPermisosFondo(body) {
+  if (window._permRefresh) return window._permRefresh;
+  window._permRefresh = Promise.all([
+    htmlSelectorPersona(),
+    api("asis_hoy", body),
+  ]).then((pack) => {
+    const hoy = pack[1];
+    if (hoy && !hoy.error && typeof sunsuSwrSet === "function") sunsuSwrSet("asis_hoy", body, hoy);
+    window._permSkipRefresh = true;
+    const h = location.hash || "";
+    if (/personal\/permisos/.test(h) && !hayEdicionAbierta()) void draw();
+  }).catch(() => {}).finally(() => { window._permRefresh = null; });
+  return window._permRefresh;
+}
+async function renderPersonalPermisos() {
+  const body = bodyAsisPermisos();
+  const cachedHoy = typeof swrDato === "function" ? (swrDato("asis_hoy", body) || swrDato("asis_hoy", state.admin && state.persona ? { nombre: state.persona } : {})) : null;
+  const cachedSel = state.admin && typeof swrDato === "function" ? swrDato("personal_personas", {}) : { personas: [] };
+  if (cachedHoy && !cachedHoy.error && (!state.admin || (cachedSel && cachedSel.personas))) {
+    if (window._permSkipRefresh) window._permSkipRefresh = false;
+    else void refrescarPermisosFondo(body);
+    const sel = state.admin ? htmlSelectorPersonaDe(cachedSel || { personas: [] }) : "";
+    return htmlPersonalPermisos(cachedHoy, sel);
+  }
+  const selP = htmlSelectorPersona();
+  const hoyP = api("asis_hoy", body);
+  const sel = await selP;
+  let hoy;
+  try { hoy = await hoyP; } catch (e) { hoy = { error: "No hay conexión. Inténtalo de nuevo.", red: true, transitorio: true }; }
+  if (!hoy || hoy.error) {
+    return htmlPermisosCascaron() + fail(hoy || { error: "No se pudieron cargar los permisos.", red: true, transitorio: true });
+  }
+  if (typeof sunsuSwrSet === "function") sunsuSwrSet("asis_hoy", body, hoy);
+  return htmlPersonalPermisos(hoy, sel);
 }
 async function renderPersonalMultas() {
   const sel = await htmlSelectorPersona();
@@ -9999,7 +10072,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-19-PAQ10PERF"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-19-FIX546"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -10194,11 +10267,11 @@ function mostrarNuevaVersion() { if (window.SunsuUpdate) window.SunsuUpdate.pint
 function revisarVersionServidor() { if (window.SunsuUpdate) window.SunsuUpdate.revisarVersionServidor(); }
 window.SunsuUpdate.init();
 </script>
-<script src="mc-datos.js?v=20261219perf"></script>
+<script src="mc-datos.js?v=20261219fix546"></script>
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261204etq"></script>
 <script src="descuento_justif.js?v=20261211dev89"></script>
-<script src="beta-screens.js?v=20261219perf"></script>
+<script src="beta-screens.js?v=20261219fix546"></script>
 <script src="mc-rol.js?v=20261212dev101l"></script>
 <script src="beta-inline.js?v=20261212dev101l"></script>
 <script src="mc-productos.js?v=20261207bod1"></script>

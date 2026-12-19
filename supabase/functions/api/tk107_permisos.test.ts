@@ -33,7 +33,7 @@ describe("TK107 Permisos y vacaciones es un módulo propio", () => {
   });
 
   it("el módulo muestra días disponibles, botón para solicitar y la lista con estado", () => {
-    const fn = html.split("async function renderPersonalPermisos")[1].split("async function renderPersonalMultas")[0];
+    const fn = html.split("function htmlPersonalPermisos")[1].split("async function renderPersonalMultas")[0];
     assert.match(fn, /días disponibles/);
     assert.match(fn, /id="perm-pedir"/);
     assert.match(fn, /Solicitar permiso o vacaciones/);

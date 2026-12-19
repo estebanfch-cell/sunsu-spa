@@ -8676,19 +8676,51 @@ function _dashWire(c){
   });
 }
 var _dashGen=0;
+function _dashCuenta(){
+  try{ return typeof window.sunsuCuentaCache==='function' ? String(window.sunsuCuentaCache()||'') : ''; }catch(e){ return ''; }
+}
+function _dashBody(st){
+  var per=String(st.periodo||'hoy');
+  if(per==='rango') return {periodo:'rango', desde:String(st.desde||''), hasta:String(st.hasta||'')};
+  return {periodo:per};
+}
 function _dashCacheKey(st){
-  return 'sunsu.dash.getDashboard.'+String(st.periodo||'hoy')+':'+String(st.desde||'')+':'+String(st.hasta||'');
+  var per=String(st.periodo||'hoy');
+  var cu=_dashCuenta();
+  if(per==='rango') return 'sunsu.dash.getDashboard.'+cu+'.'+per+':'+String(st.desde||'')+':'+String(st.hasta||'');
+  return 'sunsu.dash.getDashboard.'+cu+'.'+per;
 }
 function _dashCacheGet(st){
   try{
     var j=JSON.parse(localStorage.getItem(_dashCacheKey(st))||'');
     if(j&&j.d&&typeof j.d==='object'&&!j.d.error) return j.d;
   }catch(e){}
+  try{
+    var oldK='sunsu.dash.getDashboard.'+String(st.periodo||'hoy')+':'+String(st.desde||'')+':'+String(st.hasta||'');
+    var j2=JSON.parse(localStorage.getItem(oldK)||'');
+    if(j2&&j2.d&&typeof j2.d==='object'&&!j2.d.error) return j2.d;
+  }catch(eOld){}
+  try{
+    if(typeof window.sunsuSwrGet==='function'){
+      var hit=window.sunsuSwrGet('getDashboard', _dashBody(st));
+      if(hit&&hit.d&&typeof hit.d==='object'&&!hit.d.error) return hit.d;
+    }
+  }catch(e2){}
+  try{
+    var D=window.SunsuDatos, cu=_dashCuenta();
+    if(D&&D._mem&&D._clave&&cu){
+      var k=D._clave(cu,'getDashboard',_dashBody(st));
+      var e=D._mem.get(k);
+      if(e&&e.d&&typeof e.d==='object'&&!e.d.error) return e.d;
+    }
+  }catch(e3){}
   return null;
 }
 function _dashCacheSet(st,d){
   if(!d||d.error) return;
   try{ localStorage.setItem(_dashCacheKey(st), JSON.stringify({t:Date.now(),d:d})); }catch(e){}
+  try{ if(typeof window.sunsuSwrSet==='function') window.sunsuSwrSet('getDashboard', _dashBody(st), d); }catch(e2){}
+  try{ if(window.SunsuDatos&&window.SunsuDatos.poner) window.SunsuDatos.poner('getDashboard', _dashBody(st), d); }catch(e3){}
 }
 function _dashSkeleton(){
   return '<div class="dsh-wrap"><div class="sk" aria-hidden="true"><div class="sk-line w"></div><div class="sk-kpis"><div class="sk-kpi"></div><div class="sk-kpi"></div><div class="sk-kpi"></div></div><div class="sk-card"></div><div class="sk-card"></div><div class="sk-card"></div></div></div>';
@@ -8699,6 +8731,7 @@ function renderInicio(c){
   var cached=_dashCacheGet(st);
   if(cached){ _pintaDashboard(c, cached, st); }
   else { c.innerHTML=_dashSkeleton(); }
+  try{ if(typeof window.sunsuPintarAvisoRed==='function') window.sunsuPintarAvisoRed(); }catch(eA){}
   var gen=++_dashGen;
   var q='&periodo='+encodeURIComponent(st.periodo)+(st.periodo==='rango'?'&desde='+encodeURIComponent(st.desde)+'&hasta='+encodeURIComponent(st.hasta):'');
   fetch(APPS_SCRIPT_URL+'?action=getDashboard&token='+encodeURIComponent(window._token||'')+q+'&_t='+Date.now())
@@ -8708,15 +8741,18 @@ function renderInicio(c){
     // Backend todavía sin `getDashboard`: se queda el dashboard anterior.
     if(d&&d.error&&/no implementada/i.test(String(d.error))){ renderInicioLegacy(c); return; }
     if(!d||d.error){
-      if(!cached) c.innerHTML='<div style="padding:20px;color:#B86B6B;font-weight:700">'+_dE((d&&d.error)||'Error')+'</div>';
+      if(!cached) c.innerHTML='<div style="padding:20px;color:#B86B6B;font-weight:700">'+_dE((d&&d.error)||'Error')+' <button type="button" class="btn small" data-sunsu-reintentar>Reintentar</button></div>';
+      try{ if(typeof window.sunsuPintarAvisoRed==='function') window.sunsuPintarAvisoRed(); }catch(eB){}
       return;
     }
     _dashCacheSet(st,d);
     _pintaDashboard(c,d,st);
+    try{ window.__sunsuAvisoRed=''; var n=document.getElementById('sunsu-aviso-cache'); if(n&&n.parentNode) n.parentNode.removeChild(n); }catch(eC){}
   })
   .catch(function(){
     if(gen!==_dashGen) return;
-    if(!cached) c.innerHTML='<div style="padding:20px;color:#B86B6B;font-weight:700">Sin conexión — desliza para recargar</div>';
+    if(!cached) c.innerHTML='<div style="padding:20px;color:#B86B6B;font-weight:700">Sin conexión — desliza para recargar <button type="button" class="btn small" data-sunsu-reintentar>Reintentar</button></div>';
+    try{ if(typeof window.sunsuPintarAvisoRed==='function') window.sunsuPintarAvisoRed(); }catch(eD){}
   });
 }
 function _pintaDashboard(c,d,st){

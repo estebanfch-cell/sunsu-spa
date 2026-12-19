@@ -27,6 +27,7 @@ describe("DEV-100 salidas automáticas", () => {
     const hoy = a.slice(a.indexOf('extend("asis_hoy"'), a.indexOf('extend("asis_periodo"'));
     assert.doesNotMatch(hoy, /ctx\.db\.all\("asistencia_marcajes"\)/);
     assert.doesNotMatch(hoy, /ctx\.db\.all\("asistencia_auditoria"\)\)\s*\.filter/);
+    assert.doesNotMatch(hoy, /limite: 1500/);
     assert.match(hoy, /marcajesDesde\(ctx, fecha\)/);
   });
 });

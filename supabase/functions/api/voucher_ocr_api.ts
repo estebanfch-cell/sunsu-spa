@@ -391,21 +391,50 @@ extend("voucher_alertas", "any", async (_p, ctx, ses) => {
     if (cabs.length) {
       const anulados = new Set<string>();
       // Una sola consulta por lote de claves (antes ticketPorClave × N = 41–44 viajes).
+      // tickets.anulado NO es columna: vive en orig.anulado. Pedirla dispara PostgREST 400 (42703).
+      const colsTk = ["id", "so_num", "beta_num", "orig", "borrado_at"];
       const claves = [...new Set(cabs.map((c) => s(c.clave)).filter(Boolean))];
-      let filas: Row[] = [];
-      try {
-        filas = claves.length ? (await consultar(ctx.db, "tickets", { cols: ["id", "so_num", "beta_num", "orig", "borrado_at", "anulado"], filtros: [{ col: "so_num", op: "in", val: claves }], limite: claves.length + 8 })).rows : [];
-      } catch { filas = []; }
-      const porClave = new Map(filas.map((r) => [s(r.so_num), r]));
+      const porClave = new Map<string, Row>();
+      const LOTE = 40;
+      const meter = (r: Row) => {
+        const so = s(r.so_num), beta = s(r.beta_num);
+        if (so) porClave.set(so, r);
+        if (beta) porClave.set(beta, r);
+      };
+      for (let i = 0; i < claves.length; i += LOTE) {
+        const lote = claves.slice(i, i + LOTE);
+        try {
+          const filas = (await consultar(ctx.db, "tickets", { cols: colsTk, filtros: [{ col: "so_num", op: "in", val: lote }], limite: lote.length + 8 })).rows;
+          filas.forEach(meter);
+        } catch (e) {
+          console.error("voucher_alertas tickets so_num", e instanceof Error ? e.message : e);
+        }
+        const faltan = lote.filter((k) => !porClave.has(k));
+        if (faltan.length) {
+          try {
+            const filasB = (await consultar(ctx.db, "tickets", { cols: colsTk, filtros: [{ col: "beta_num", op: "in", val: faltan }], limite: faltan.length + 8 })).rows;
+            filasB.forEach(meter);
+          } catch (e) {
+            console.error("voucher_alertas tickets beta_num", e instanceof Error ? e.message : e);
+          }
+        }
+      }
+      const perdidas = claves.filter((k) => !porClave.has(k));
+      // Fallback acotado: nunca un bucle serial ilimitado de ticketPorClave.
+      const TOPE_FALLBACK = 12, PAR = 4;
+      for (let i = 0; i < Math.min(perdidas.length, TOPE_FALLBACK); i += PAR) {
+        const trozo = perdidas.slice(i, i + PAR);
+        const hallados = await Promise.all(trozo.map((clave) => ticketPorClave(ctx, clave).catch((e) => {
+          console.error("voucher_alertas ticketPorClave", clave, e instanceof Error ? e.message : e);
+          return null;
+        })));
+        hallados.forEach((uno, j) => { if (uno) porClave.set(trozo[j], uno); });
+      }
       for (const c of cabs) {
         const clave = s(c.clave);
         const r = porClave.get(clave);
-        if (!r) {
-          const uno = await ticketPorClave(ctx, clave);
-          if (!uno || (uno.orig && typeof uno.orig === "object" && (uno.orig as Row).anulado === true) || uno.borrado_at) anulados.add(clave);
-          continue;
-        }
-        if ((r.orig && typeof r.orig === "object" && (r.orig as Row).anulado === true) || r.borrado_at || r.anulado === true) anulados.add(clave);
+        const origAnulado = !!(r && r.orig && typeof r.orig === "object" && (r.orig as Row).anulado === true);
+        if (!r || origAnulado || r.borrado_at) anulados.add(clave);
       }
       items.push(...alertasDescuadre(cabs, anulados));
     }
