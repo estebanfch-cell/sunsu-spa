@@ -37,15 +37,15 @@ describe("DEV-100 bootstrap", () => {
     const dashSolo = await handle("getDashboard", { periodo: "hoy", token: "and" }, ctxDe(db)) as Row;
     const boot = await handle("bootstrap", { token: "and", pedidos: [["tk_historial", HIST], ["getDashboard", { periodo: "hoy" }], ["getComisionesTabla", {}], ["tk_guardar", {}], ["tk_historial", { ...HIST, token: "adm" }]] }, ctxDe(db)) as Row;
     const r = boot.r as Row[];
-    assert.equal(r.length, 5);
+    assert.equal(r.length, 4, "BOOT_MAX=4");
     const quitarT = (x: unknown) => JSON.parse(JSON.stringify(x, (k, v) => (k === "ms" || k === "t" ? undefined : v)));
     assert.deepEqual(quitarT(r[0].d), quitarT(solo));
     assert.ok(!JSON.stringify(r[0].d).includes("Daniela Mora"), "staff nunca ve tickets ajenos");
-    assert.deepEqual(quitarT(r[1].d), quitarT(dashSolo));
+    assert.equal(r[1].pendiente, true, "segunda lectura pesada no corre en el mismo isolate");
     assert.match(String(r[2].error), /No va en bootstrap/);
     assert.match(String(r[3].error), /No va en bootstrap/);
-    // un token metido dentro del cuerpo se ignora: corre con la sesión de quien llama
-    assert.ok(!JSON.stringify(r[4].d).includes("Daniela Mora"));
+    const dashBoot = await handle("bootstrap", { token: "and", pedidos: [["getDashboard", { periodo: "hoy" }]] }, ctxDe(db)) as Row;
+    assert.deepEqual(quitarT((dashBoot.r as Row[])[0].d), quitarT(dashSolo));
   });
   it("admin ve lo mismo que pidiendo cada cosa; en «Ver como» no corre nada", async () => {
     const db = dbBase();

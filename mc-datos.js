@@ -128,8 +128,13 @@
     return true;
   }
   var AVISO_CACHE = "Mostrando la última copia guardada. El servidor de datos no responde.";
+  var AVISO_SIN = "El servidor de datos no responde. Inténtalo de nuevo.";
+  function hayCopiaPintada() {
+    try { if (typeof window.sunsuHayCopiaPintada === "function") return !!window.sunsuHayCopiaPintada(); } catch (e) {}
+    return false;
+  }
   function mostrarAviso() {
-    try { window.__sunsuAvisoRed = AVISO_CACHE; } catch (e) {}
+    try { window.__sunsuAvisoRed = hayCopiaPintada() ? AVISO_CACHE : AVISO_SIN; } catch (e) {}
     try { if (typeof window.sunsuPintarAvisoRed === "function") window.sunsuPintarAvisoRed(); } catch (e) {}
   }
   function quitarAviso() {
@@ -302,7 +307,7 @@
       var u = lista[i++];
       return refrescar(u.k, u.a, u.b, red).catch(function () {}).then(siguiente);
     }
-    function uno_a_uno() { return Promise.all([siguiente(), siguiente(), siguiente(), siguiente()]); }
+    function uno_a_uno() { return Promise.all([siguiente(), siguiente()]); }
     /* DEV-100: UNA sola llamada («bootstrap») trae todas las lecturas de la lista; el servidor corre cada una con los mismos
        permisos que sola. Lo que no venga (error, tarde, servidor viejo) se pide una por una como antes. */
     var enBoot = lista.filter(function (u) { return BOOT.test(u.a); });
@@ -315,10 +320,26 @@
       if (/clientes/.test(hash) && /^(cl_list)$/.test(a)) return 0;
       if (/recepcion/.test(hash) && /^(rcp_lista)$/.test(a)) return 0;
       if (/caja/.test(hash) && /^(cj_resumen|pg_lista)$/.test(a)) return 0;
+      if (/personal\/permisos|asistencia/.test(hash) && /^(asis_hoy|personal_personas|asis_calendario)$/.test(a)) return 0;
       return 1;
     }
     enBoot.sort(function (a, b) { return prioPantalla(a.a) - prioPantalla(b.a); });
-    var OLA = 6;
+    var OLA = 2;
+    var PESADA = /^(getDashboard|tk_historial|voucher_alertas|getInventario|getSolicitudes|aprobaciones_pendientes|asis_hoy|migo_borradores_lista)$/;
+    function armarOlas(lista) {
+      var out = [], light = [];
+      lista.forEach(function (u) {
+        if (PESADA.test(u.a)) {
+          if (light.length) { out.push(light); light = []; }
+          out.push([u]);
+        } else {
+          light.push(u);
+          if (light.length >= OLA) { out.push(light); light = []; }
+        }
+      });
+      if (light.length) out.push(light);
+      return out;
+    }
     function unaOla(lote) {
       if (!lote.length) return Promise.resolve([]);
       return Promise.resolve(red("bootstrap", { pedidos: lote.map(function (u) { return [u.a, u.b]; }) })).then(function (res) {
@@ -327,19 +348,23 @@
           var hechos = {};
           res.r.forEach(function (x) {
             var u = x && lote[x.i];
-            if (!u || !respuestaGuardable(u.a, x.d)) return;
+            if (!u || x.pendiente || !respuestaGuardable(u.a, x.d)) return;
             hechos[x.i] = 1;
             var habia = mem.has(u.k);
             if (guardar(u.k, u.a, x.d) && habia) avisar(u.k, u.a);
+            try { quitarAviso(); } catch (eQ) {}
           });
           faltan = lote.filter(function (_u, j) { return !hechos[j]; });
         }
         return faltan;
       }, function () { return lote; });
     }
-    function olas(desde, faltanAcc) {
-      if (desde >= enBoot.length || cuenta() !== cu) return Promise.resolve(faltanAcc);
-      return unaOla(enBoot.slice(desde, desde + OLA)).then(function (f) { return olas(desde + OLA, faltanAcc.concat(f)); });
+    var tandas = armarOlas(enBoot);
+    function olas(ix, faltanAcc) {
+      if (ix >= tandas.length || cuenta() !== cu) return Promise.resolve(faltanAcc);
+      return unaOla(tandas[ix]).then(function (f) {
+        return new Promise(function (r) { setTimeout(r, 120); }).then(function () { return olas(ix + 1, faltanAcc.concat(f)); });
+      });
     }
     var trabajo;
     if (enBoot.length >= 2) {

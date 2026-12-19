@@ -185,9 +185,10 @@ describe("avisos: la hoja abre con caché y revalida detrás", () => {
 describe("bootstrap en olas y SQL pendiente", () => {
   it("el front parte bootstrap y el servidor topea BOOT_MAX", () => {
     const datos = file("mc-datos.js");
-    assert.match(datos, /OLA = 6/);
+    assert.match(datos, /OLA = 2/);
     assert.match(datos, /prioPantalla/);
-    assert.match(file("supabase/functions/api/tk109_api.ts"), /BOOT_MAX = 8/);
+    assert.match(datos, /PESADA/);
+    assert.match(file("supabase/functions/api/tk109_api.ts"), /BOOT_MAX = 4/);
     const html = file("index.html");
     assert.match(html, /Math\.random\(\)/);
     assert.match(html, /_reintento\) \|\| 0\) >= 2/);
