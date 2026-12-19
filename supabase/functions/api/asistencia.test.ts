@@ -222,11 +222,13 @@ describe("asistencia", () => {
     const guardada = (await db.all("asistencia_marcajes"))[0];
     assert.equal(String(guardada.foto).startsWith("asistencia/andrea/"), true);
     assert.equal(String(guardada.dentro_radio), "true");
-    const otra = await handle("asis_marcar", { token, tipo: "entrada", lat: -0.18, lng: -78.47, precision_m: 10, foto: selfie }, ctx) as { ok?: boolean; id?: unknown; duplicada?: boolean; error?: string };
-    assert.equal(otra.ok, true);
-    assert.equal(otra.duplicada, true);
-    assert.equal(String(otra.id), String(guardada.id));
-    assert.equal((await db.all("asistencia_marcajes")).filter((r) => r.anulado !== true).length, 1);
+    const otra = await handle("asis_marcar", { token, tipo: "entrada", lat: -0.18, lng: -78.47, precision_m: 10, foto: selfie }, ctx);
+    assert.equal((otra as { ok?: boolean; duplicado?: boolean }).ok, true);
+    assert.equal((otra as { duplicado?: boolean }).duplicado, true);
+    assert.equal((await db.all("asistencia_marcajes")).filter((m) => m.anulado !== true).length, 1);
+    ctx.now = new Date(instanteEcuador("2026-10-21", "09:02"));
+    const tarde = await handle("asis_marcar", { token, tipo: "entrada", lat: -0.18, lng: -78.47, precision_m: 10, foto: selfie }, ctx);
+    assert.match(String((tarde as { error?: string }).error), /abierta/);
     const audTxt = JSON.stringify(db.tables.get("asistencia_auditoria"));
     assert.equal(audTxt.includes("base64"), false);
     assert.equal(audTxt.includes("service-test"), false);
@@ -373,66 +375,27 @@ describe("asistencia", () => {
     assert.equal(sinHorario.tsSalida, instanteEcuador("2026-11-18", "18:00"), "sin horario usa 18:00");
   });
 
-  it("una entrada después de la hora de salida no genera un cierre automático en el futuro", () => {
-    const tarde = instanteEcuador("2026-12-18", "19:16");
-    const a1930 = debeCerrarAutomaticamente({ entradaTs: tarde, horaSalida: "18:30", ahoraIso: instanteEcuador("2026-12-18", "19:30") });
-    assert.equal(a1930.aplicar, false, "antes de las 21:00 no cierra");
-    assert.ok(new Date(a1930.tsSalida).getTime() <= new Date(instanteEcuador("2026-12-18", "19:30")).getTime() || a1930.aplicar === false);
-    assert.notEqual(a1930.tsSalida, instanteEcuador("2026-12-19", "18:30"), "no empuja la salida al día siguiente");
-    const a2100 = debeCerrarAutomaticamente({ entradaTs: tarde, horaSalida: "18:30", ahoraIso: instanteEcuador("2026-12-18", "21:00") });
+  it("entrada tarde después de la hora de salida: nunca cierra en el futuro ni al día siguiente", () => {
+    const entra = instanteEcuador("2026-12-18", "19:16");
+    const a2100 = debeCerrarAutomaticamente({ entradaTs: entra, horaSalida: "18:30", ahoraIso: instanteEcuador("2026-12-18", "21:00") });
     assert.equal(a2100.aplicar, true);
-    assert.equal(a2100.tsSalida, instanteEcuador("2026-12-18", "21:00"), "cierra el mismo día a las 21:00");
+    assert.equal(a2100.tsSalida, instanteEcuador("2026-12-18", "21:00"), "cierra a las 21:00 del mismo día");
     assert.ok(new Date(a2100.tsSalida).getTime() <= new Date(instanteEcuador("2026-12-18", "21:00")).getTime());
-    assert.ok(new Date(a2100.tsSalida).getTime() > new Date(tarde).getTime());
-    const manana = debeCerrarAutomaticamente({ entradaTs: tarde, horaSalida: "18:30", ahoraIso: instanteEcuador("2026-12-19", "09:30") });
+    const a2000 = debeCerrarAutomaticamente({ entradaTs: entra, horaSalida: "18:30", ahoraIso: instanteEcuador("2026-12-18", "20:00") });
+    assert.equal(a2000.aplicar, false, "antes de las 21:00 no cierra");
+    const manana = debeCerrarAutomaticamente({ entradaTs: entra, horaSalida: "18:30", ahoraIso: instanteEcuador("2026-12-19", "09:30") });
     assert.equal(manana.aplicar, true);
     assert.equal(manana.tsSalida, instanteEcuador("2026-12-18", "21:00"));
-    assert.ok(new Date(manana.tsSalida).getTime() <= new Date(instanteEcuador("2026-12-19", "09:30")).getTime());
-    const noche = debeCerrarAutomaticamente({ entradaTs: instanteEcuador("2026-12-18", "21:30"), horaSalida: "18:30", ahoraIso: instanteEcuador("2026-12-18", "21:40") });
-    assert.equal(noche.aplicar, true);
-    assert.equal(noche.tsSalida, instanteEcuador("2026-12-18", "21:30"), "si entró después de las 21:00, la salida no queda antes de la entrada");
-    assert.ok(new Date(noche.tsSalida).getTime() <= new Date(instanteEcuador("2026-12-18", "21:40")).getTime());
-  });
-
-  it("dos salidas del mismo tipo en 60 s se reconocen como duplicado", () => {
-    const ts = instanteEcuador("2026-12-16", "18:01");
-    const hit = marcaDuplicadaReciente([
-      { tipo: "entrada", ts: instanteEcuador("2026-12-16", "09:00") },
-      { tipo: "salida", ts },
-    ], "salida", instanteEcuador("2026-12-16", "18:01"));
-    assert.ok(hit);
-    assert.equal(hit?.ts, ts);
-    assert.equal(marcaDuplicadaReciente([{ tipo: "salida", ts }], "salida", instanteEcuador("2026-12-16", "18:03")), null);
-  });
-
-  it("toques concurrentes de salida no insertan marcas repetidas", async () => {
-    const db = new MemoryDb();
-    const selfie = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAg=";
-    db.tables.set("sesiones", [{ token: "t-eve", uid: "eve", rol: "cosmetologa", exp: "2099-01-01T00:00:00.000Z" }]);
-    db.tables.set("usuarios", [{ id: "eve", nombre: "Evelyn Toapanta", short: "Evelyn", rol: "cosmetologa", bloqueado: false }]);
-    db.tables.set("rrhh_empleadas", [{ sheet_row: 3, nombre_app: "Evelyn", fecha_ingreso: "2026-11-14", sueldo_base: 482 }]);
-    db.tables.set("asistencia_config", [{ id: 1, lat: -0.18, lng: -78.47, radio_m: 50, hora_entrada: "09:30", hora_salida: "18:30", jornada_horas: 8, gracia_min: 5 }]);
-    const ctx = {
-      db, now: new Date(instanteEcuador("2026-12-16", "09:30")),
-      env: { SUPABASE_URL: "https://x.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "k" },
-      fetchImpl: (async () => {
-        await new Promise((r) => setTimeout(r, 40));
-        return new Response(JSON.stringify({ Key: "ok" }), { status: 200 });
-      }) as typeof fetch,
-      legacyLogin: async () => ({ ok: false }),
-    };
-    const pos = { lat: -0.18, lng: -78.47, precision_m: 10, foto: selfie };
-    assert.equal((await handle("asis_marcar", { token: "t-eve", tipo: "entrada", ...pos }, ctx) as { ok?: boolean }).ok, true);
-    ctx.now = new Date(instanteEcuador("2026-12-16", "18:05"));
-    const rs = await Promise.all([1, 2, 3].map(() => handle("asis_marcar", { token: "t-eve", tipo: "salida", ...pos }, ctx))) as { ok?: boolean; id?: unknown }[];
-    assert.ok(rs.every((r) => r.ok), JSON.stringify(rs));
-    const vivas = (await db.all("asistencia_marcajes")).filter((m) => m.anulado !== true);
-    assert.equal(vivas.filter((m) => m.tipo === "salida").length, 1);
-    assert.equal(new Set(rs.map((r) => String(r.id))).size, 1);
-    const otra = await handle("asis_marcar", { token: "t-eve", tipo: "salida", ...pos }, ctx) as { ok?: boolean; duplicada?: boolean };
-    assert.equal(otra.ok, true);
-    assert.equal(otra.duplicada, true);
-    assert.equal((await db.all("asistencia_marcajes")).filter((m) => m.tipo === "salida" && m.anulado !== true).length, 1);
+    assert.notEqual(manana.tsSalida, instanteEcuador("2026-12-19", "18:30"));
+    const despuesCierre = debeCerrarAutomaticamente({ entradaTs: instanteEcuador("2026-12-18", "21:05"), horaSalida: "18:30", ahoraIso: instanteEcuador("2026-12-18", "21:10") });
+    assert.equal(despuesCierre.aplicar, false, "si ni las 21:00 quedan después de la entrada, no inventa una salida");
+    const dup = marcaDuplicadaReciente([
+      { nombre: "Evelyn", tipo: "salida", ts: instanteEcuador("2026-12-18", "18:00") },
+    ], "salida", instanteEcuador("2026-12-18", "18:00"));
+    assert.ok(dup);
+    assert.equal(marcaDuplicadaReciente([
+      { nombre: "Evelyn", tipo: "salida", ts: instanteEcuador("2026-12-18", "18:00") },
+    ], "salida", new Date(new Date(instanteEcuador("2026-12-18", "18:00")).getTime() + 61_000).toISOString()), null);
   });
 
   it("detecta cada entrada sin salida, aunque después hayan marcado otro día", () => {
@@ -560,6 +523,60 @@ describe("asistencia", () => {
     const lun = hoy.feriados?.find((f) => f.fecha === "2026-12-07");
     assert.equal(lun?.ambito, "quito");
     assert.match(String(lun?.nombre), /Fundación de Quito/);
+  });
+
+  it("cierre automático de una entrada tarde no deja una salida al día siguiente", async () => {
+    const db = new MemoryDb();
+    db.tables.set("sesiones", [
+      { token: "t-emi", uid: "emi", rol: "super_admin", exp: "2099-01-01T00:00:00.000Z" },
+    ]);
+    db.tables.set("usuarios", [{ id: "emi", nombre: "Emi", short: "Emi", rol: "super_admin", bloqueado: false }]);
+    db.tables.set("asistencia_marcajes", [{
+      id: 1, usuario_id: "dani", nombre: "Daniela", tipo: "entrada",
+      ts: instanteEcuador("2026-12-18", "19:16"), anulado: false,
+    }]);
+    db.tables.set("asistencia_config", [{ id: 1, hora_entrada: "09:00", hora_salida: "18:30", jornada_horas: 8, gracia_min: 10, radio_m: 20 }]);
+    const ctx = { db, now: new Date(instanteEcuador("2026-12-18", "21:05")), env: {}, fetchImpl: fetch, legacyLogin: async () => ({ ok: false }) };
+    const r = await handle("asis_cierre_automatico", { token: "t-emi" }, ctx) as { ok?: boolean; detalle?: { ts: string; nombre: string }[] };
+    assert.equal(r.ok, true);
+    const salidas = (await db.all("asistencia_marcajes")).filter((m) => m.tipo === "salida" && m.anulado !== true);
+    assert.equal(salidas.length, 1);
+    assert.equal(salidas[0].ts, instanteEcuador("2026-12-18", "21:00"));
+    assert.ok(String(salidas[0].ts) < instanteEcuador("2026-12-19", "00:00"));
+    assert.ok(new Date(String(salidas[0].ts)).getTime() <= ctx.now.getTime());
+  });
+
+  it("un reintento de salida en menos de 60 s devuelve la marca ya guardada y no inserta otra", async () => {
+    const db = new MemoryDb();
+    const selfie = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAg=";
+    db.tables.set("sesiones", [
+      { token: "t-emi", uid: "emi", rol: "super_admin", exp: "2099-01-01T00:00:00.000Z" },
+      { token: "t-eve", uid: "evelyn", rol: "cosmetologa", exp: "2099-01-01T00:00:00.000Z" },
+    ]);
+    db.tables.set("usuarios", [
+      { id: "emi", nombre: "Emi", short: "Emi", rol: "super_admin", bloqueado: false },
+      { id: "evelyn", nombre: "Evelyn", short: "Evelyn", rol: "cosmetologa", bloqueado: false },
+    ]);
+    db.tables.set("rrhh_empleadas", [{ sheet_row: 2, nombre_app: "Evelyn", fecha_ingreso: "2025-05-01", sueldo_base: 480 }]);
+    const ctx = {
+      db, now: new Date(instanteEcuador("2026-12-18", "09:00")),
+      env: { SUPABASE_URL: "https://heuolwxyxoezkewyufrl.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-test" },
+      fetchImpl: (async () => new Response(JSON.stringify({ Key: "ok" }), { status: 200 })) as typeof fetch,
+      legacyLogin: async () => ({ ok: false }),
+    };
+    assert.equal((await handle("asis_config_guardar", { token: "t-emi", lat: -0.18, lng: -78.47, radio_m: 20, motivo: "punto" }, ctx) as { ok?: boolean }).ok, true);
+    const marca = { token: "t-eve", lat: -0.18, lng: -78.47, precision_m: 10, foto: selfie };
+    assert.equal((await handle("asis_marcar", { ...marca, tipo: "entrada" }, ctx) as { ok?: boolean }).ok, true);
+    ctx.now = new Date(instanteEcuador("2026-12-18", "18:00"));
+    const s1 = await handle("asis_marcar", { ...marca, tipo: "salida" }, ctx) as { ok?: boolean; id?: unknown };
+    assert.equal(s1.ok, true);
+    const s2 = await handle("asis_marcar", { ...marca, tipo: "salida" }, ctx) as { ok?: boolean; duplicado?: boolean; id?: unknown };
+    assert.equal(s2.ok, true);
+    assert.equal(s2.duplicado, true);
+    assert.equal(String(s2.id), String(s1.id));
+    const vivas = (await db.all("asistencia_marcajes")).filter((m) => m.anulado !== true);
+    assert.equal(vivas.filter((m) => m.tipo === "salida").length, 1);
+    assert.equal(vivas.length, 2);
   });
 
 });

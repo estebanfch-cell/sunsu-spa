@@ -52,7 +52,7 @@ function copiaSes(ses: Ses): Ses {
 export async function loadSes(ctx: Ctx, token: unknown): Promise<Ses | null> {
   const tk = s(token);
   if (!tk) return null;
-  // Caché de proceso: bootstrap llama loadSes una vez por lectura (hasta 40). Sin esto cada una
+  // Caché de proceso: bootstrap llama loadSes una vez por lectura (hasta BOOT_MAX). Sin esto cada una
   // vuelve a copiar la tabla de sesiones y el worker se pasa de CPU (HTTP 546).
   if (cacheProcesoActiva()) {
     const hit = leerSesionResuelta(tk, ctx.now.getTime());

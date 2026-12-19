@@ -12,7 +12,7 @@ import { claveDe } from "./ticket_beta.ts";
 import { consultar } from "./query.ts";
 import { ventanaPgLista } from "./lote.ts";
 import { leerSerie } from "./series.ts";
-import { CATEGORIAS_GASTO, ENTRAN, desdeApertura, desdeUltimoCuadre, efectivoMigoPorReconciliar, efectivoMigoPorRegistrar, refMigo, ETQ_CAJA, ETQ_METODO, METODOS, MOV_PERSONAL, SALEN, estadoCobro, filasPagoLegado, metodosPago, montoDe, montoMigoDelTicket, pagosDe, pagosLegadoSinDuplicar, saldoDe } from "./pagos_caja.ts";
+import { CATEGORIAS_GASTO, ENTRAN, desdeApertura, desdeUltimoCuadre, efectivoMigoPorRegistrar, reconciliarEfectivoMigo, refMigo, ETQ_CAJA, ETQ_METODO, METODOS, MOV_PERSONAL, SALEN, estadoCobro, filasPagoLegado, metodosPago, montoDe, montoMigoDelTicket, pagosDe, pagosLegadoSinDuplicar, saldoDe } from "./pagos_caja.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
 async function hay(ctx: Ctx): Promise<boolean> { try { await ctx.db.all("beta_caja_movimientos"); return true; } catch { return false; } }
@@ -28,7 +28,8 @@ async function movCaja(ctx: Ctx, ses: Ses, row: Row): Promise<Row> {
   return { id, ...row };
 }
 /**
- * DEV-102: mete a la caja el efectivo de las facturas Migo que aún no está (ver efectivoMigoPorRegistrar).
+ * DEV-102: mete a la caja el efectivo de las facturas Migo que aún no está (ver efectivoMigoPorRegistrar)
+ * y concilia los MIGO:* ya registrados si la factura cambió de forma de pago.
  * Devuelve la lista de movimientos actualizada. Nunca rompe la pantalla: si algo falla, deja la caja como estaba.
  */
 async function syncEfectivoMigo(ctx: Ctx, movs: Row[]): Promise<Row[]> {
@@ -40,6 +41,30 @@ async function syncEfectivoMigo(ctx: Ctx, movs: Row[]): Promise<Row[]> {
   try {
     facturas = (await consultar(ctx.db, "beta_migo_facturas_vivo", { cols: ["factura", "fecha", "cliente", "total", "forma", "formas_pago"], filtros: [{ col: "fecha", op: "gte", val: desde }] })).rows;
   } catch { return movs; }
+  let escribio = false;
+  const ajustes = reconciliarEfectivoMigo(facturas, movs, desde);
+  for (const a of ajustes) {
+    try {
+      if (a.accion === "anular") {
+        await ctx.db.write("sistema", "beta_caja_movimientos", "update", { id: a.id }, {
+          anulado: true, anulado_por: "sistema", anulado_motivo: a.motivo, anulado_at: ctx.now.toISOString(),
+        });
+        await logAccion(ctx.db, "sistema", "CAJA EFECTIVO MIGO ANULAR", a.ref + " · " + a.motivo);
+      } else if (a.accion === "ajustar") {
+        await ctx.db.write("sistema", "beta_caja_movimientos", "update", { id: a.id }, {
+          entrada: a.entradaDespues, detalle: s((movs.find((m) => s(m.id) === a.id) || {}).detalle) + " · ajuste " + a.motivo,
+        });
+        await logAccion(ctx.db, "sistema", "CAJA EFECTIVO MIGO AJUSTE", a.ref + " · " + a.motivo);
+      } else if (a.accion === "reactivar") {
+        await ctx.db.write("sistema", "beta_caja_movimientos", "update", { id: a.id }, {
+          anulado: false, anulado_por: null, anulado_motivo: null, anulado_at: null, entrada: a.entradaDespues,
+        });
+        await logAccion(ctx.db, "sistema", "CAJA EFECTIVO MIGO REACTIVAR", a.ref + " · " + a.motivo);
+      }
+      escribio = true;
+    } catch { /* otro dispositivo concilió a la vez */ }
+  }
+  if (escribio) movs = await todas(ctx, "beta_caja_movimientos");
   // Un pago en efectivo registrado con «Cobrar» (beta_pagos) ya metió esa plata: no se cuenta otra vez la factura del ticket.
   const yaEnCaja = new Set<string>();
   const ef = (await todas(ctx, "beta_pagos")).filter((p) => s(p.metodo) === "efectivo" && p.anulado !== true && s(p.caja_mov_id));
@@ -51,30 +76,9 @@ async function syncEfectivoMigo(ctx: Ctx, movs: Row[]): Promise<Row[]> {
       for (const f of [pm.factura, d.factura]) { const r = refMigo(f); if (r && /efect/i.test(s(pm.forma))) yaEnCaja.add(r); }
     }
   }
-  let out = movs.slice();
-  for (const a of efectivoMigoPorReconciliar(facturas, out, desde)) {
-    try {
-      if (a.accion === "anular") {
-        await ctx.db.write("sistema", "beta_caja_movimientos", "update", { id: a.id }, {
-          anulado: true, anulado_por: "Sistema (factura Migo)", anulado_motivo: a.motivo, anulado_at: ctx.now.toISOString(),
-        });
-        out = out.map((m) => s(m.id) === a.id ? { ...m, anulado: true, anulado_por: "Sistema (factura Migo)", anulado_motivo: a.motivo } : m);
-        await logAccion(ctx.db, "sistema", "CAJA EFECTIVO MIGO ANULAR", "$" + n(a.entrada).toFixed(2) + " · " + a.ref + " · " + a.motivo);
-      } else if (a.accion === "ajustar") {
-        await ctx.db.write("sistema", "beta_caja_movimientos", "update", { id: a.id }, { entrada: a.entrada, detalle: a.detalle });
-        out = out.map((m) => s(m.id) === a.id ? { ...m, entrada: a.entrada, detalle: a.detalle } : m);
-        await logAccion(ctx.db, "sistema", "CAJA EFECTIVO MIGO AJUSTE", "$" + n(a.entradaAntes).toFixed(2) + " → $" + n(a.entrada).toFixed(2) + " · " + a.ref);
-      } else {
-        await ctx.db.write("sistema", "beta_caja_movimientos", "update", { id: a.id }, {
-          anulado: false, anulado_por: null, anulado_motivo: null, anulado_at: null, entrada: a.entrada, detalle: a.detalle,
-        });
-        out = out.map((m) => s(m.id) === a.id ? { ...m, anulado: false, anulado_por: null, anulado_motivo: null, entrada: a.entrada, detalle: a.detalle } : m);
-        await logAccion(ctx.db, "sistema", "CAJA EFECTIVO MIGO RESTAURAR", "$" + n(a.entrada).toFixed(2) + " · " + a.ref);
-      }
-    } catch { /* otro dispositivo concilió a la vez */ }
-  }
-  const nuevos = efectivoMigoPorRegistrar(facturas, out, desde, yaEnCaja);
-  if (!nuevos.length) return out;
+  const nuevos = efectivoMigoPorRegistrar(facturas, movs, desde, yaEnCaja);
+  if (!nuevos.length) return movs;
+  const out = movs.slice();
   for (const x of nuevos) {
     const t = Math.min(ctx.now.getTime(), Date.parse(s(x.fecha) + "T17:00:00Z"));
     const row: Row = { id: crypto.randomUUID(), fecha: new Date(Number.isFinite(t) ? t : ctx.now.getTime()).toISOString(), tipo: "efectivo_ticket", entrada: n(x.entrada), salida: 0, detalle: s(x.detalle), quien: "Migo", ref: s(x.ref), registrado_por: "Sistema (factura Migo)" };

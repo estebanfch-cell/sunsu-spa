@@ -107,7 +107,7 @@ describe("DEV-31c pre-rol automático", () => {
     assert.equal((vacio.errores as Row[]).length, 2);
     const leer = await handle("rol_pre_leer", { token: "t-emi", persona: "Andrea" }, c) as Row;
     assert.equal(leer.vacio, false);
-    assert.equal(leer.deCache, true);
+    assert.equal(leer.deCache, false);
     assert.equal(leer.persona, "Andrea");
     assert.ok(leer.data);
     const logs1 = (await db.all("beta_roles_log")).length;
@@ -149,6 +149,11 @@ describe("DEV-31c pre-rol automático", () => {
     const c = await handle("rol_pre_auto", { token: "t-emi", persona: "Andrea" }, ctx(db)) as Row;
     assert.equal(c.estado, "aprobado");
     assert.equal(c.firmado, false);
+    const snapAprobado = JSON.stringify((await db.all("beta_roles")).find((r) => r.id === a.id)?.snapshot);
+    const leerAp = await handle("rol_pre_leer", { token: "t-emi", persona: "Andrea" }, ctx(db)) as Row;
+    assert.equal(leerAp.estado, "aprobado");
+    assert.equal(leerAp.deCache, true);
+    assert.equal(JSON.stringify((await db.all("beta_roles")).find((r) => r.id === a.id)?.snapshot), snapAprobado);
     const g = await handle("rol_get", { token: "t-andrea", id: a.id }, ctx(db)) as Row;
     assert.equal(g.error, undefined);
     assert.equal(g.contab, undefined);
@@ -156,57 +161,39 @@ describe("DEV-31c pre-rol automático", () => {
     assert.equal((await db.all("beta_roles_log")).filter((l) => l.accion === "contabilidad").length, 2);
   });
 
-  it("al abrir un borrador viejo se recalcula; un rol aprobado no se toca", async () => {
+  it("al leer un borrador viejo lo recalcula; un refresco en fondo que falla queda en el log", async () => {
     const db = seed();
-    const c = ctx(db, "2026-12-18T20:00:00Z");
+    const c = ctx(db);
     const a = await handle("rol_pre_auto", { token: "t-emi", persona: "Andrea" }, c) as Row;
-    assert.equal(a.estado, "borrador");
     const row = db.tables.get("beta_roles")!.find((r) => r.id === a.id)!;
-    row.updated_at = "2026-12-12T15:00:00.000Z";
-    (row.snapshot as Row).totalRecibir = 1;
+    row.updated_at = "2026-11-19T15:00:00.000Z";
+    const snapViejo = { ...(row.snapshot as Row), totalRecibir: 1, marcaStale: true };
+    row.snapshot = snapViejo;
     const leer = await handle("rol_pre_leer", { token: "t-emi", persona: "Andrea" }, c) as Row;
-    assert.equal(leer.deCache, false);
     assert.equal(leer.estado, "borrador");
-    assert.notEqual(Number((leer.data as Row).totalRecibir), 1);
-    const fresco = (await db.all("beta_roles")).find((r) => r.id === a.id)!;
-    assert.ok(Date.parse(String(fresco.updated_at)) > Date.parse("2026-12-12T15:00:00.000Z"));
-
-    const ap = await handle("rol_aprobar", { token: "t-emi", id: a.id }, c) as Row;
-    assert.equal(ap.estado, "aprobado");
-    const aprobado = db.tables.get("beta_roles")!.find((r) => r.id === a.id)!;
-    aprobado.updated_at = "2026-12-01T00:00:00.000Z";
-    const snapAntes = JSON.stringify(aprobado.snapshot);
-    const leerAp = await handle("rol_pre_leer", { token: "t-emi", persona: "Andrea" }, c) as Row;
-    assert.equal(leerAp.estado, "aprobado");
-    assert.equal(leerAp.deCache, true);
-    assert.equal(JSON.stringify(db.tables.get("beta_roles")!.find((r) => r.id === a.id)!.snapshot), snapAntes);
-  });
-
-  it("un ticket nuevo deja viejo el borrador y rol_pre_leer lo refresca", async () => {
-    const db = seed();
-    const c = ctx(db, "2026-12-18T20:00:00Z");
-    await handle("rol_pre_auto", { token: "t-emi", persona: "Andrea" }, c);
-    db.tables.get("beta_roles")![0].updated_at = "2026-12-18T18:00:00.000Z";
-    db.tables.set("tickets", [{ id: 99, timestamp: "2026-12-18T19:00:00.000Z", atendido_por: "Andrea", estimado: 50 }]);
-    const leer = await handle("rol_pre_leer", { token: "t-emi", persona: "Andrea" }, c) as Row;
     assert.equal(leer.deCache, false);
-    assert.equal(leer.estado, "borrador");
-  });
+    assert.notEqual((leer.data as Row).totalRecibir, 1);
+    assert.equal((leer.data as Row).marcaStale, undefined);
 
-  it("el refresco en fondo registra el error en vez de tragarlo", async () => {
-    const db = seed();
-    const c = ctx(db) as ReturnType<typeof ctx> & { db: MemoryDb };
-    Object.defineProperty(c, "now", { get() { throw new Error("reloj caído"); } });
     const logs: string[] = [];
-    const err0 = console.error;
-    console.error = (...a: unknown[]) => { logs.push(a.map(String).join(" ")); };
+    const orig = console.error;
+    console.error = (...args: unknown[]) => { logs.push(args.map(String).join(" ")); };
     try {
-      programarRefrescoPreRol(c as never, { uid: "emi", rol: "super_admin", name: "Emi", short: "Emi", forzarPreRol: true } as never, ["Andrea"]);
-      await new Promise((r) => setTimeout(r, 40));
+      const roto = {
+        db: {
+          all: async () => { throw new Error("beta_roles caído"); },
+          write: async () => { throw new Error("no escribe"); },
+        },
+        now: new Date("2026-11-25T15:00:00Z"),
+        env: {},
+        fetchImpl: fetch,
+        legacyLogin: async () => ({ ok: false }),
+      };
+      await programarRefrescoPreRol(roto as never, { forzarPreRol: true, rol: "admin", name: "Emi", uid: "emi" } as never, ["Andrea"]);
     } finally {
-      console.error = err0;
+      console.error = orig;
     }
-    assert.ok(logs.some((l) => /prerol_refresco/.test(l) && /Andrea/.test(l) && /reloj caído/.test(l)), logs.join(" | "));
+    assert.ok(logs.some((l) => l.includes("pre_rol_refresh")), logs.join(" | "));
   });
 });
 

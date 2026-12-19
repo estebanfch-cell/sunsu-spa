@@ -58,7 +58,8 @@ describe("DEV-100 precarga en paralelo del api", () => {
     const log: string[] = [];
     const a = fakeFetch(log, {});
     const db = new SupabaseDb("https://x.supabase.co", "k", a.f).activarMemo();
-    await db.all("app_archivos"); await db.all("audit_log"); await db.all("tickets");
+    await assert.rejects(() => db.all("app_archivos"), /app_archivos no se lee completa/);
+    await db.all("audit_log"); await db.all("tickets");
     db.aprender("acc");
     assert.deepEqual(tablasAprendidas("acc"), ["tickets"]);
     assert.deepEqual(tablasAprendidas("login"), []);

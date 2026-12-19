@@ -2716,7 +2716,7 @@ async function apiRed(accion, body = {}) {
   return data;
 }
 
-const SWR_ACCIONES = new Set(["staff_home", "lugares_list", "bootstrap", "tk_historial", "tk_get", "mcprod_list", "prod_list", "getDashCosm", "asis_hoy", "asis_calendario", "whoami", "getDashboard", "getDashboardHoy"]);
+const SWR_ACCIONES = new Set(["staff_home", "lugares_list", "bootstrap", "tk_historial", "tk_get", "mcprod_list", "prod_list", "getDashCosm", "asis_hoy", "asis_calendario", "whoami", "getDashboard", "getDashboardHoy", "home", "notif_mias", "aprobaciones_pendientes", "voucher_alertas"]);
 /* DEV-96 (Emilia 12/12/2026): TODA caché de datos/pantallas es POR USUARIO. La clave lleva la cuenta (y «Ver como»); al cerrar sesión o
    entrar otra persona se borra todo (sunsuCacheLimpiar). Nunca se muestran datos de otra persona. */
 function cuentaCache() {
@@ -3870,7 +3870,8 @@ function sunsuErrorHtml(data) {
 }
 function sunsuDebeReintentar(status, data, accion, body) {
   if (body && body._sinReintento) return false;
-  if ((Number(body && body._reintento) || 0) >= 3) return false;
+  // Tope 2 reintentos (3 viajes): un 503 momentáneo no puede multiplicar el tráfico ×4.
+  if ((Number(body && body._reintento) || 0) >= 2) return false;
   var esEscritura = (typeof STOCK_MUEVE !== "undefined" && STOCK_MUEVE.has(String(accion))) || (!sunsuEsLectura(accion) && API_ESCRIBE.test(String(accion)));
   if (esEscritura || !sunsuEsLectura(accion)) return false;
   if (status >= 500) return true;
@@ -3881,7 +3882,9 @@ function sunsuDebeReintentar(status, data, accion, body) {
 }
 function reintentarLectura(accion, body) {
   var intento = Number(body && body._reintento) || 0;
-  return new Promise(function (r) { setTimeout(r, [900, 2200, 4500][intento] || 4500); }).then(function () {
+  var base = [700, 1800][intento] || 1800;
+  var espera = Math.round(base * (0.55 + Math.random() * 0.9));
+  return new Promise(function (r) { setTimeout(r, espera); }).then(function () {
     return apiRed(accion, Object.assign({}, body, { _reintento: intento + 1 }));
   });
 }
@@ -4815,6 +4818,45 @@ async function montarAvisosDash(c) {
     } else root.insertAdjacentHTML("afterbegin", html);
   }
 }
+function swrDato(accion, body) {
+  const hit = typeof sunsuSwrGet === "function" ? sunsuSwrGet(accion, body || {}) : null;
+  return hit && hit.d && !hit.d.error ? hit.d : null;
+}
+function htmlInicioArmado(data, dash, apr, notif, vch) {
+  const homeFail = data && data.error && !data.bajos ? fail(data) + `<p class="note">Inicio lee el inventario ERP. Si la base todavía no tiene 0009, el resto de módulos de hoja sigue disponible.</p>` : "";
+  let pulso = htmlStaffHome();
+  if (state.admin) {
+    if (dash && !dash.error && dash.hoy) {
+      pulso = htmlDashboard(Object.assign({}, dash, { aprobaciones: apr && !apr.error ? apr : { total: 0, grupos: [] } }));
+    } else if (dash) pulso = fail(dash);
+    pulso = htmlDashTop(alertasDashboard(apr, notif, alertasOcultas(), vch)) + pulso;
+  }
+  const bajos = ((data && data.bajos) || []).slice(0, 8).map((b) => `<div class="row"><div class="sku">${esc(b.sku)}</div><div><div class="name">${esc(b.nombre)}</div></div><div class="meta">${esc(b.bodega)} · ${esc(b.stock)} / mín ${esc(b.stock_min)}</div></div>`).join("");
+  const oc = acceso("compras") !== "no" ? `<div class="card"><div class="k">Órdenes abiertas</div><div class="v">${esc((data && data.ocAbiertas) ?? 0)}</div></div>` : "";
+  const ops = data && data.error && !data.bajos ? "" : `<div class="grid">${oc}<div class="card"><div class="k">Bajo mínimo</div><div class="v">${esc(((data && data.bajos) || []).length)}</div></div><div class="card"><div class="k">Avisos</div><div class="v">${esc(((data && data.avisos) || []).length)}</div></div></div><h2>Para reponer</h2><div class="list">${bajos || `<p class="note">Nada bajo el mínimo, o los mínimos todavía no están cargados.</p>`}</div>`;
+  const avisosHead = state.admin ? htmlDashAvisosFoot(alertasDashboard(apr, notif, alertasOcultas(), vch), []) : "";
+  return homeFail + avisosHead + pulso + ops;
+}
+function refrescarInicioFondo() {
+  if (window._inicioRefresh) return window._inicioRefresh;
+  window._inicioRefresh = (async () => {
+    try {
+      const jobs = [api("home").then((d) => { if (d && !d.error && typeof sunsuSwrSet === "function") sunsuSwrSet("home", {}, d); return d; })];
+      if (state.admin) {
+        jobs.push(api("getDashboardHoy", {}).then((d) => { if (d && !d.error && d.hoy && typeof sunsuSwrSet === "function") sunsuSwrSet("getDashboardHoy", {}, d); return d; }));
+        jobs.push(api("aprobaciones_pendientes", {}).then((d) => { if (d && !d.error && typeof sunsuSwrSet === "function") sunsuSwrSet("aprobaciones_pendientes", {}, d); return d; }).catch(() => null));
+        jobs.push(api("notif_mias", {}).then((d) => { if (d && !d.error && typeof sunsuSwrSet === "function") sunsuSwrSet("notif_mias", {}, d); return d; }).catch(() => null));
+        jobs.push(api("voucher_alertas", {}).then((d) => { if (d && !d.error && typeof sunsuSwrSet === "function") sunsuSwrSet("voucher_alertas", {}, d); return d; }).catch(() => null));
+      }
+      await Promise.all(jobs);
+      window._inicioSkipRefresh = true;
+      const h = location.hash || "";
+      if (/#\/m\/(inicio|citas)/.test(h) && !hayEdicionAbierta()) void draw();
+    } catch { /* el pintado cacheado se queda */ }
+    finally { window._inicioRefresh = null; }
+  })();
+  return window._inicioRefresh;
+}
 async function renderInicioBeta() {
   if (esVisorRol()) {
     return '<div class="dash-head"><div class="hola">Hola, ' + esc((state.user && (state.user.name || state.user.nombre)) || "Skin Analysis") + '</div></div>' +
@@ -4823,28 +4865,40 @@ async function renderInicioBeta() {
       '<button class="btn ghost" type="button" data-go="#/m/agenda">Agenda</button></p></div>';
   }
   if (!state.admin && window.MCStaffHome) return window.MCStaffHome.render();
-  const data = await api("home");
-  const homeFail = data.error && !data.bajos ? fail(data) + `<p class="note">Inicio lee el inventario ERP. Si la base todavía no tiene 0009, el resto de módulos de hoja sigue disponible.</p>` : "";
-  let pulso = htmlStaffHome();
-  let apr = null, notif = null, vch = null;
-  if (state.admin) {
-    const cached = typeof sunsuSwrGet === "function" ? sunsuSwrGet("getDashboardHoy", {}) : null;
-    const pack = await Promise.all([api("getDashboardHoy", {}), api("aprobaciones_pendientes", {}), api("notif_mias", {}).catch(() => null), Promise.resolve(api("voucher_alertas", {})).catch(() => null)]);
-    const dash = (pack[0] && !pack[0].error && pack[0].hoy) ? pack[0] : (cached && cached.d && cached.d.hoy ? cached.d : pack[0]);
-    apr = pack[1]; notif = pack[2]; vch = pack[3];
-    if (dash && !dash.error && dash.hoy) {
-      if (typeof sunsuSwrSet === "function") sunsuSwrSet("getDashboardHoy", {}, dash);
-      pulso = htmlDashboard(Object.assign({}, dash, { aprobaciones: apr && !apr.error ? apr : { total: 0, grupos: [] } }));
-    } else pulso = fail(dash);
-    // TK156 (Emilia t693u): arriba en el Dashboard «👁 Ver como…» y «⚠️ Alertas (N) ▾» con × para descartar.
-    pulso = htmlDashTop(alertasDashboard(apr, notif, alertasOcultas(), vch)) + pulso;
+  const cachedHome = swrDato("home", {});
+  const cachedDash = swrDato("getDashboardHoy", {});
+  const cachedApr = swrDato("aprobaciones_pendientes", {});
+  const cachedNotif = swrDato("notif_mias", {});
+  const cachedVch = swrDato("voucher_alertas", {});
+  if (cachedHome && (!state.admin || (cachedDash && cachedDash.hoy))) {
+    if (window._inicioSkipRefresh) window._inicioSkipRefresh = false;
+    else void refrescarInicioFondo();
+    return htmlInicioArmado(cachedHome, cachedDash, cachedApr, cachedNotif, cachedVch);
   }
-  const bajos = (data.bajos || []).slice(0, 8).map((b) => `<div class="row"><div class="sku">${esc(b.sku)}</div><div><div class="name">${esc(b.nombre)}</div></div><div class="meta">${esc(b.bodega)} · ${esc(b.stock)} / mín ${esc(b.stock_min)}</div></div>`).join("");
-  const oc = acceso("compras") !== "no" ? `<div class="card"><div class="k">Órdenes abiertas</div><div class="v">${esc(data.ocAbiertas ?? 0)}</div></div>` : "";
-  const ops = data.error && !data.bajos ? "" : `<div class="grid">${oc}<div class="card"><div class="k">Bajo mínimo</div><div class="v">${esc((data.bajos || []).length)}</div></div><div class="card"><div class="k">Avisos</div><div class="v">${esc((data.avisos || []).length)}</div></div></div><h2>Para reponer</h2><div class="list">${bajos || `<p class="note">Nada bajo el mínimo, o los mínimos todavía no están cargados.</p>`}</div>`;
-  // TK225: avisos compactos arriba, nunca la tarjeta grande «Asignado a ti» ni un banner de 4 líneas.
-  const avisosHead = state.admin ? htmlDashAvisosFoot(alertasDashboard(apr, notif, alertasOcultas(), vch), []) : "";
-  return homeFail + avisosHead + pulso + ops;
+  // Primera pintura: home + dashboard. Alertas lentas (voucher/aprobaciones/notif) no bloquean.
+  const data = await api("home");
+  if (data && !data.error && typeof sunsuSwrSet === "function") sunsuSwrSet("home", {}, data);
+  let dash = cachedDash, apr = cachedApr, notif = cachedNotif, vch = cachedVch;
+  if (state.admin) {
+    const fresco = await api("getDashboardHoy", {});
+    if (fresco && !fresco.error && fresco.hoy) {
+      dash = fresco;
+      if (typeof sunsuSwrSet === "function") sunsuSwrSet("getDashboardHoy", {}, fresco);
+    } else if (!(dash && dash.hoy)) dash = fresco;
+    void Promise.all([
+      api("aprobaciones_pendientes", {}).catch(() => null),
+      api("notif_mias", {}).catch(() => null),
+      api("voucher_alertas", {}).catch(() => null),
+    ]).then((pack) => {
+      if (pack[0] && !pack[0].error && typeof sunsuSwrSet === "function") sunsuSwrSet("aprobaciones_pendientes", {}, pack[0]);
+      if (pack[1] && !pack[1].error && typeof sunsuSwrSet === "function") sunsuSwrSet("notif_mias", {}, pack[1]);
+      if (pack[2] && !pack[2].error && typeof sunsuSwrSet === "function") sunsuSwrSet("voucher_alertas", {}, pack[2]);
+      window._inicioSkipRefresh = true;
+      const h = location.hash || "";
+      if (/#\/m\/(inicio|citas)/.test(h) && !hayEdicionAbierta()) void draw();
+    });
+  }
+  return htmlInicioArmado(data, dash, apr, notif, vch);
 }
 
 function codigoCat(sku) {
@@ -9389,20 +9443,10 @@ function fmtNotifFecha(iso) {
   if (Number.isNaN(d.getTime())) return "";
   return d.toLocaleString("es-EC", { timeZone: "America/Guayaquil", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
-async function abrirNotificaciones() {
-  const data = await api("notif_mias", {});
-  const items = (data && data.items) || [];
-  const overlay = document.createElement("div");
-  overlay.className = "notif-overlay";
-  overlay.innerHTML = `<div class="notif-sheet"><div class="notif-line"><b>Avisos</b><button type="button" class="btn ghost small" id="notif-x">×</button></div>` +
-    (items.length ? items.map((it) => `<button type="button" class="notif-item${it.leida ? "" : " nueva"}" data-notif="${esc(it.id)}" data-link="${esc(it.link || "#/m/solicitudes")}"><b>${esc(it.titulo || "Aviso")}</b><span>${esc(it.cuerpo || "")}</span><em>${esc(fmtNotifFecha(it.fecha))}</em></button>`).join("") : `<p class="note">No tienes avisos.</p>`) +
-    `<p class="note" style="margin-top:12px"><button class="btn ghost small" type="button" id="notif-mias">Ver mis solicitudes</button></p></div>`;
-  document.body.appendChild(overlay);
-  const cerrar = () => overlay.remove();
-  overlay.addEventListener("click", (ev) => { if (ev.target === overlay) cerrar(); });
-  var _el = overlay.querySelector("#notif-x"); if (_el) _el.onclick = cerrar;
-  const mias = overlay.querySelector("#notif-mias");
-  if (mias) mias.onclick = () => { cerrar(); go("#/m/solicitudes"); };
+function htmlNotifItems(items) {
+  return (items && items.length ? items.map((it) => `<button type="button" class="notif-item${it.leida ? "" : " nueva"}" data-notif="${esc(it.id)}" data-link="${esc(it.link || "#/m/solicitudes")}"><b>${esc(it.titulo || "Aviso")}</b><span>${esc(it.cuerpo || "")}</span><em>${esc(fmtNotifFecha(it.fecha))}</em></button>`).join("") : `<p class="note">No tienes avisos.</p>`);
+}
+function cablearNotifOverlay(overlay, cerrar) {
   overlay.querySelectorAll("[data-notif]").forEach((b) => {
     b.onclick = async () => {
       const id = b.getAttribute("data-notif");
@@ -9413,10 +9457,50 @@ async function abrirNotificaciones() {
       if (link && link !== "#") go(link);
     };
   });
-  const ids = items.filter((it) => !it.leida).map((it) => it.id);
-  if (ids.length) {
-    try { await api("notif_leer", { ids, todas: false }); } catch { /* ok */ }
-    void pintarBadgeNotif();
+}
+function notifCacheadas() {
+  try {
+    const D = window.SunsuDatos;
+    if (D && D._mem && typeof D._clave === "function" && typeof cuentaCache === "function") {
+      const k = D._clave(cuentaCache(), "notif_mias", {});
+      if (D._mem.has(k) && D._mem.get(k) && D._mem.get(k).d) return D._mem.get(k).d;
+    }
+  } catch { /* sin almacén */ }
+  return swrDato("notif_mias", {});
+}
+async function marcarNotifLeidas(items) {
+  const ids = (items || []).filter((it) => !it.leida).map((it) => it.id);
+  if (!ids.length) return;
+  try { await api("notif_leer", { ids, todas: false }); } catch { /* ok */ }
+  void pintarBadgeNotif();
+}
+async function abrirNotificaciones() {
+  const cached = notifCacheadas();
+  const overlay = document.createElement("div");
+  overlay.className = "notif-overlay";
+  const items0 = (cached && cached.items) || [];
+  overlay.innerHTML = `<div class="notif-sheet"><div class="notif-line"><b>Avisos</b><button type="button" class="btn ghost small" id="notif-x">×</button></div><div data-notif-lista>` +
+    (cached ? htmlNotifItems(items0) : `<p class="note">Avisos</p>`) +
+    `</div><p class="note" style="margin-top:12px"><button class="btn ghost small" type="button" id="notif-mias">Ver mis solicitudes</button></p></div>`;
+  document.body.appendChild(overlay);
+  const cerrar = () => overlay.remove();
+  overlay.addEventListener("click", (ev) => { if (ev.target === overlay) cerrar(); });
+  var _el = overlay.querySelector("#notif-x"); if (_el) _el.onclick = cerrar;
+  const mias = overlay.querySelector("#notif-mias");
+  if (mias) mias.onclick = () => { cerrar(); go("#/m/solicitudes"); };
+  cablearNotifOverlay(overlay, cerrar);
+  if (cached) void marcarNotifLeidas(items0);
+  const data = await api("notif_mias", {});
+  if (!overlay.parentNode) return;
+  if (data && !data.error) {
+    if (typeof sunsuSwrSet === "function") sunsuSwrSet("notif_mias", {}, data);
+    const lista = overlay.querySelector("[data-notif-lista]");
+    if (lista) lista.innerHTML = htmlNotifItems(data.items || []);
+    cablearNotifOverlay(overlay, cerrar);
+    if (!cached) void marcarNotifLeidas(data.items || []);
+  } else if (!cached) {
+    const lista = overlay.querySelector("[data-notif-lista]");
+    if (lista) lista.innerHTML = `<p class="note">No se pudieron cargar los avisos.</p>`;
   }
 }
 /** Título claro de una solicitud. Mantener alineado con solicitud_titulo.ts */
@@ -9915,7 +9999,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-19-PAQ10"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-19-PAQ10PERF"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -10110,11 +10194,11 @@ function mostrarNuevaVersion() { if (window.SunsuUpdate) window.SunsuUpdate.pint
 function revisarVersionServidor() { if (window.SunsuUpdate) window.SunsuUpdate.revisarVersionServidor(); }
 window.SunsuUpdate.init();
 </script>
-<script src="mc-datos.js?v=20261218rcp"></script>
+<script src="mc-datos.js?v=20261219perf"></script>
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261204etq"></script>
 <script src="descuento_justif.js?v=20261211dev89"></script>
-<script src="beta-screens.js?v=20261218migopdf"></script>
+<script src="beta-screens.js?v=20261219perf"></script>
 <script src="mc-rol.js?v=20261212dev101l"></script>
 <script src="beta-inline.js?v=20261212dev101l"></script>
 <script src="mc-productos.js?v=20261207bod1"></script>
@@ -10126,7 +10210,7 @@ window.SunsuUpdate.init();
 <script src="mc-transferencias.js?v=20261120tk179"></script>
 <script src="mc-ajustes.js?v=20261120tk179"></script>
 <script src="mc-wa.js?v=20261124tk217"></script>
-<script src="mc-tickets.js?v=20261218migopdf"></script>
+<script src="mc-tickets.js?v=20261219perf"></script>
 <script src="mc-maestro.js?v=20261217err522"></script>
 <script src="mc-empleados.js?v=20261120tk179"></script>
 <script src="mc-edit.js?v=20261120tk179"></script>
@@ -10134,10 +10218,10 @@ window.SunsuUpdate.init();
 <script src="mc-aperturas.js?v=20261120tk179"></script>
 <script src="mc-acceso.js?v=20261120tk179"></script>
 <script src="mc-barras.js?v=20261212dev101l"></script>
-<script src="mc-caja.js?v=20261218migopdf"></script>
+<script src="mc-caja.js?v=20261219perf"></script>
 <script src="mc-giftcards.js?v=20261128gcval"></script>
 <script src="mc-multas.js?v=20261125dev37"></script>
-<script src="mc-clientes.js?v=20261217err522"></script>
+<script src="mc-clientes.js?v=20261219perf"></script>
 <script src="mc-clientes-dup.js?v=20261120tk179"></script>
 <script src="mc-docpdf.js?v=20261216asdesc"></script>
 <script src="mc-compras.js?v=20261216ocpdf2"></script>

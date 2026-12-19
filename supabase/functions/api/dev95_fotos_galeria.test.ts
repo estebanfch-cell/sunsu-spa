@@ -29,8 +29,8 @@ describe("DEV-95 · código", () => {
     assert.match(bs, /aviso\(\(e&&e\.mensajeFoto\)\|\|'❌ No se pudo leer una imagen'/);
   });
   it("caché del sw y ?v= actualizados", () => {
-    assert.match(readFileSync(new URL("sw.js", root), "utf8"), /const CACHE = "sunsu-2026-12-19-PAQ10"/);
-    assert.match(readFileSync(new URL("index.html", root), "utf8"), /beta-screens\.js\?v=20261218migopdf/);
+    assert.match(readFileSync(new URL("sw.js", root), "utf8"), /const CACHE = "sunsu-2026-12-19-PAQ10PERF"/);
+    assert.match(readFileSync(new URL("index.html", root), "utf8"), /beta-screens\.js\?v=20261219perf/);
   });
 });
 

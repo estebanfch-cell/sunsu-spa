@@ -1982,6 +1982,29 @@
       return new Promise(function (ok) { colaPre.push({ k: k, cliente: cliente || "", ok: ok }); sigPre(); });
     },
     limpiarLineasCache: limpiarLineasCache,
+    parcharFactura: function (clave, factura) {
+      var k = String(clave || ""), fac = String(factura || "");
+      if (!k || !fac) return;
+      if (K.d && String(K.d.clave) === k) {
+        K.d.factura = fac;
+        if (K.d.ticket) K.d.ticket.factura = fac;
+        if (K.d.info) K.d.info.factura = fac;
+        K.d.falta_factura = false;
+        if (Array.isArray(K.d.campos)) K.d.campos = K.d.campos.map(function (c) { return c && c[0] === "factura" ? [c[0], c[1], fac] : c; });
+      }
+      var listas = [window._histVisibles, window._histData, window._histBase];
+      listas.forEach(function (L) {
+        (L || []).forEach(function (t) {
+          var ck = (t && (t.so_num || t.clave)) || "";
+          if (ck === k) { t.factura = fac; t.fac_7 = fac; t.fac = fac; t.falta_factura = false; }
+        });
+      });
+      try {
+        if (window.SunsuDatos && typeof window.SunsuDatos.poner === "function") {
+          /* la lista se revalida en segundo plano; el parche local evita el hueco */
+        }
+      } catch (xP) {}
+    },
     tarjetaFresca: tarjetaFresca, armarCard: armarCard,
     claveDe: function (t) { return (t && t.so_num) || (t && t.tkRow ? "r" + t.tkRow : ""); }, cacheLineasLista: cacheLineasLista, lineasCacheDe: lineasCacheDe,
     isDirty: function () { return !!K.dirty; },
@@ -2287,8 +2310,12 @@
         if (!r || r.error) { toast2((r && r.error) || "No se pudo asociar", true); btn.disabled = false; return; }
         toast2(r.anterior ? "Factura cambiada a " + r.factura : "Factura " + r.factura + " asociada");
         cerrar(box);
-        if (typeof onDone === "function") Promise.resolve(onDone(r));
-        else if (window.MCTickets && typeof window.MCTickets.reload === "function") window.MCTickets.reload();
+        try { if (window.MCTickets && typeof window.MCTickets.parcharFactura === "function") window.MCTickets.parcharFactura(clave, r.factura); } catch (xF) {}
+        try {
+          if (typeof _histPintarLocal === "function") _histPintarLocal(!!window._histEsStaff);
+        } catch (xH) {}
+        if (typeof onDone === "function") Promise.resolve(onDone(r)).catch(function () {});
+        else if (window.MCTickets && typeof window.MCTickets.reload === "function") setTimeout(function () { window.MCTickets.reload(); }, 0);
       }).catch(function (err) { toast2((err && err.message) || String(err), true); btn.disabled = false; });
     };
     if (prefac) { inp.value = prefac; buscar(); }

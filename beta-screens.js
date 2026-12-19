@@ -7546,7 +7546,15 @@ function _histCargarThumbs(root){
       });
       var resto=(r.faltan||[]).concat(L.slice(60));
       if(resto.length) lote(resto);
-    }).catch(function(){ L.forEach(uno); });
+    }).catch(function(){
+      var i=0;
+      function paso(){
+        if(i>=L.length) return;
+        var trozo=L.slice(i, i+3); i+=3;
+        Promise.all(trozo.map(uno)).then(paso);
+      }
+      paso();
+    });
   }
   lote(ids);
 }

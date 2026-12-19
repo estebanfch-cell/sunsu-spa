@@ -54,21 +54,30 @@ export function efectivoMigoPorRegistrar(facturas: Row[], movs: Row[], desde: st
   return out;
 }
 
-/** Motivo con el que el sistema anula un MIGO:* cuando la factura ya no tiene efectivo. Un admin que anula a mano usa otro texto. */
-export const MOTIVO_MIGO_SIN_EFECTIVO = "Factura Migo corregida: ya no hay efectivo";
+/** Motivo con el que el sistema anula un MIGO:* cuando la factura ya no tiene efectivo. */
+export const MOTIVO_MIGO_SIN_EFECTIVO = "Migo: la factura ya no tiene efectivo";
 
-export type AjusteMigo =
-  | { accion: "anular"; id: string; ref: string; entrada: number; motivo: string }
-  | { accion: "ajustar"; id: string; ref: string; entradaAntes: number; entrada: number; detalle: string }
-  | { accion: "restaurar"; id: string; ref: string; entrada: number; detalle: string };
+export type AjusteMigo = {
+  id: string;
+  ref: string;
+  accion: "anular" | "ajustar" | "reactivar";
+  entradaAntes: number;
+  entradaDespues: number;
+  motivo: string;
+};
+
+function anuladoPorSistemaMigo(m: Row): boolean {
+  return m.anulado === true && s(m.anulado_por) === "sistema";
+}
 
 /**
- * Concilia movimientos MIGO:* ya registrados con la factura viva. Si Migo corrige el cobro
- * (todo a tarjeta, u otro monto de efectivo) hay que anular o ajustar, nunca borrar.
- * Solo mira facturas desde `desde` (apertura / último cuadre): lo anterior ya está en el conteo.
- * Un MIGO anulado a mano por un admin no se restaura.
+ * Concilia movimientos MIGO:* ya registrados contra las facturas vivas.
+ * Si la factura ahora tiene $0 de efectivo, se anula (queda el historial).
+ * Si el monto de efectivo cambió, se ajusta la misma fila (el índice único impide otra ref).
+ * Si el sistema la anuló y el efectivo volvió, se reactiva. Un anulado de admin no se toca.
+ * Solo facturas con fecha >= desde (después del último cuadre / apertura).
  */
-export function efectivoMigoPorReconciliar(facturas: Row[], movs: Row[], desde: string): AjusteMigo[] {
+export function reconciliarEfectivoMigo(facturas: Row[], movs: Row[], desde: string): AjusteMigo[] {
   const porRef = new Map<string, Row>();
   for (const f of facturas) {
     const ref = refMigo(f.factura);
@@ -81,21 +90,16 @@ export function efectivoMigoPorReconciliar(facturas: Row[], movs: Row[], desde: 
     const f = porRef.get(ref);
     if (!f) continue;
     if (s(f.fecha).slice(0, 10) < desde) continue;
-    const monto = efectivoDeFactura(f);
-    const actual = round2(n(m.entrada));
-    const corta = ref.slice(5).replace(/^0+/, "");
-    const detalle = "Efectivo factura Migo " + corta + (s(f.cliente) ? " · " + s(f.cliente) : "");
-    const autoAnulado = m.anulado === true && s(m.anulado_motivo) === MOTIVO_MIGO_SIN_EFECTIVO;
-    if (m.anulado === true) {
-      if (autoAnulado && monto > 0) out.push({ accion: "restaurar", id: s(m.id), ref, entrada: monto, detalle });
-      continue;
-    }
-    if (!(monto > 0)) {
-      out.push({ accion: "anular", id: s(m.id), ref, entrada: actual, motivo: MOTIVO_MIGO_SIN_EFECTIVO });
-      continue;
-    }
-    if (Math.abs(actual - monto) >= 0.01) {
-      out.push({ accion: "ajustar", id: s(m.id), ref, entradaAntes: actual, entrada: monto, detalle });
+    const cash = efectivoDeFactura(f);
+    const antes = round2(n(m.entrada));
+    if (m.anulado !== true) {
+      if (!(cash > 0)) {
+        out.push({ id: s(m.id), ref, accion: "anular", entradaAntes: antes, entradaDespues: 0, motivo: MOTIVO_MIGO_SIN_EFECTIVO + " · $" + antes.toFixed(2) });
+      } else if (Math.abs(cash - antes) >= 0.01) {
+        out.push({ id: s(m.id), ref, accion: "ajustar", entradaAntes: antes, entradaDespues: cash, motivo: "Migo: efectivo $" + antes.toFixed(2) + " → $" + cash.toFixed(2) });
+      }
+    } else if (anuladoPorSistemaMigo(m) && cash > 0) {
+      out.push({ id: s(m.id), ref, accion: "reactivar", entradaAntes: antes, entradaDespues: cash, motivo: "Migo: volvió el efectivo $" + cash.toFixed(2) });
     }
   }
   return out;

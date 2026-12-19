@@ -104,8 +104,21 @@ async function ticketsVentana(ctx: Ctx, v: VentanaTickets): Promise<Row[]> {
 export async function ticketsParaCuadre(ctx: Ctx, ventana?: VentanaTickets): Promise<Row[]> {
   const tickets = ventana ? await ticketsVentana(ctx, ventana) : (await todas(ctx, "tickets")).filter((t) => !t.borrado_at);
   const canc = new Set((await todas(ctx, "beta_ticket_cancelados")).filter((c) => c.revertido !== true).map((c) => n(c.ticket_id)));
-  const cabs = new Map((await todas(ctx, "beta_tickets")).map((c) => [s(c.clave), c]));
-  const lineasAll = await todas(ctx, "beta_ticket_lineas");
+  const clavesTk = [...new Set(tickets.map((t) => claveDe(t, leerSerie(t, "so_num"))).filter(Boolean))];
+  let cabRows: Row[] = [];
+  let lineasAll: Row[] = [];
+  if (ventana && clavesTk.length && clavesTk.length <= 400) {
+    try {
+      cabRows = (await consultar(ctx.db, "beta_tickets", { filtros: [{ col: "clave", op: "in", val: clavesTk }], limite: clavesTk.length + 8 })).rows;
+    } catch { cabRows = await todas(ctx, "beta_tickets"); }
+    try {
+      lineasAll = (await consultar(ctx.db, "beta_ticket_lineas", { filtros: [{ col: "ticket_clave", op: "in", val: clavesTk }] })).rows;
+    } catch { lineasAll = await todas(ctx, "beta_ticket_lineas"); }
+  } else {
+    cabRows = await todas(ctx, "beta_tickets");
+    lineasAll = await todas(ctx, "beta_ticket_lineas");
+  }
+  const cabs = new Map(cabRows.map((c) => [s(c.clave), c]));
   const lineasByClave = new Map<string, Row[]>();
   for (const l of lineasAll) {
     const k = s(l.ticket_clave);
@@ -276,9 +289,17 @@ async function syncFlags(ctx: Ctx, actor: string, deseadas: FlagDeseada[]): Prom
   return { creadas, resueltas, nuevas };
 }
 
-async function facturasYaVinculadas(ctx: Ctx): Promise<Set<string>> {
+async function facturasYaVinculadas(ctx: Ctx, solo?: string[]): Promise<Set<string>> {
   const set = new Set<string>();
-  for (const L of await todas(ctx, "beta_cuadre_link")) {
+  let links: Row[] = [];
+  if (solo && solo.length && solo.length <= 400) {
+    try {
+      links = (await consultar(ctx.db, "beta_cuadre_link", { filtros: [{ col: "factura", op: "in", val: solo }], limite: solo.length + 8 })).rows;
+    } catch { links = await todas(ctx, "beta_cuadre_link"); }
+  } else {
+    links = await todas(ctx, "beta_cuadre_link");
+  }
+  for (const L of links) {
     if (s(L.factura)) set.add(s(L.factura));
     const arr = Array.isArray(L.facturas) ? L.facturas as unknown[] : [];
     for (const f of arr) if (s(f)) set.add(s(f));
@@ -600,7 +621,7 @@ function pdfYaEnlazado(datos: Row, fac: string): string {
   return "";
 }
 
-/** Metadatos de PDFs Migo (sin data_b64). Nunca se baja app_archivos entera. */
+/** Metadatos de PDFs Migo (sin data_b64). Nunca se baja app_archivos entera ni el blob. */
 async function archivosFacturaMigo(ctx: Ctx): Promise<Row[]> {
   try {
     return (await consultar(ctx.db, "app_archivos", {
@@ -826,7 +847,8 @@ extend("migo_cuadre_estado", ADMIN, async (_p, ctx) => {
 extend("migo_borradores_lista", "any", async (_p, ctx, ses) => {
   const rows = await todas(ctx, "beta_migo_borradores");
   const vivas = rows.filter((b0) => borradorSePuedeVincular(b0.estado));
-  const linkedFac = await facturasYaVinculadas(ctx);
+  const facsLista = [...new Set(rows.map((b0) => s(b0.factura)).filter(Boolean))];
+  const linkedFac = await facturasYaVinculadas(ctx, facsLista);
   const sinTicket = (b0: Row) => !s(b0.ticket_clave) && !n(b0.ticket_id) && !linkedFac.has(s(b0.factura));
   const gestiona = puedeGestionarBorradores(ses);
   // Admin: «mias» = ya completadas, pendientes de aprobar (sin ticket).
@@ -852,7 +874,16 @@ extend("migo_borradores_lista", "any", async (_p, ctx, ses) => {
     claves: mostrados.flatMap((b0) => clavesDeBorrador(b0)),
     ids: mostrados.map((b0) => n(b0.ticket_id)).filter((x) => x > 0),
   });
-  const vivos = new Map(facturasDeFilas(await todas(ctx, "beta_migo_facturas_vivo")).map((f) => [f.factura, f]));
+  let vivoRows: Row[] = [];
+  const facsMostradas = [...new Set(mostrados.map((b0) => s(b0.factura)).filter(Boolean))];
+  if (facsMostradas.length && facsMostradas.length <= 400) {
+    try {
+      vivoRows = (await consultar(ctx.db, "beta_migo_facturas_vivo", { filtros: [{ col: "factura", op: "in", val: facsMostradas }], limite: facsMostradas.length + 8 })).rows;
+    } catch { vivoRows = await todas(ctx, "beta_migo_facturas_vivo"); }
+  } else {
+    vivoRows = await todas(ctx, "beta_migo_facturas_vivo");
+  }
+  const vivos = new Map(facturasDeFilas(vivoRows).map((f) => [f.factura, f]));
   const catB = await catalogoBorradores(ctx);
   const conPub = (b0: Row, conCand = false) => {
     const vb = vivos.get(s(b0.factura));
