@@ -8868,8 +8868,11 @@ function _pintaDashboard(c,d,st){
     var topProd='<div class="card dsh-card"><div class="dsh-t">Top 5 productos <span class="dsh-sub" style="text-transform:none">'+_dN(d.productosVendidos)+' productos vendidos</span></div><div id="dsh-prod">'+_dProdHtml(d)+'</div></div>';
     var topCli='<div class="card dsh-card"><div class="dsh-t">Top 5 clientas</div>'
       +_dRank(d.topClientas,function(x){return {n:x.val,txt:_dM(x.val)};},function(x){return _dN(x.tickets)+' ticket'+(x.tickets===1?'':'s')+' · '+_dP(x.pct)+' del total';},function(x){return _dE(x.nombre);},function(x){return x.key?['clienta',x.key,x.nombre]:null;})+'</div>';
+    var porC=(d.porCosmetologa||[]).filter(function(x){ var nom=String(x.nombre||'').toLowerCase().replace(/\s+/g,' ').trim(); return nom!=='migo' && ((x.val||0)>0||(x.faciales||0)>0); });
+    var totC=porC.reduce(function(s,x){return s+(Number(x.val)||0);},0);
+    porC=porC.map(function(x){ return {nombre:x.nombre,tickets:x.tickets,faciales:x.faciales,val:x.val,pct:totC?Math.round((Number(x.val)||0)/totC*1000)/10:0}; });
     var cosm='<div class="card dsh-card"><div class="dsh-t">Venta por cosmetóloga <span class="dsh-sub" style="text-transform:none">quién atendió el ticket</span></div>'
-      +_dRank((d.porCosmetologa||[]).filter(function(x){return (x.val||0)>0||(x.faciales||0)>0;}),function(x){return {n:x.val,txt:_dM(x.val)};},function(x){return _dN(x.tickets)+' tickets · '+_dN(x.faciales)+' faciales · '+_dP(x.pct)+' del total';},function(x){return _dE(x.nombre);},function(x){return ['cosmetologa',x.nombre,x.nombre];})+'</div>';
+      +_dRank(porC,function(x){return {n:x.val,txt:_dM(x.val)};},function(x){return _dN(x.tickets)+' tickets · '+_dN(x.faciales)+' faciales · '+_dP(x.pct)+' del total';},function(x){return _dE(x.nombre);},function(x){return ['cosmetologa',x.nombre,x.nombre];})+'</div>';
     var vc=d.ventasCompras||[], vmax=Math.max.apply(null,vc.map(function(x){return Math.max(x.ventas||0,x.compras||0);}).concat([1]));
     var vcBars='<div style="display:flex;align-items:flex-end;gap:8px;height:120px;margin-top:6px">'+vc.map(function(x){
       return '<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:3px"><div style="display:flex;align-items:flex-end;gap:2px;height:100px">'
