@@ -14,6 +14,7 @@ import {
 import { factorComisionTicket } from "./fecha_atencion.ts";
 import { acceso, esAdmin, esPropio, matrizDe } from "./permisos.ts";
 import { hayTelWa, telefonoDeFuentes } from "./wa_lib.ts";
+import { cerrarAvisosDeRef, resolverAvisosObsoletos } from "./avisos_auto.ts";
 type R = Record<string, unknown>;
 
 async function mapaTelSeguimiento(ctx: Ctx): Promise<Map<string, string>> {
@@ -711,6 +712,8 @@ extend("updatePermiso", ADMIN, async (p, ctx, ses) => {
   await ctx.db.write(actorOf(ses), "permisos", "update", { sheet_row: row.sheet_row }, {
     estado: s(p.estado) || s(row.estado), aprobado_por: ses.name, ingresado_en_jibble: s(p.jibble || row.ingresado_en_jibble),
   });
+  try { await cerrarAvisosDeRef(ctx, actorOf(ses), s(row.id_1) || String(row.sheet_row)); } catch { /* el aviso no frena */ }
+  try { await resolverAvisosObsoletos(ctx, actorOf(ses)); } catch { /* el aviso no frena */ }
   return { ok: true };
 });
 

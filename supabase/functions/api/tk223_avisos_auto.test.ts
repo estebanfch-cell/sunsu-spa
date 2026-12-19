@@ -102,13 +102,13 @@ describe("TK223 · notif_mias apaga avisos resueltos", () => {
     ]);
     const r = await h("notif_mias", "adm");
     const items = (r.items || []) as Row[];
-    const ids = items.filter((x) => !x.leida).map((x) => s(x.id));
-    assert.equal(items.find((x) => x.id === "n-edit")?.leida, true);
-    assert.equal(items.find((x) => x.id === "n-perm")?.leida, true);
-    assert.equal(items.find((x) => x.id === "n-cf")?.leida, true);
+    const ids = items.filter((x) => !x.leida || x.pendiente).map((x) => s(x.id));
+    assert.ok(!items.some((x) => x.id === "n-edit"), "la edición ya aprobada desaparece de la lista");
+    assert.ok(!items.some((x) => x.id === "n-perm"), "el permiso ya aprobado desaparece de la lista");
+    assert.ok(!items.some((x) => x.id === "n-cf"), "el conteo ya aprobado desaparece de la lista");
     assert.ok(ids.includes("n-fyi"), "el aviso FYI sigue hasta leerlo o descartarlo");
-    assert.ok(ids.some((id) => String(id).startsWith("sol:")), "la solicitud pendiente sigue como aviso virtual");
-    assert.equal(r.sinLeer, ids.length);
+    assert.ok(items.some((x) => x.pendiente && (String(x.id).startsWith("sol:") || s(x.ref_id) === "7360aaed-1996-4a11-95d9-bd507f468a46")), "la solicitud pendiente sigue como aviso vivo");
+    assert.equal(r.sinLeer, items.filter((x) => x.pendiente || !x.leida).length);
     const rows = db.tables.get("beta_notificaciones") || [];
     assert.ok(rows.find((x) => x.id === "n-edit")?.leida_at);
     assert.ok(rows.find((x) => x.id === "n-perm")?.leida_at);
@@ -127,7 +127,7 @@ describe("TK223 · notif_mias apaga avisos resueltos", () => {
     const ok = await h("asis_permiso_resolver", "adm", { id: "p-9", estado: "APROBADO" });
     assert.equal(ok.ok, true, String(ok.error || ""));
     const admin = await h("notif_mias", "adm");
-    assert.ok(!(admin.items as Row[]).some((x) => x.id === "n-admin" && !x.leida));
+    assert.ok(!(admin.items as Row[]).some((x) => x.id === "n-admin" || s(x.ref_id) === "p-9"));
     const cos = await h("notif_mias", "cos");
     assert.ok((cos.items as Row[]).some((x) => x.tipo === "permiso_aprobado" && !x.leida));
   });
@@ -170,8 +170,8 @@ describe("TK223 · UI", () => {
     assert.match(html, /api\("voucher_alertas"/);
     assert.match(html, /asis_permiso_resolver[\s\S]{0,400}pintarBadgeNotif/);
     assert.match(html, /solicitud_resolver[\s\S]{0,250}pintarBadgeNotif/);
-assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-19-TKADMIN"/);
-    assert.match(sw, /const CACHE = "sunsu-2026-12-19-TKADMIN"/);
+assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-19-TKADMIN2"/);
+    assert.match(sw, /const CACHE = "sunsu-2026-12-19-TKADMIN2"/);
   });
 });
 

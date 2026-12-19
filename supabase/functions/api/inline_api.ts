@@ -4,7 +4,7 @@
 import { extend, crearTicket } from "./handlers.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { actorOf, kvGet, kvSet, logAccion, nextSheet } from "./lib.ts";
-import { resolverAvisosObsoletos } from "./avisos_auto.ts";
+import { cerrarAvisosDeRef, notificarAdminsBandeja, resolverAvisosObsoletos } from "./avisos_auto.ts";
 import { tituloSolicitud } from "./solicitud_titulo.ts";
 import { acceso, esAdmin, esPropio, matrizDe, MODULOS, normalizarRol, puedeVerContacto, ROLES } from "./permisos.ts";
 import { runErp } from "./erp.ts";
@@ -1773,6 +1773,18 @@ async function crearSolicitud(p: Row, ctx: Ctx, ses: Ses, prueba: { real: Ses; d
   await anotar(ctx, ses, "solicitudes_cambio", id, "INSERT", null, rec);
   const cosa = hecho.etiqueta ? "«" + hecho.etiqueta + "»" : tabla === "clientes" || tabla === "cliente_beta" ? "una clienta" : tabla === "ticket_detalle" ? "un ticket" : tabla === "paquete_beta" ? "un paquete" : tabla === "gift_beta" ? "una gift card" : tabla === "producto_beta" ? "un producto" : tabla === "clientes" ? "una clienta" : tabla === "catalogo" || tabla === "inventario" ? "un producto" : tabla === "proveedores" ? "un proveedor" : tabla === "compras" ? "una línea de compra" : tabla === "gift_cards" ? "una gift card" : tabla === "paquetes" ? "un paquete" : tabla === "permisos" ? "un permiso" : tabla === "multas" ? "una multa" : tabla === "horarios" ? "un horario" : tabla === "asistencia" ? "una marca" : tabla === "feriados" ? "un feriado" : tabla === "pago_config" ? "una configuración de pago" : tabla === "usuarios" ? "un usuario" : tabla === "acceso" ? "un acceso" : tabla === "lugares" ? "un lugar" : "un ticket";
   await avisarAdmins(ctx, ses, ses.name + " pidió " + (tipo === "eliminacion" ? "eliminar" : "un cambio en") + " " + cosa + (tabla === "cliente_beta" ? " · Motivo: " + motivo : ""));
+  if (tabla === "ticket_detalle" || tabla === "tickets") {
+    const anular = tipo === "eliminacion";
+    try {
+      await notificarAdminsBandeja(ctx, ses, {
+        tipo: anular ? "anulacion_ticket" : "edicion_ticket",
+        titulo: anular ? "Solicitud para eliminar ticket" : "Solicitud de edición de ticket",
+        cuerpo: ses.name + (anular ? " pidió eliminar " : " pidió editar ") + fila,
+        link: s(hecho.enlace) || ("#/m/tickets/t/" + encodeURIComponent(fila)),
+        ref_id: id,
+      });
+    } catch { /* notif_mias igual arma el pendiente desde solicitudes_cambio */ }
+  }
   return { ok: true, id };
 }
 
@@ -1827,6 +1839,7 @@ extend("solicitud_resolver", "any", async (p, ctx, ses) => {
       });
     } catch { /* el aviso no frena la resolución */ }
   }
+  try { await cerrarAvisosDeRef(ctx, actorOf(ses), s(row.id)); } catch { /* el aviso no frena */ }
   try { await resolverAvisosObsoletos(ctx, actorOf(ses)); } catch { /* el aviso no frena */ }
   return { ok: true, estado: patch.estado, ...(row.prueba === true ? { prueba: true, aviso: "Solicitud de simulación: no se cambió ningún dato real" } : {}) };
 });

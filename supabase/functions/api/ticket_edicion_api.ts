@@ -473,22 +473,18 @@ export async function avisarEdicionTicket(ctx: Ctx, ses: Ses, clave: string, sol
   const titulo = anular ? "Solicitud para eliminar ticket" : actualizada ? "Solicitud de edición actualizada" : "Solicitud de edición de ticket";
   const cuerpo = s(ses.name) + (anular ? " pidió eliminar " : actualizada ? " actualizó la edición de " : " pidió editar ") + clave;
   const link = "#/m/tickets/t/" + encodeURIComponent(clave);
-  const users = await ctx.db.all("usuarios").catch(() => [] as Row[]);
-  const { esAdmin } = await import("./permisos.ts");
-  for (const u of users) {
-    if (!esAdmin(s(u.rol))) continue;
-    const uid = s(u.uid) || s(u.id);
-    if (!uid || uid === s(ses.uid)) continue;
-    try {
-      await ctx.db.write(actorOf(ses), "beta_notificaciones", "insert", {}, {
-        id: crypto.randomUUID(), usuario: uid, tipo: "edicion_ticket",
-        titulo, cuerpo, link, ref_id: solId, created_at: ctx.now.toISOString(),
-      });
-    } catch { /* sigue con el resto */ }
-  }
+  try {
+    const { notificarAdminsBandeja } = await import("./avisos_auto.ts");
+    await notificarAdminsBandeja(ctx, ses, {
+      tipo: anular ? "anulacion_ticket" : "edicion_ticket",
+      titulo, cuerpo, link, ref_id: solId,
+    });
+  } catch { /* el aviso virtual igual aparece en notif_mias */ }
   try {
     const { pushAPersonas } = await import("./horarios_api.ts");
-    const nombres = users.filter((u) => esAdmin(s(u.rol)) && s(u.nombre) !== s(ses.name)).map((u) => s(u.nombre));
+    const { esAdmin } = await import("./permisos.ts");
+    const users = (await ctx.db.all("usuarios").catch(() => [] as Row[])).concat(await ctx.db.all("app_usuarios").catch(() => [] as Row[]));
+    const nombres = [...new Set(users.filter((u) => esAdmin(s(u.rol || u.role))).map((u) => s(u.nombre || u.name)).filter(Boolean))];
     await pushAPersonas(ctx, ses, nombres, cuerpo, "edicion_ticket");
   } catch { /* push opcional */ }
 }
@@ -501,18 +497,19 @@ export function avisosVirtualesEdicion(sols: Row[], existentes: Row[], ses: Ses,
     if (inactivos && inactivos.has(s(r.fila))) continue;
     const link = s(r.enlace) || ("#/m/tickets/t/" + encodeURIComponent(s(r.fila)));
     const sid = s(r.id);
-    // TK224: si ya hay un aviso (leído o no) de esta solicitud, no se resucita uno virtual.
-    // Antes solo se omitía si había uno SIN leer, y el × no servía: al marcar leído reaparecía el virtual.
+    // Un pendiente vivo no se silencia porque la campana se abrió: leida_at no oculta la solicitud.
     if (existentes.some((x) => {
-      const same = s(x.ref_id) === sid || s(x.id) === "sol:" + sid || s(x.id) === sid || s(x.link) === link;
-      return same && (s(x.tipo) === "edicion_ticket" || s(x.tipo) === "solicitud" || !s(x.tipo));
+      if (s(x.titulo) === "Aviso descartado") return false;
+      const same = s(x.ref_id) === sid || s(x.id) === "sol:" + sid || s(x.id) === sid;
+      return same && (s(x.tipo) === "edicion_ticket" || s(x.tipo) === "anulacion_ticket" || s(x.tipo) === "solicitud" || !s(x.tipo));
     })) continue;
     const anu = s(r.tipo) === "eliminacion";
     out.push({
-      id: "sol:" + s(r.id), tipo: "edicion_ticket",
+      id: "sol:" + s(r.id), tipo: anu ? "anulacion_ticket" : "edicion_ticket",
       titulo: anu ? "Solicitud para eliminar ticket" : "Solicitud de edición de ticket",
       cuerpo: (s(r.solicitante) || "Alguien") + (anu ? " pidió eliminar " : " pidió editar ") + s(r.fila) + (s(r.motivo) ? " · " + s(r.motivo) : ""),
-      link, leida: false, fecha: s(r.creado),
+      link, ref_id: sid, leida: false, pendiente: true, fecha: s(r.creado),
+      categoria: anu ? "cancelacion" : "edicion",
     });
   }
   return out;

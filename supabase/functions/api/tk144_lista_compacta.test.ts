@@ -101,7 +101,7 @@ describe("TK144 tarjetas compactas de la lista", () => {
     assert.match(html, /white-space: nowrap; overflow: hidden; text-overflow: ellipsis/);
     assert.match(html, /\.tab-plus \{[^}]*width: 48px; height: 48px/);
     assert.doesNotMatch(html, /width: 66px; height: 66px/);
-assert.match(sw, /const CACHE = "sunsu-2026-12-19-TKADMIN"/);
+assert.match(sw, /const CACHE = "sunsu-2026-12-19-TKADMIN2"/);
   });
 
   it("fila 1 es el número · Fac. corta; la fecha y el monto van en la línea 2; las acciones en la 3.ª", () => {
@@ -159,10 +159,10 @@ describe("TK144 alertas de edición y cámara de voucher", () => {
     const edicion = readFileSync(new URL("supabase/functions/api/ticket_edicion_api.ts", root), "utf8");
     const conteo = readFileSync(new URL("supabase/functions/api/conteo_fisico_api.ts", root), "utf8");
     assert.match(edicion, /export async function avisarEdicionTicket/);
-    assert.match(edicion, /tipo: "edicion_ticket"/);
+    assert.match(edicion, /edicion_ticket/);
     assert.match(edicion, /#\/m\/tickets\/t\//);
     assert.match(edicion, /void reevaluarFlags/);
-    assert.match(conteo, /avisosVirtualesEdicion/);
+    assert.match(conteo, /avisosVivosAdmin/);
     assert.match(html, /navigator.setAppBadge/);
   });
 });
