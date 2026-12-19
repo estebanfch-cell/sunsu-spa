@@ -349,20 +349,21 @@
       refrescar(k, u.a, u.b, red).catch(function () {});
     });
   }
-  /** Precarga al abrir la app y al volver al foco: revalida en segundo plano las lecturas que esta persona usa (más recientes primero). */
-  function calentar(red, semillas) {
+  /** Al abrir o volver al foco: solo revalida las lecturas de la pantalla actual (rutaKeys). Nunca dispara SUNSU_SEMILLAS ni pantallas ya visitadas. */
+  function calentar(red, _semillas) {
     var cu = cuenta();
     if (!cu || typeof red !== "function") return Promise.resolve();
     if (calentando) return calentando;
-    if (Date.now() - ultCalentar < 30000) return Promise.resolve();
+    if (Date.now() - ultCalentar < 60000) return Promise.resolve();
     ultCalentar = Date.now();
-    var lista = Array.from(usadas.values()).filter(function (u) { return u.k.indexOf(cu + "|") === 0; }).sort(function (a, b) { return b.t - a.t; });
-    (semillas || []).forEach(function (s) {
-      if (!cacheable(s[0], s[1] || {})) return;
-      var k = clave(cu, s[0], s[1] || {});
-      if (!usadas.has(k)) lista.push({ k: k, a: s[0], b: s[1] || {}, t: 0 });
+    var lista = [];
+    rutaKeys.forEach(function (k) {
+      var u = usadas.get(k);
+      if (!u || String(u.k || "").indexOf(cu + "|") !== 0) return;
+      lista.push(u);
     });
-    lista = lista.filter(function (u) { var e = mem.get(u.k); return !e || Date.now() - e.t > 20000 || e.t < escT; }).slice(0, 40);
+    lista.sort(function (a, b) { return b.t - a.t; });
+    lista = lista.filter(function (u) { var e = mem.get(u.k); return !e || Date.now() - e.t > 20000 || e.t < escT; }).slice(0, 8);
     var i = 0;
     function siguiente() {
       if (i >= lista.length || cuenta() !== cu) return Promise.resolve();

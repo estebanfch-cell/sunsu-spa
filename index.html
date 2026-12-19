@@ -244,10 +244,6 @@
   #sunsu-nueva-ver > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #sunsu-nueva-ver button { min-height: 32px; padding: 4px 12px; border: 0; border-radius: 8px;
     background: #E8B84A; color: var(--navy, #153A5F); font-weight: 800; cursor: pointer; flex: none; white-space: nowrap; }
-  #sunsu-nueva-ver #sunsu-nueva-ver-x {
-    background: transparent; color: #fff; min-width: 32px; min-height: 32px; padding: 0 6px;
-    font-size: 1.15rem; font-weight: 500; line-height: 1;
-  }
   body.sunsu-has-update .top { top: 44px; }
   @media (max-width: 860px) {
     body.sunsu-has-update .tk-detail.tk-open { top: 44px; }
@@ -2668,7 +2664,9 @@ function dashCopiaDeOtroDia(accion, body, d, tCache) {
 }
 async function apiRed(accion, body = {}) {
   // Lecturas idénticas en vuelo (abrir/foco/doble tap) comparten UN viaje. Las escrituras no se agrupan.
-  if (typeof sunsuEsLectura === "function" && sunsuEsLectura(accion)) {
+  // Un reintento NUNCA entra al mapa: si no, reintentarLectura espera el mismo `pend` que lo está esperando (deadlock).
+  const reintento = !!(body && body._reintento);
+  if (!reintento && typeof sunsuEsLectura === "function" && sunsuEsLectura(accion)) {
     const copia = Object.assign({}, body || {});
     delete copia._reintento;
     const k = accion + "|" + JSON.stringify(copia);
@@ -2677,7 +2675,7 @@ async function apiRed(accion, body = {}) {
     lecturasInflight.set(k, pend);
     return pend;
   }
-  if (accion === "getDashboard" || accion === "getDashboardHoy") {
+  if (!reintento && (accion === "getDashboard" || accion === "getDashboardHoy")) {
     const k = accion + "|" + JSON.stringify(body || {});
     if (dashApiInflight.has(k)) return dashApiInflight.get(k);
     const pend = apiRedSinDedupe(accion, body).finally(() => { dashApiInflight.delete(k); });
@@ -3966,7 +3964,8 @@ function reintentarLectura(accion, body) {
   var intento = Number(body && body._reintento) || 0;
   var espera = 1500 + Math.round(Math.random() * 1000);
   return new Promise(function (r) { setTimeout(r, espera); }).then(function () {
-    return apiRed(accion, Object.assign({}, body, { _reintento: intento + 1 }));
+    // Directo a apiRedSinDedupe: apiRed devolvería el mismo pend en vuelo y la lectura no terminaría nunca.
+    return apiRedSinDedupe(accion, Object.assign({}, body, { _reintento: intento + 1 }));
   });
 }
 function sunsuHayCopiaPintada() {
@@ -4218,9 +4217,9 @@ async function montarSunsu(tab) {
     c.appendChild(extra);
   }
 }
-/* DEV-96: precarga en segundo plano en cuanto abre la app y cada vez que vuelve al foco (máx. 1 vez cada 30 s): la Agenda de hoy / mañana /
-   pasado mañana queda lista antes de que la persona toque la pantalla. Además el generador de QR (solo para etiquetas) se baja cuando la
-   app está ociosa en vez de bloquear el arranque (el lector ZXing ya se cargaba solo al abrir la cámara). */
+/* DEV-96 / 19/12/2026: al abrir o volver al foco solo se revalida la pantalla actual (rutaKeys, máx. 1 vez cada 60 s).
+   Ya no se disparan las 24 lecturas de SUNSU_SEMILLAS: eso saturaba el pool de 6 conexiones de Safari y la Edge Function.
+   El almacén local (leerOPedir) sigue pintando al instante la última copia mientras la pantalla visible se refresca. */
 /* DEV-99: lecturas de las pantallas principales que se precargan aunque la persona todavía no las haya abierto en este teléfono
    (después se suman solas las que usa). Solo las de módulos a los que tiene acceso; el servidor igual valida cada una. */
 function semillasPrecarga() {
@@ -4278,7 +4277,7 @@ function precargarApp() {
     try {
       if (acceso("agenda") !== "no" && window.MCAgenda && window.MCAgenda.precargar) void window.MCAgenda.precargar();
     } catch {}
-    try { if (window.SunsuDatos) void window.SunsuDatos.calentar(apiRed, semillasPrecarga()); } catch {}
+    try { if (window.SunsuDatos) void window.SunsuDatos.calentar(apiRed); } catch {}
     if (!window._qrLazy && typeof window.qrcode !== "function") {
       window._qrLazy = true;
       const sc = document.createElement("script");
@@ -10205,7 +10204,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-19-NOPRE"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-19-FASTAPI"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -10237,8 +10236,6 @@ window.SunsuUpdate = (function () {
     try { var o = JSON.parse(sessionStorage.getItem(TRY_KEY) || "null"); return o && o.t ? o : null; } catch (e) { return null; }
   }
   function guardarIntento(o) { try { if (o) sessionStorage.setItem(TRY_KEY, JSON.stringify(o)); else sessionStorage.removeItem(TRY_KEY); } catch (e) {} }
-  function hideKey() { return "sunsu.banner.hide." + (remoteCache || "") + "|" + (remoteEngine || ""); }
-  function dismissed() { try { return sessionStorage.getItem(hideKey()) === "1"; } catch (e) { return false; } }
   function hay() {
     if (remoteCache && localCache && remoteCache !== localCache) return "app";
     if (remoteEngine && localEngine && remoteEngine !== localEngine) return "motor";
@@ -10259,8 +10256,7 @@ window.SunsuUpdate = (function () {
     var h = hay();
     if (!h) { if (remoteCache || remoteEngine) guardarIntento(null); ocultar(); return; }
     if (esNativa() || agotado()) { ocultar(); return; }
-    if (!updating && Date.now() - reabiertoTs < 25000 && puedeRecargarSolo()) { reabiertoTs = 0; actualizar(); return; }
-    if (dismissed()) { ocultar(); return; }
+    if (!updating && puedeRecargarSolo()) { reabiertoTs = 0; actualizar(); return; }
     var t = leerIntento();
     if (t && t.n === 1 && t.t === (remoteCache + "|" + remoteEngine) && !updating) {
       /* Ya se tocó Actualizar y la recarga normal no alcanzó: limpieza total automática una sola vez. */
@@ -10271,13 +10267,9 @@ window.SunsuUpdate = (function () {
       el = document.createElement("div");
       el.id = "sunsu-nueva-ver";
       el.setAttribute("role", "status");
-      el.innerHTML = "<span>Nueva actualización disponible</span><button type=\"button\" id=\"sunsu-nueva-ver-btn\">Actualizar</button><button type=\"button\" id=\"sunsu-nueva-ver-x\" aria-label=\"Cerrar\">×</button>";
+      el.innerHTML = "<span>Nueva actualización disponible</span><button type=\"button\" id=\"sunsu-nueva-ver-btn\">Actualizar</button>";
       document.body.appendChild(el);
       el.querySelector("#sunsu-nueva-ver-btn").onclick = actualizar;
-      el.querySelector("#sunsu-nueva-ver-x").onclick = function () {
-        try { sessionStorage.setItem(hideKey(), "1"); } catch (e) {}
-        ocultar();
-      };
     }
     el.hidden = false;
     document.body.classList.add("sunsu-has-update");
@@ -10393,6 +10385,7 @@ window.SunsuUpdate = (function () {
     revisarSw();
     document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") onFocus(); });
     window.addEventListener("focus", onFocus);
+    document.addEventListener("focusout", function () { setTimeout(function () { try { pintar(); } catch (eF) {} }, 0); });
   }
   return { init: init, notarMotor: notarMotor, actualizar: actualizar, hay: hay, pintar: pintar, parseCache: parseCache, revisarVersionServidor: revisarSw, esNativa: esNativa };
 })();
@@ -10400,11 +10393,11 @@ function mostrarNuevaVersion() { if (window.SunsuUpdate) window.SunsuUpdate.pint
 function revisarVersionServidor() { if (window.SunsuUpdate) window.SunsuUpdate.revisarVersionServidor(); }
 window.SunsuUpdate.init();
 </script>
-<script src="mc-datos.js?v=20261219nopre"></script>
+<script src="mc-datos.js?v=20261219fastapi"></script>
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261204etq"></script>
 <script src="descuento_justif.js?v=20261211dev89"></script>
-<script src="beta-screens.js?v=20261219tkadm2"></script>
+<script src="beta-screens.js?v=20261219fastapi"></script>
 <script src="mc-rol.js?v=20261212dev101l"></script>
 <script src="beta-inline.js?v=20261212dev101l"></script>
 <script src="mc-productos.js?v=20261207bod1"></script>

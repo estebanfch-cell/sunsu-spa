@@ -45,9 +45,9 @@ describe("Subtotal de la lista de tickets", () => {
     });
   }
   it("caché PWA nuevo", () => {
-    assert.match(readFileSync(new URL("sw.js", root), "utf8"), /const CACHE = "sunsu-2026-12-19-NOPRE"/);
+    assert.match(readFileSync(new URL("sw.js", root), "utf8"), /const CACHE = "sunsu-2026-12-19-FASTAPI"/);
     const html = readFileSync(new URL("index.html", root), "utf8");
-    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-19-NOPRE"/);
-    assert.match(html, /beta-screens\.js\?v=20261219tkadm2/);
+    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-19-FASTAPI"/);
+    assert.match(html, /beta-screens\.js\?v=20261219fastapi/);
   });
 });

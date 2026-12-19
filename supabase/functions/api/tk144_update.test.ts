@@ -35,7 +35,8 @@ describe("TK144 banner de actualización discreto", () => {
   it("el banner es compacto, no recarga solo y Actualizar limpia cachés sin borrar la sesión", () => {
     assert.match(html, /Nueva actualización disponible/);
     assert.match(html, /id=\\"sunsu-nueva-ver-btn\\">Actualizar/);
-    assert.match(html, /id=\\"sunsu-nueva-ver-x\\"/);
+    assert.doesNotMatch(html, /id=\\"sunsu-nueva-ver-x\\"/);
+    assert.doesNotMatch(html, /function dismissed\(/);
     assert.match(html, /Actualizando…/);
     assert.match(html, /SKIP_WAITING/);
     assert.match(html, /caches\.keys\(\)/);

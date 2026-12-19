@@ -186,8 +186,8 @@ describe("bootstrap cl_list: cosmetóloga ve todas las clientas", () => {
     const html = readFileSync(new URL("../../../index.html", import.meta.url), "utf8");
     assert.match(datos, /DATOS_GEN = "cllist-todas-20261219"/);
     assert.match(datos, /olvidar\("cl_list"\)/);
-    assert.match(sw, /const CACHE = "sunsu-2026-12-19-NOPRE"/);
-    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-19-NOPRE"/);
-    assert.match(html, /mc-datos\.js\?v=20261219nopre/);
+    assert.match(sw, /const CACHE = "sunsu-2026-12-19-FASTAPI"/);
+    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-19-FASTAPI"/);
+    assert.match(html, /mc-datos\.js\?v=20261219fastapi/);
   });
 });

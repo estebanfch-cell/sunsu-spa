@@ -8768,6 +8768,27 @@ function _dashPedir(st){
   _dashInflight[k]=Promise.resolve(p).then(function(d){ delete _dashInflight[k]; return d; }, function(err){ delete _dashInflight[k]; throw err; });
   return _dashInflight[k];
 }
+function _dashErrorHtml(msg){
+  return '<div style="padding:20px;color:#B86B6B;font-weight:700">'+_dE(msg||'No se pudo cargar el Dashboard.')+' <button type="button" class="btn small" data-sunsu-reintentar>Reintentar</button></div>';
+}
+function _dashSigueVivo(c, st){
+  if(!c) return false;
+  try{
+    var vis=document.getElementById('content');
+    if(vis && vis!==c) return false;
+  }catch(eV){}
+  if(c.isConnected===false) return false;
+  if(st && _dashSt && String(st.periodo||'hoy')!==String(_dashSt.periodo||'hoy')) return false;
+  if(st && st.periodo==='rango' && _dashSt && (String(st.desde||'')!==String(_dashSt.desde||'') || String(st.hasta||'')!==String(_dashSt.hasta||''))) return false;
+  return true;
+}
+function _dashRespuestaOk(d, st){
+  if(!d||typeof d!=='object'||d.error) return false;
+  if(d.ok!==true) return false;
+  var per=String((st&&st.periodo)||d.periodo||'hoy');
+  if(per!=='rango' && d.hoy && String(d.hoy)!==_dashHoyEc()) return false;
+  return true;
+}
 function renderInicio(c){
   _dashCss();
   var st=_dashSt;
@@ -8778,23 +8799,31 @@ function renderInicio(c){
   else { c.innerHTML=_dashSkeleton(); }
   try{ if(typeof window.sunsuPintarAvisoRed==='function') window.sunsuPintarAvisoRed(); }catch(eA){}
   var gen=++_dashGen;
+  var tmo=setTimeout(function(){
+    if(gen!==_dashGen) return;
+    if(!_dashSigueVivo(c, st)) return;
+    if(c.querySelector && c.querySelector('.sk')) c.innerHTML=_dashErrorHtml('El Dashboard tardó demasiado. Inténtalo de nuevo.');
+  }, 20000);
   _dashPedir(st)
   .then(function(d){
-    if(gen!==_dashGen) return;
+    clearTimeout(tmo);
+    if(!_dashSigueVivo(c, st)) return;
     // Backend todavía sin `getDashboard`: se queda el dashboard anterior.
     if(d&&d.error&&/no implementada/i.test(String(d.error))){ renderInicioLegacy(c); return; }
-    if(!d||d.error){
-      if(!cached) c.innerHTML='<div style="padding:20px;color:#B86B6B;font-weight:700">'+_dE((d&&d.error)||'Error')+' <button type="button" class="btn small" data-sunsu-reintentar>Reintentar</button></div>';
+    if(!_dashRespuestaOk(d, st)){
+      if(!cached || (c.querySelector && c.querySelector('.sk'))) c.innerHTML=_dashErrorHtml((d&&d.error)||'No se pudo cargar el Dashboard.');
       try{ if(typeof window.sunsuPintarAvisoRed==='function') window.sunsuPintarAvisoRed(); }catch(eB){}
       return;
     }
     _dashCacheSet(st,d);
-    _pintaDashboard(c,d,st);
+    try{ _pintaDashboard(c,d,st); }
+    catch(eP){ c.innerHTML=_dashErrorHtml((eP&&eP.message)||'No se pudo pintar el Dashboard.'); return; }
     try{ window.__sunsuAvisoRed=''; var n=document.getElementById('sunsu-aviso-cache'); if(n&&n.parentNode) n.parentNode.removeChild(n); }catch(eC){}
   })
   .catch(function(){
-    if(gen!==_dashGen) return;
-    if(!cached) c.innerHTML='<div style="padding:20px;color:#B86B6B;font-weight:700">Sin conexión — desliza para recargar <button type="button" class="btn small" data-sunsu-reintentar>Reintentar</button></div>';
+    clearTimeout(tmo);
+    if(!_dashSigueVivo(c, st)) return;
+    if(!cached || (c.querySelector && c.querySelector('.sk'))) c.innerHTML=_dashErrorHtml('Sin conexión — desliza para recargar');
     try{ if(typeof window.sunsuPintarAvisoRed==='function') window.sunsuPintarAvisoRed(); }catch(eD){}
   });
 }
