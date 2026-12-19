@@ -60,7 +60,7 @@ describe("DEV-64b editar un canje ya marcado con los datos reales de TK-SO-2101"
 
 describe("DEV-64b la app nueva llega al teléfono (SW + URL del script)", () => {
   it("beta-screens.js cambia de URL en esta versión (si no, el navegador reusa el viejo hasta 10 min)", () => {
-    assert.match(html, /beta-screens\.js\?v=20261219tkadm2/);
+    assert.match(html, /beta-screens\.js\?v=20261219fastapi/);
     assert.doesNotMatch(html, /beta-screens\.js\?v=20261202segwa/);
   });
   it("el SW revalida siempre los archivos de la app y el nuevo toma el control al instalar", () => {
@@ -72,7 +72,7 @@ describe("DEV-64b la app nueva llega al teléfono (SW + URL del script)", () => 
     const a = /const CACHE = "([^"]+)"/.exec(sw)![1];
     const b = /window\.SUNSU_CACHE = "([^"]+)"/.exec(html)![1];
     assert.equal(a, b);
-    assert.equal(a, "sunsu-2026-12-19-NOPRE");
+    assert.equal(a, "sunsu-2026-12-19-FASTAPI");
   });
 });
 
@@ -134,7 +134,8 @@ describe("DEV-64b la recarga automática no pisa un trabajo en curso", () => {
   it("no hay bucle: el intento 2 ya no insiste y el automático no pasa por «agotado»", () => {
     const p = html.slice(html.indexOf("function pintar()"), html.indexOf("function notarMotor"));
     assert.ok(p.indexOf("agotado()") < p.indexOf("puedeRecargarSolo()"), "agotado se revisa antes del automático");
-    assert.match(p, /Date\.now\(\) - reabiertoTs < 25000/);
+    assert.match(p, /puedeRecargarSolo\(\)/);
+    assert.doesNotMatch(p, /dismissed\(\)/);
     assert.match(html, /reabiertoTs = n;/);
   });
   it("una edición abierta (_tkEdicion) o un formulario NO se recarga: solo banner", async () => {

@@ -73,9 +73,13 @@ describe("DEV-99 front", () => {
     assert.ok(index.includes('const escribe = (typeof STOCK_MUEVE !== "undefined" && STOCK_MUEVE.has(String(accion))) || (!sunsuEsLectura(accion) && API_ESCRIBE.test(String(accion)));'));
     assert.match(index, /mc-datos\.js\?v=/);
   });
-  it("precarga todos los módulos con los cuerpos exactos de cada pantalla (montos de comisiones solo admin)", () => {
+  it("SUNSU_SEMILLAS sigue listando los cuerpos de cada pantalla, pero calentar ya no las dispara al abrir/foco", () => {
     for (const a of ["tk_historial", "cl_list", "mcprod_list", "rcp_lista", "cmpb_lista", "gcb_lista", "pq_lista", "cj_resumen", "getDashboard", "staff_home"]) assert.match(index, new RegExp('\\["' + a + '"'));
     assert.match(index, /\["getDashboard", \{ periodo: "hoy" \}, null, "admin"\]/);
+    assert.match(index, /SunsuDatos\.calentar\(apiRed\)/);
+    assert.doesNotMatch(index, /calentar\(apiRed, semillasPrecarga\(\)\)/);
+    assert.match(datosSrc, /rutaKeys\.forEach/);
+    assert.match(datosSrc, /ultCalentar < 60000/);
   });
   it("no queda ningún «Cargando…» en pantallas", () => {
     const fs = ["index.html", "beta-screens.js", "beta-inline.js", ...readdirSync(new URL(".", root)).filter((f) => /^mc-.*\.js$/.test(f))];
