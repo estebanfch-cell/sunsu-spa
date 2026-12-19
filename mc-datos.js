@@ -144,10 +144,48 @@
       if (n && n.parentNode) n.parentNode.removeChild(n);
     } catch (e) {}
   }
+  function partesClave(k) {
+    var i = String(k || "").indexOf("|");
+    var rest = i >= 0 ? String(k).slice(i + 1) : String(k || "");
+    var j = rest.indexOf("|");
+    var accion = j >= 0 ? rest.slice(0, j) : rest;
+    var body = {};
+    try { body = JSON.parse(j >= 0 ? rest.slice(j + 1) : "{}") || {}; } catch (eB) { body = {}; }
+    return { accion: accion, body: body };
+  }
+  function dashFechaDe(d) {
+    if (!d || typeof d !== "object") return "";
+    if (typeof d.hoy === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.hoy)) return d.hoy;
+    if (typeof d.fecha === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.fecha)) return d.fecha;
+    return "";
+  }
+  /* 19/12/2026: el Dashboard «Día» pintaba AYER desde la copia local (PWA abierta desde el día anterior). */
+  function dashCopiaObsoleta(accion, body, d, tCache) {
+    if (accion !== "getDashboard" && accion !== "getDashboardHoy") return false;
+    if (!d || typeof d !== "object") return false;
+    var hoy = ymdEc(asisMomento());
+    if (!hoy) return false;
+    if (accion === "getDashboardHoy") {
+      var fh = dashFechaDe(d);
+      if (fh && fh < hoy) return true;
+      if (!fh && tCache && ymdEc(new Date(tCache)) && ymdEc(new Date(tCache)) < hoy) return true;
+      return false;
+    }
+    var per = String((body && body.periodo) || d.periodo || "hoy");
+    if (per === "rango") return false;
+    var f = dashFechaDe(d);
+    if (f && f < hoy) return true;
+    if (f && f !== hoy) return true;
+    if (per === "hoy" && ((d.desde && String(d.desde) !== hoy) || (d.hasta && String(d.hasta) !== hoy))) return true;
+    return false;
+  }
   function copiaSiCayo(k) {
     if (!mem.has(k) || cuenta() !== k.slice(0, k.indexOf("|"))) return null;
+    var d = mem.get(k).d;
+    var p = partesClave(k);
+    if (dashCopiaObsoleta(p.accion, p.body, d, mem.get(k).t)) return null;
     mostrarAviso();
-    return clon(mem.get(k).d);
+    return clon(d);
   }
   /** Si Recepciones no pudo leer el servidor, no devolver una lista vacía fingida. */
   function copiaRcpSiCayo(k, accion) {
@@ -273,10 +311,19 @@
         refrescar(k, accion, body, red).catch(function () {});
         return Promise.resolve(sanearAsis(inmediato));
       }
+      if (dashCopiaObsoleta(accion, body, inmediato, e.t)) {
+        return refrescar(k, accion, body, red).then(function (d) {
+          if (d && !d.error && !dashCopiaObsoleta(accion, body, d)) return entregar(accion, clon(d));
+          return d;
+        });
+      }
       if (vieja || ahora - e.t > EDAD_REVALIDAR) refrescar(k, accion, body, red).catch(function () {});
       return Promise.resolve(entregar(accion, inmediato));
     }
-    return refrescar(k, accion, body, red).then(function (d) { return d && !d.error ? entregar(accion, clon(d)) : d; });
+    return refrescar(k, accion, body, red).then(function (d) {
+      if (d && !d.error && dashCopiaObsoleta(accion, body, d)) return { error: "El Dashboard no trajo la fecha de hoy. Inténtalo de nuevo.", red: true, transitorio: true };
+      return d && !d.error ? entregar(accion, clon(d)) : d;
+    });
   }
   /** Tras cualquier guardado: todo lo guardado pasa a «viejo» y lo de la pantalla actual se revalida YA. */
   function trasEscritura(red) {
