@@ -2125,7 +2125,6 @@ function previewApi(accion, body) {
   const equipo = [
     { id: "andrea", name: "Andrea Robles", short: "Andrea", role: "cosmetologa" },
     { id: "daniela", name: "Daniela Mora", short: "Daniela", role: "cosmetologa" },
-    { id: "dejaneira", name: "Dejaneira Espinoza", short: "Dejaneira", role: "asistente_cosmetologia" },
     { id: "alejandra", name: "Alejandra Rodriguez", short: "Alejandra", role: "recepcion" },
   ];
   if (accion === "getUsuarios") return equipo;
@@ -10207,7 +10206,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-19-JSONFIX"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-19-COMFIX"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -10400,7 +10399,7 @@ window.SunsuUpdate.init();
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261204etq"></script>
 <script src="descuento_justif.js?v=20261211dev89"></script>
-<script src="beta-screens.js?v=20261219fastapi"></script>
+<script src="beta-screens.js?v=20261219comfix"></script>
 <script src="mc-rol.js?v=20261212dev101l"></script>
 <script src="beta-inline.js?v=20261212dev101l"></script>
 <script src="mc-productos.js?v=20261207bod1"></script>

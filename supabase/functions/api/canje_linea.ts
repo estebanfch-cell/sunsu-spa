@@ -40,6 +40,20 @@ function facialDe(t: Row, p: Row | null): { sku: string; nombre: string } {
   return { sku: skuCode(s(p?.sku)) || "PAQ", nombre: pn || "Sesión de paquete" };
 }
 
+/** Emilia 2026-12-19 (TK-SO-2078): si la factura Migo ya cobra ese facial, la línea de canje $0 del mismo SKU no se queda. */
+export function canjeDuplicadoPorFactura(canje: Row | null | undefined, lineasFactura: Row[]): boolean {
+  if (!canje) return false;
+  const sku = skuCode(s(canje.sku));
+  if (!sku) return false;
+  return (lineasFactura || []).some((l) => {
+    if (esLineaCanje(l)) return false;
+    if (skuCode(s(l.sku)) !== sku) return false;
+    const tipo = s(l.tipo);
+    if (tipo && tipo !== "facial") return false;
+    return n(l.total_linea ?? l.total ?? l.precio_unit) > 0.004;
+  });
+}
+
 /** La línea de canje que falta (o null si no hay uso de paquete o ya está). */
 export function lineaCanjeFaltante(t: Row, lineas: Row[], paqs: Row[] = []): Row | null {
   const uso = usoPaqueteDe(t, paqs);

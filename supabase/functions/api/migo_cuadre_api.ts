@@ -22,7 +22,7 @@ import { compararFacturaYTickets } from "./migo_lineas.ts";
 import { difPorSku } from "./cuadre_sku.ts";
 import { mapaAliases, type AliasMap } from "./inventario_modelo.ts";
 import { asegurarPaquetesVenta } from "./paquete_venta.ts";
-import { lineaCanjeFaltante } from "./canje_linea.ts";
+import { canjeDuplicadoPorFactura, lineaCanjeFaltante } from "./canje_linea.ts";
 import { aDiferenciaMejora } from "./canje_beta.ts";
 import { paquetesDe } from "./ventas.ts";
 import { normCedula, normNombre } from "./domain.ts";
@@ -1247,15 +1247,16 @@ export async function lineasDeFacturaATicket(ctx: Ctx, actor: string, factura: s
     if (n(ticket.id)) { const f1 = await unaFila("tickets", "id", String(n(ticket.id))); if (f1[0]) full = f1[0]; }
     const tk = { ...full, ...ticket, paquete: s(ticket.paquete) || s(full.paquete), facial_hecho: s(ticket.facial_hecho) || s(full.facial_hecho), timestamp: s(ticket.timestamp) || s(full.timestamp) };
     const paqs = await paquetesDe(ctx.db, normCedula(s(tk.id_3 || tk.cedula)), normNombre(s(tk.nombre) + " " + s(tk.apellido)));
-    const cj = lineaCanjeFaltante(tk, lineasTicketDeBorrador(armado.lineas) as unknown as Row[], paqs);
-    if (cj) {
-      cjLinea = cj;
-      await ctx.db.write(actor, "beta_ticket_lineas", "insert", {}, { id: crypto.randomUUID(), ticket_clave: clave, orden: ++i, ...cj });
-      await logSafe(ctx, actor, "LINEA CANJE PAQUETE", clave + " · " + s(cj.nombre) + " · $0");
-    }
+    cjLinea = lineaCanjeFaltante(tk, lineasTicketDeBorrador(armado.lineas) as unknown as Row[], paqs);
   } catch { /* sin paquete: el cuadre lo marca en amarillo */ }
   // TK2033: con canje de paquete, la línea del mismo facial con monto parcial es la «Diferencia por mejora de paquete» (servicio, comisión $0).
   const lineasT = cjLinea ? aDiferenciaMejora(lineasTicketDeBorrador(armado.lineas) as unknown as Row[], cjLinea) : lineasTicketDeBorrador(armado.lineas);
+  // TK-SO-2078: si la factura ya trae ese facial cobrado, no se deja también la línea de canje $0 del mismo SKU.
+  if (cjLinea && canjeDuplicadoPorFactura(cjLinea, lineasT)) cjLinea = null;
+  if (cjLinea) {
+    await ctx.db.write(actor, "beta_ticket_lineas", "insert", {}, { id: crypto.randomUUID(), ticket_clave: clave, orden: ++i, ...cjLinea });
+    await logSafe(ctx, actor, "LINEA CANJE PAQUETE", clave + " · " + s(cjLinea.nombre) + " · $0");
+  }
   for (const l of lineasT) {
     await ctx.db.write(actor, "beta_ticket_lineas", "insert", {}, { id: crypto.randomUUID(), ticket_clave: clave, orden: ++i, ...l });
   }

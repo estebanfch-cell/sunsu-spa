@@ -570,10 +570,27 @@ export function esInterno(cosm: unknown, cedula: unknown): boolean {
   return !c || c.toUpperCase() === "SUNSU" || normCedula(cedula) === normCedula(CEDULA_INTERNA);
 }
 
-/** Ticket de canje completo (sesión de paquete o forma de pago «Canje») sin cobro. Los extras no comisionan; el facial de la sesión sí. No aplica a pago directo ($0 sin canje). */
+/** Ticket de canje completo (sesión de paquete o forma de pago «Canje») sin cobro. Los extras no comisionan; el facial de la sesión sí. El pago directo se detecta aparte (`esPagoDirectoMarca`) y no comisiona nada. */
 export function esCanjeSinCobro(t: { paquete?: string; gift_card?: string; comp?: string; total?: number }): boolean {
   const canje = esCanje(t.paquete, t.gift_card) || /^\s*canje\b/i.test(s(t.comp));
   return canje && !(n(t.total) > 0);
+}
+
+/** Emilia 2026-12-19: ticket marcado pago directo. Misma detección que la lista y el detalle (justificación, notas EGB, descuento Directo, cabecera beta). */
+export function esPagoDirectoMarca(r?: Row, extra?: { notas?: unknown; justificacion?: unknown; datos?: Row }): boolean {
+  const row = (r && typeof r === "object") ? r : {} as Row;
+  const orig = row.orig && typeof row.orig === "object" ? row.orig as Row : {};
+  const d = extra?.datos && typeof extra.datos === "object" ? extra.datos : {} as Row;
+  const just = s(extra?.justificacion) || s(orig.justificacion_descuento) || s(row.justificacion_descuento) || s(d.justificacion_descuento);
+  if (/pago\s*directo/i.test(just)) return true;
+  const notas = s(extra?.notas) || s(row.notas_generales) || s(row.notas) || s(orig["NOTAS GENERALES"]) || s(orig.notas_generales) || s(d.notas);
+  if (/pago\s*directo(\s+egb)?/i.test(notas) || /descuento:\s*directo/i.test(notas)) return true;
+  const desc = row.descuento;
+  if (desc && typeof desc === "object" && /^directo$/i.test(s((desc as Row).tipo))) return true;
+  if (typeof desc === "string" && /^directo$/i.test(desc.trim())) return true;
+  const marca = d.pago_directo_marca;
+  if (marca && typeof marca === "object" && (marca as Row).activo === true) return true;
+  return false;
 }
 
 /** Pagos mixtos: el monto de un método es el total del ticket, salvo desglose que cuadre. */
@@ -793,6 +810,8 @@ export interface TicketIn {
   factor?: number;
   /** DEV-77: «Diferencia por mejora de paquete» cobradas en el ticket (neto sin IVA). No son un paquete vendido: pagan % del tramo × la diferencia. */
   mejoras?: { neto: number }[];
+  /** Emilia 2026-12-19: pago directo → $0 de comisión en todas las categorías y no cuenta paquetes ni tramos. */
+  pagoDirecto?: boolean;
 }
 
 /** TK210: factor de comisión de un ticket (1 salvo «Subido tarde · 50%»). */
@@ -1028,6 +1047,7 @@ export function mejorasDePersona(tickets: TicketIn[], cosm: string, ciclo: strin
   let unidades = 0;
   for (const t of tickets) {
     if (t.cosm !== cosm || t.fecha < ciclo || t.fecha > fin || esInterno(t.cosm, t.cedula)) continue;
+    if (t.pagoDirecto) continue;
     if (!t.exclPaquete) {
       unidades += paquetesDeTicket(t).length;
       if (t.fecha >= MEJORA_PROPORCIONAL_DESDE) {
@@ -1554,6 +1574,7 @@ export function calcularCiclo(
   };
   for (const t of propios) {
     const r = ensure(t.cosm);
+    if (t.pagoDirecto) continue;
     const fx = factorTk(t);
     if (fx < 1) r.ticketsTarde += 1;
     const cobraFacial = pagaComisionFacial(marcaDePersona(marksLimpios, t.cosm), t.fecha);
