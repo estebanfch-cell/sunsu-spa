@@ -12,7 +12,7 @@ import {
 } from "./asistencia.ts";
 import { enPrueba } from "./db.ts";
 import { consultar } from "./query.ts";
-import { resolverAvisosObsoletos } from "./avisos_auto.ts";
+import { cerrarAvisosDeRef, resolverAvisosObsoletos } from "./avisos_auto.ts";
 
 type R = Record<string, unknown>;
 
@@ -610,6 +610,7 @@ extend("asis_permiso_cancelar", "any", async (p, ctx, ses) => {
     estado: "CANCELADO", resuelto_por: ses.name, resuelto_ts: ctx.now.toISOString(), motivo_resolucion: s(p.motivo) || "cancelada",
   });
   await auditar(ctx, ses, "permiso_cancelado", { nombre: s(row.empleada), permiso_sheet_row: row.sheet_row, antes: { estado: row.estado }, despues: { estado: "CANCELADO" }, motivo: s(p.motivo) || "cancelada" });
+  try { await cerrarAvisosDeRef(ctx, actorOf(ses), s(row.id_1) || String(row.sheet_row)); } catch { /* el aviso no frena */ }
   try { await resolverAvisosObsoletos(ctx, actorOf(ses)); } catch { /* el aviso no frena */ }
   return { ok: true };
 });
@@ -662,6 +663,7 @@ extend("asis_permiso_resolver", "any", async (p, ctx, ses) => {
       });
     }
   } catch { /* el aviso no frena la resolución */ }
+  try { await cerrarAvisosDeRef(ctx, actorOf(ses), s(row.id_1) || String(row.sheet_row)); } catch { /* el aviso no frena */ }
   try { await resolverAvisosObsoletos(ctx, actorOf(ses)); } catch { /* el aviso no frena */ }
   return { ok: true, estado };
 });

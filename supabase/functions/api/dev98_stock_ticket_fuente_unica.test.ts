@@ -158,9 +158,9 @@ describe("DEV-98 el teléfono no se queda con un stock viejo", () => {
   it("caché de la app y del service worker iguales y nuevas (para que el teléfono baje el JS corregido)", () => {
     const sw = (file("sw.js").match(/const CACHE = "([^"]+)"/) || [])[1];
     const pg = (html.match(/window\.SUNSU_CACHE = "([^"]+)"/) || [])[1];
-    assert.equal(sw, "sunsu-2026-12-19-FIXDASH");
+    assert.equal(sw, "sunsu-2026-12-19-AVISOS1");
     assert.equal(pg, sw);
-    assert.match(html, /beta-screens\.js\?v=20261219fixdash/);
+    assert.match(html, /beta-screens\.js\?v=20261219avisos1/);
   });
 });
 

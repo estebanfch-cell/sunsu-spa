@@ -14,7 +14,37 @@ export const AVISOS_FYI = new Set([
   "conteo_aprobado", "conteo_devuelto",
 ]);
 
-export type DatosAvisos = { solicitudes: Row[]; permisos: Row[]; conteos: Row[]; ticketsInactivos?: Set<string> };
+export type DatosAvisos = { solicitudes: Row[]; permisos: Row[]; conteos: Row[]; ajustes?: Row[]; ticketsInactivos?: Set<string> };
+
+/** Avisos que piden una acción: se quedan en la campana mientras el pendiente siga vivo. */
+export const AVISOS_ACCIONABLES = new Set([
+  "edicion_ticket", "solicitud", "permiso", "conteo", "conteo_revision",
+  "anulacion_ticket", "ajuste_aprobar", "ajuste",
+]);
+
+export type CategoriaAviso = "edicion" | "cancelacion" | "permiso" | "otro";
+
+export function esAvisoDescartado(n: Row): boolean {
+  return s(n.titulo) === "Aviso descartado";
+}
+
+export function esAvisoAccionable(n: Row): boolean {
+  return AVISOS_ACCIONABLES.has(s(n.tipo));
+}
+
+export function categoriaDeAviso(n: Row, sol?: Row): CategoriaAviso {
+  const tipo = s(n.tipo);
+  if (tipo === "permiso" || tipo === "permiso_aprobado" || tipo === "permiso_rechazado") return "permiso";
+  const tabla = s(sol && sol.tabla);
+  const solTipo = s(sol && sol.tipo);
+  const titulo = s(n.titulo).toLowerCase();
+  const esTicket = tipo === "edicion_ticket" || tipo === "anulacion_ticket" || /ticket/.test(tabla);
+  if (esTicket) {
+    if (tipo === "anulacion_ticket" || solTipo === "eliminacion" || /eliminar|anulaci[oó]n|cancelaci[oó]n/.test(titulo)) return "cancelacion";
+    return "edicion";
+  }
+  return "otro";
+}
 
 export function ticketDeLink(link: string): string {
   const m = s(link).match(/#\/m\/tickets\/t\/([^/?#]+)/);
@@ -49,7 +79,7 @@ function ticketDeAviso(n: Row, sol?: Row): string {
 export function avisoSigueVigente(n: Row, data: DatosAvisos): boolean {
   const tipo = s(n.tipo);
   if (AVISOS_FYI.has(tipo)) return true;
-  if (tipo === "edicion_ticket" || tipo === "solicitud") {
+  if (tipo === "edicion_ticket" || tipo === "solicitud" || tipo === "anulacion_ticket") {
     const id = s(n.ref_id) || s(n.id).replace(/^sol:/, "");
     const sol = data.solicitudes.find((r) => s(r.id) === id);
     const fila = ticketDeAviso(n, sol);
@@ -70,6 +100,12 @@ export function avisoSigueVigente(n: Row, data: DatosAvisos): boolean {
     const est = s(c.estado);
     if (tipo === "conteo_revision") return est === "en_revision";
     return est !== "aprobado" && est !== "cancelado";
+  }
+  if (tipo === "ajuste_aprobar" || tipo === "ajuste") {
+    const ref = s(n.ref_id);
+    const aj = (data.ajustes || []).find((x) => s(x.id) === ref || s(x.numero) === ref);
+    if (!aj) return false;
+    return s(aj.estado) === "pendiente";
   }
   return true;
 }
@@ -110,13 +146,129 @@ export function cargarTicketsInactivos(ctx: Ctx): Promise<Set<string>> {
 }
 
 export async function cargarDatosAvisos(ctx: Ctx): Promise<DatosAvisos> {
-  const [solicitudes, permisos, conteos, ticketsInactivos] = await Promise.all([
+  const [solicitudes, permisos, conteos, ajustes, ticketsInactivos] = await Promise.all([
     todas(ctx, "solicitudes_cambio"),
     todas(ctx, "permisos"),
     todas(ctx, "beta_conteos"),
+    todas(ctx, "beta_ajustes"),
     cargarTicketsInactivos(ctx),
   ]);
-  return { solicitudes, permisos, conteos, ticketsInactivos };
+  return { solicitudes, permisos, conteos, ajustes, ticketsInactivos };
+}
+
+function yaHayAviso(existentes: Row[], refs: string[]): boolean {
+  const keys = new Set(refs.filter(Boolean));
+  return existentes.some((x) => {
+    if (esAvisoDescartado(x)) return false;
+    return keys.has(s(x.ref_id)) || keys.has(s(x.id)) || keys.has(s(x.id).replace(/^sol:/, ""));
+  });
+}
+
+/** Avisos vivos para admin, armados desde las tablas fuente aunque no exista fila previa. */
+export function avisosVivosAdmin(data: DatosAvisos, existentes: Row[]): Row[] {
+  const out: Row[] = [];
+  for (const r of data.solicitudes) {
+    if (s(r.estado) !== "pendiente" || r.prueba === true) continue;
+    const sid = s(r.id);
+    if (!sid) continue;
+    if (s(r.tabla) === "ticket_detalle" && data.ticketsInactivos && data.ticketsInactivos.has(s(r.fila))) continue;
+    if (yaHayAviso(existentes, [sid, "sol:" + sid])) continue;
+    const linkSol = s(r.enlace) || (s(r.tabla) === "ticket_detalle" ? "#/m/tickets/t/" + encodeURIComponent(s(r.fila)) : "");
+    if (linkSol && existentes.some((x) => s(x.link) === linkSol && (s(x.tipo) === "edicion_ticket" || s(x.tipo) === "anulacion_ticket" || s(x.tipo) === "solicitud"))) continue;
+    const anu = s(r.tipo) === "eliminacion";
+    const ticket = s(r.tabla) === "ticket_detalle" || s(r.tabla) === "tickets";
+    const link = s(r.enlace) || (ticket ? "#/m/tickets/t/" + encodeURIComponent(s(r.fila)) : "#/m/solicitudes");
+    const item: Row = {
+      id: "sol:" + sid, tipo: ticket ? "edicion_ticket" : "solicitud",
+      titulo: ticket
+        ? (anu ? "Solicitud para eliminar ticket" : "Solicitud de edición de ticket")
+        : (s(r.etiqueta) || (anu ? "Solicitud de eliminación" : "Solicitud de cambio")),
+      cuerpo: (s(r.solicitante) || "Alguien") + (anu ? " pidió eliminar " : " pidió ") + (s(r.fila) || s(r.etiqueta) || "un cambio") + (s(r.motivo) ? " · " + s(r.motivo) : ""),
+      link, ref_id: sid, leida: false, pendiente: true, fecha: s(r.creado),
+    };
+    item.categoria = categoriaDeAviso(item, r);
+    out.push(item);
+  }
+  for (const p of data.permisos) {
+    if (!/pend/i.test(s(p.estado)) || p.borrado_at) continue;
+    const pid = s(p.id_1) || s(p.id) || String(p.sheet_row || "");
+    if (!pid || yaHayAviso(existentes, [pid, "perm:" + pid])) continue;
+    if (existentes.some((x) => s(x.tipo) === "permiso" && permisoDeAviso(x, [p]))) continue;
+    const item: Row = {
+      id: "perm:" + pid, tipo: "permiso",
+      titulo: "Solicitud de permiso",
+      cuerpo: (s(p.empleada) || "Alguien") + " pidió " + s(p.tipo).toLowerCase() + " del " + s(p.fecha_inicio).slice(0, 10) + " al " + s(p.fecha_fin || p.fecha_inicio).slice(0, 10) + ".",
+      link: "#/m/personal/permisos", ref_id: pid, leida: false, pendiente: true,
+      fecha: s(p.solicitado || p.created_at || p.fecha_inicio),
+      categoria: "permiso",
+    };
+    out.push(item);
+  }
+  for (const a of data.ajustes || []) {
+    if (s(a.estado) !== "pendiente") continue;
+    const aid = s(a.id) || s(a.numero);
+    if (!aid || yaHayAviso(existentes, [aid, "aj:" + aid])) continue;
+    out.push({
+      id: "aj:" + aid, tipo: "ajuste_aprobar",
+      titulo: "Ajuste para aprobar: " + (s(a.numero) || aid),
+      cuerpo: (s(a.creado_por) || "Alguien") + " pidió un ajuste" + (s(a.motivo) ? " · " + s(a.motivo) : "") + ".",
+      link: "#/m/ajustes/a/" + encodeURIComponent(aid), ref_id: aid, leida: false, pendiente: true,
+      fecha: s(a.creado_at), categoria: "otro",
+    });
+  }
+  for (const c of data.conteos) {
+    if (s(c.estado) !== "en_revision") continue;
+    const cid = s(c.id) || s(c.numero);
+    if (!cid || yaHayAviso(existentes, [cid, s(c.numero), "cf:" + cid])) continue;
+    out.push({
+      id: "cf:" + cid, tipo: "conteo_revision",
+      titulo: "Conteo para revisar: " + (s(c.numero) || cid),
+      cuerpo: (s(c.asignado_a) || "El equipo") + " envió el conteo a revisión.",
+      link: "#/m/conteos/cf/" + encodeURIComponent(cid), ref_id: cid, leida: false, pendiente: true,
+      fecha: s(c.enviado_at || c.updated_at || c.created_at), categoria: "otro",
+    });
+  }
+  return out;
+}
+
+export async function notificarAdminsBandeja(ctx: Ctx, ses: { uid?: string; name?: string }, aviso: { tipo: string; titulo: string; cuerpo: string; link: string; ref_id: string }): Promise<void> {
+  const { esAdmin } = await import("./permisos.ts");
+  const users = (await todas(ctx, "usuarios")).concat(await todas(ctx, "app_usuarios"));
+  const vistos = new Set<string>();
+  const now = ctx.now.toISOString();
+  const actor = s(ses.name) || s(ses.uid) || "sistema";
+  for (const u of users) {
+    if (!esAdmin(s(u.rol || u.role))) continue;
+    if (u.bloqueado === true) continue;
+    const uid = s(u.uid) || s(u.id);
+    if (!uid || vistos.has(uid)) continue;
+    vistos.add(uid);
+    try {
+      await ctx.db.write(actor, "beta_notificaciones", "insert", {}, {
+        id: crypto.randomUUID(), usuario: uid, tipo: aviso.tipo,
+        titulo: aviso.titulo, cuerpo: aviso.cuerpo, link: aviso.link, ref_id: aviso.ref_id, created_at: now,
+      });
+    } catch { /* sigue con el resto */ }
+  }
+}
+
+/** Cierra las filas de beta_notificaciones ligadas a un pendiente ya resuelto. */
+export async function cerrarAvisosDeRef(ctx: Ctx, actor: string, refId: string): Promise<number> {
+  const ref = s(refId);
+  if (!ref) return 0;
+  const rows = await todas(ctx, "beta_notificaciones");
+  const now = ctx.now.toISOString();
+  let n = 0;
+  for (const r of rows) {
+    if (s(r.leida_at)) continue;
+    if (s(r.ref_id) !== ref && s(r.id) !== ref && s(r.id) !== "sol:" + ref) continue;
+    if (AVISOS_FYI.has(s(r.tipo))) continue;
+    try {
+      await ctx.db.write(actor, "beta_notificaciones", "update", { id: r.id }, { leida_at: now });
+      n++;
+    } catch { /* no frena la resolución */ }
+  }
+  return n;
 }
 
 /** Cierra solicitudes de ticket que ya están cancelados. No toca el ticket. */
