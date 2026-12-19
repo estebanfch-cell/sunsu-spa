@@ -8513,7 +8513,14 @@ function promoOff(fila,btn){
 }
 // ── Dashboard estilo MineCore (Día / Semana / Mes / Año + rango desde–hasta; los botones rellenan el rango).
 // TK90: se restauran los botones (Emilia 18/11). Por defecto: Día. Sin comisiones.
-var _dashSt=window._dashSt||(function(){ var h=new Date(), y=h.getFullYear()+'-'+String(h.getMonth()+1).padStart(2,'0')+'-'+String(h.getDate()).padStart(2,'0'); return {periodo:'hoy',desde:y,hasta:y,prodTab:'val'}; })();
+function _dashHoyEc(){
+  try{
+    return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Guayaquil',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  }catch(e){
+    try{ return new Date().toLocaleDateString('en-CA',{timeZone:'America/Guayaquil'}); }catch(e2){ return ''; }
+  }
+}
+var _dashSt=window._dashSt||(function(){ var y=_dashHoyEc(); return {periodo:'hoy',desde:y,hasta:y,prodTab:'val'}; })();
 if(!_dashSt.periodo) _dashSt.periodo='hoy';
 window._dashSt=_dashSt;
 function _dE(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
@@ -8623,7 +8630,11 @@ function _dashCss(){
     +'.dash-av{max-width:760px;margin:0 auto 8px;padding:8px 0 2px;width:100%;box-sizing:border-box}.dash-av-it{display:flex;align-items:flex-start;gap:6px;margin:0 0 4px;padding:5px 8px;border:1px solid var(--cream-d,#E8DCC8);border-radius:10px;background:#fff;box-sizing:border-box}.dash-av-it.dash-av-eq{background:#FFF8E6;border-color:#E8C468}.dash-av-it:last-child{margin-bottom:0}.dash-av-go{flex:1 1 auto;min-width:0;background:none;border:0;padding:0;text-align:left;font:inherit;cursor:pointer;color:var(--navy-d,#2E4A66)}.dash-av-tx{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;text-overflow:ellipsis;font-size:0.68rem;font-weight:650;line-height:1.3;max-height:calc(1.3em * 2)}.dash-av-it.exp .dash-av-tx{-webkit-line-clamp:unset;line-clamp:unset;max-height:none;overflow:visible}.dash-av-x{flex:0 0 28px;width:28px;height:28px;margin:0;font-size:1rem}.dash-av-extra{display:none}.dash-av.abierto .dash-av-extra{display:block}.dash-av-more{display:block;width:100%;margin:2px 0 0;padding:4px 8px;border:0;background:none;color:var(--navy-d,#2E4A66);font:inherit;font-size:0.68rem;font-weight:800;text-align:left;cursor:pointer}@media(max-width:520px){.dsh-grid{grid-template-columns:1fr}.dsh-v{font-size:1.3rem}}';
   document.head.appendChild(st);
 }
-function dashPeriodo(p){ _dashSt.periodo=p; renderInicio(document.getElementById('content')); }
+function dashPeriodo(p){
+  _dashSt.periodo=p;
+  if(p==='hoy'){ var hoyEc=_dashHoyEc(); _dashSt.desde=hoyEc; _dashSt.hasta=hoyEc; }
+  renderInicio(document.getElementById('content'));
+}
 function dashRango(auto){
   var a=document.getElementById('dsh-desde'), b=document.getElementById('dsh-hasta');
   if(!a||!b||!a.value||!b.value){ if(!auto&&typeof toast==='function') toast('Elige las dos fechas','#B86B6B'); return; }
@@ -8696,22 +8707,32 @@ function _dashCacheKey(st){
   var per=String(st.periodo||'hoy');
   var cu=_dashCuenta();
   if(per==='rango') return 'sunsu.dash.getDashboard.'+cu+'.'+per+':'+String(st.desde||'')+':'+String(st.hasta||'');
-  return 'sunsu.dash.getDashboard.'+cu+'.'+per;
+  return 'sunsu.dash.getDashboard.'+cu+'.'+per+'.'+_dashHoyEc();
+}
+function _dashCopiaVigente(d, st){
+  if(!d||typeof d!=='object'||d.error) return false;
+  var per=String((st&&st.periodo)||d.periodo||'hoy');
+  if(per==='rango') return true;
+  var hoyEc=_dashHoyEc();
+  if(!hoyEc) return false;
+  if(String(d.hoy||'')!==hoyEc) return false;
+  if(per==='hoy'&&(String(d.desde||'')!==hoyEc||String(d.hasta||'')!==hoyEc)) return false;
+  return true;
 }
 function _dashCacheGet(st){
   try{
     var j=JSON.parse(localStorage.getItem(_dashCacheKey(st))||'');
-    if(j&&j.d&&typeof j.d==='object'&&!j.d.error) return j.d;
+    if(j&&j.d&&_dashCopiaVigente(j.d, st)) return j.d;
   }catch(e){}
   try{
     var oldK='sunsu.dash.getDashboard.'+String(st.periodo||'hoy')+':'+String(st.desde||'')+':'+String(st.hasta||'');
     var j2=JSON.parse(localStorage.getItem(oldK)||'');
-    if(j2&&j2.d&&typeof j2.d==='object'&&!j2.d.error) return j2.d;
+    if(j2&&j2.d&&_dashCopiaVigente(j2.d, st)) return j2.d;
   }catch(eOld){}
   try{
     if(typeof window.sunsuSwrGet==='function'){
       var hit=window.sunsuSwrGet('getDashboard', _dashBody(st));
-      if(hit&&hit.d&&typeof hit.d==='object'&&!hit.d.error) return hit.d;
+      if(hit&&hit.d&&_dashCopiaVigente(hit.d, st)) return hit.d;
     }
   }catch(e2){}
   try{
@@ -8719,7 +8740,7 @@ function _dashCacheGet(st){
     if(D&&D._mem&&D._clave&&cu){
       var k=D._clave(cu,'getDashboard',_dashBody(st));
       var e=D._mem.get(k);
-      if(e&&e.d&&typeof e.d==='object'&&!e.d.error) return e.d;
+      if(e&&e.d&&_dashCopiaVigente(e.d, st)) return e.d;
     }
   }catch(e3){}
   return null;
@@ -8733,17 +8754,31 @@ function _dashCacheSet(st,d){
 function _dashSkeleton(){
   return '<div class="dsh-wrap"><div class="sk" aria-hidden="true"><div class="sk-line w"></div><div class="sk-kpis"><div class="sk-kpi"></div><div class="sk-kpi"></div><div class="sk-kpi"></div></div><div class="sk-card"></div><div class="sk-card"></div><div class="sk-card"></div></div></div>';
 }
+var _dashInflight={};
+function _dashPedir(st){
+  var body=_dashBody(st);
+  var k=JSON.stringify(body)+'.'+_dashHoyEc();
+  if(_dashInflight[k]) return _dashInflight[k];
+  var p;
+  if(typeof api==='function') p=Promise.resolve(api('getDashboard', body));
+  else {
+    var q='&periodo='+encodeURIComponent(st.periodo)+(st.periodo==='rango'?'&desde='+encodeURIComponent(st.desde)+'&hasta='+encodeURIComponent(st.hasta):'');
+    p=fetch(APPS_SCRIPT_URL+'?action=getDashboard&token='+encodeURIComponent(window._token||'')+q+'&_t='+Date.now()).then(function(r){return r.json();});
+  }
+  _dashInflight[k]=Promise.resolve(p).then(function(d){ delete _dashInflight[k]; return d; }, function(err){ delete _dashInflight[k]; throw err; });
+  return _dashInflight[k];
+}
 function renderInicio(c){
   _dashCss();
   var st=_dashSt;
+  if(!st.periodo) st.periodo='hoy';
+  if(st.periodo==='hoy'){ var hoyEc=_dashHoyEc(); st.desde=hoyEc; st.hasta=hoyEc; }
   var cached=_dashCacheGet(st);
   if(cached){ _pintaDashboard(c, cached, st); }
   else { c.innerHTML=_dashSkeleton(); }
   try{ if(typeof window.sunsuPintarAvisoRed==='function') window.sunsuPintarAvisoRed(); }catch(eA){}
   var gen=++_dashGen;
-  var q='&periodo='+encodeURIComponent(st.periodo)+(st.periodo==='rango'?'&desde='+encodeURIComponent(st.desde)+'&hasta='+encodeURIComponent(st.hasta):'');
-  fetch(APPS_SCRIPT_URL+'?action=getDashboard&token='+encodeURIComponent(window._token||'')+q+'&_t='+Date.now())
-  .then(function(r){return r.json();})
+  _dashPedir(st)
   .then(function(d){
     if(gen!==_dashGen) return;
     // Backend todavía sin `getDashboard`: se queda el dashboard anterior.
@@ -8765,7 +8800,8 @@ function renderInicio(c){
 }
 function _pintaDashboard(c,d,st){
     window._dashData=d; st._labelPrev=d.labelPrev;
-    if(!st.desde) st.desde=d.desde; if(!st.hasta) st.hasta=d.hasta;
+    if(st.periodo!=='rango'){ st.desde=d.desde; st.hasta=d.hasta; }
+    else { if(!st.desde) st.desde=d.desde; if(!st.hasta) st.hasta=d.hasta; }
     var a=d.actual||{}, p=d.anterior||{}, pg=a.pagos||{}, inv=d.inventario||{}, cp=d.compras||{}, hist=d.historia||[];
     var tabs=[['hoy','Día'],['semana','Semana'],['mes','Mes'],['ano','Año']].map(function(x){return '<button class="dsh-tab'+(d.periodo===x[0]?' on':'')+'" onclick="dashPeriodo(\''+x[0]+'\')">'+x[1]+'</button>';}).join('');
     var head='<div style="display:flex;justify-content:space-between;align-items:center">'

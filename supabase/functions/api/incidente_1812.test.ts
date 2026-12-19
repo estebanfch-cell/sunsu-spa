@@ -239,7 +239,7 @@ describe("asistencia de ayer no pinta Registrar salida", () => {
     assert.match(html, /cargarReloj\.f = 1; await cargarReloj\(\)/);
     assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-19-TKADMIN"/);
     assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-19-TKADMIN"/);
-    assert.match(html, /mc-datos\.js\?v=20261219fix546/);
+    assert.match(html, /mc-datos\.js\?v=20261219fixdash/);
   });
 
   it("la lectura de la caché local ignora la asistencia de un día anterior en Guayaquil", async () => {
