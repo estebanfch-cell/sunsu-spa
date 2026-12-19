@@ -133,16 +133,19 @@ export const BETA_TABLAS = new Set(["beta_portal_cuentas", "beta_portal_sesiones
    acción y, al empezar el pedido, las pide TODAS EN PARALELO a la memoria del pedido. Los datos siguen siendo de ESTE pedido
    (nada se guarda entre pedidos) y cualquier escritura vacía la memoria igual que antes: nunca se lee algo viejo.
    18/12/2026: la excepción es la caché de proceso de sesiones/usuarios/permisos (cache_proceso.ts), con TTL corta. */
-const NUNCA_PRECARGAR = new Set(["app_archivos", "audit_log", "log_acciones", "asistencia_auditoria", "jibble_time_entries", "jibble_historial", "historial_ventas", "clientas_antiguas"]);
-const TABLAS_SESION = ["sesiones", "app_usuarios", "app_modulos", "app_usuario_permisos", "beta_cliente_alias"];
-const SIN_SESION = new Set(["version", "getVersion", "login", "login_pass", "logout", "reset_pedir", "reset_validar", "reset_aplicar"]);
+const NUNCA_PRECARGAR = new Set([
+  "app_archivos", "audit_log", "log_acciones", "asistencia_auditoria", "jibble_time_entries", "jibble_historial", "historial_ventas", "clientas_antiguas",
+  // Auth y alias: nunca bajar la tabla entera al empezar el pedido. Sesión/usuario/permisos van por fila; alias solo si la acción los pide.
+  "sesiones", "app_usuarios", "app_usuario_permisos", "beta_cliente_alias",
+]);
+const SIN_SESION = new Set(["version", "getVersion", "ping", "login", "login_pass", "logout", "reset_pedir", "reset_validar", "reset_aplicar"]);
 const APRENDIDO = new Map<string, { ult: string[]; ant: string[] }>();
 const MAX_PARALELO = 10;
 export function tablasAprendidas(accion: string): string[] {
   if (SIN_SESION.has(accion) || accion.startsWith("portal_")) return [];
   const a = APRENDIDO.get(accion);
-  if (!a) return [...TABLAS_SESION];
-  return [...new Set([...a.ult, ...a.ant])];
+  if (!a) return [];
+  return [...new Set([...a.ult, ...a.ant])].filter((t) => !NUNCA_PRECARGAR.has(t));
 }
 export function _olvidarAprendido(): void { APRENDIDO.clear(); }
 export class SupabaseDb implements Db {

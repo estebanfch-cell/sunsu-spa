@@ -1,6 +1,6 @@
 import { extend } from "./handlers.ts";
 import { autorizaFotosCorregidas } from "./consent_override.ts";
-import { canonDeClave } from "./clientes_alias.ts";
+import { canonDeClave, cargarAlias } from "./clientes_alias.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { actorOf, logAccion } from "./lib.ts";
 import { BODEGA_CABINA, BODEGA_VENTA, runErp } from "./erp.ts";
@@ -45,7 +45,7 @@ extend("cliente_detalle", "any", async (p, ctx, ses) => {
   // TK183: «Autoriza fotos» corregido en la ficha manda sobre el formulario de registro.
   try {
     const cli = det && (det as Row).cliente as Row | undefined;
-    if (cli && cli.key) { const v = (await autorizaFotosCorregidas(ctx.db)).get(canonDeClave(s(cli.key))); if (v) cli.autorizaFotos = v; }
+    if (cli && cli.key) { try { await cargarAlias(ctx.db); } catch { /* sin alias */ } const v = (await autorizaFotosCorregidas(ctx.db)).get(canonDeClave(s(cli.key))); if (v) cli.autorizaFotos = v; }
   } catch { /* se queda el del registro */ }
   return det;
 });

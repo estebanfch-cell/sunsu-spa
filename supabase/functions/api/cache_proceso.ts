@@ -10,8 +10,12 @@ import type { Row } from "./domain.ts";
 
 /** Sesiones activas. Dentro del rango pedido (30–60 s). */
 export const TTL_SESION_MS = 45_000;
-/** app_usuarios, app_modulos, app_usuario_permisos. Dentro del rango pedido (60–120 s). */
+/** app_usuarios, app_usuario_permisos. Dentro del rango pedido (60–120 s). */
 export const TTL_PERMISO_MS = 90_000;
+/** app_modulos casi no cambia: 60 s en el isolate, se tira al escribir módulos. */
+export const TTL_MODULOS_MS = 60_000;
+/** Alias de clientas: 60 s, solo cuando una acción de clientas los pide. */
+export const TTL_ALIAS_MS = 60_000;
 /** Tablas de consulta compartida (catálogo, clientas, tickets del ciclo). 30–45 s. */
 export const TTL_LOOKUP_MS = 45_000;
 export const TTL_CORTO_MS = 30_000;
@@ -19,10 +23,9 @@ export const TTL_CORTO_MS = 30_000;
 const TTL_TABLA: Record<string, number> = {
   sesiones: TTL_SESION_MS,
   app_usuarios: TTL_PERMISO_MS,
-  app_modulos: TTL_PERMISO_MS,
+  app_modulos: TTL_MODULOS_MS,
   app_usuario_permisos: TTL_PERMISO_MS,
-  // Alias de clientas: se lee en CADA pedido autenticado (TABLAS_SESION). 90 s evita el viaje.
-  beta_cliente_alias: TTL_PERMISO_MS,
+  beta_cliente_alias: TTL_ALIAS_MS,
   // 19/12/2026: cl_get / comisiones / consignación / agenda releían estas tablas enteras en cada pedido.
   catalogo: TTL_PERMISO_MS,
   cosmetologas: TTL_PERMISO_MS,

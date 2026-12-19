@@ -9,11 +9,11 @@ export interface AliasEstado { alias: Map<string, string>; separar: Set<string>;
 const VACIO = (): AliasEstado => ({ alias: new Map(), separar: new Set(), noDup: new Set(), filas: [] });
 let AL: AliasEstado = VACIO();
 let CACHE: { db: unknown; t: number; e: AliasEstado } | null = null;
-const TTL = 30000;
+const TTL = 60000;
 
 export const parClave = (a: string, b: string) => [a, b].sort().join("|");
 
-/** Lee beta_cliente_alias (30 s de caché; las pruebas con MemoryDb leen cada vez). */
+/** Lee beta_cliente_alias (60 s de caché; las pruebas con MemoryDb leen cada vez). Solo las acciones de clientas la llaman. */
 export async function cargarAlias(db: Db, forzar = false): Promise<AliasEstado> {
   const mem = db instanceof MemoryDb;
   const ahora = Date.now();

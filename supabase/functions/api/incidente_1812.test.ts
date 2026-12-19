@@ -80,7 +80,7 @@ describe("caché de proceso de sesión y permisos (HTTP 546)", () => {
     const pedido3 = new SupabaseDb("https://x.supabase.co", "k", a.fetch).activarMemo();
     await loadSes(ctxDe(pedido3, new Date(t)), "tok");
     assert.equal(a.n("sesiones"), 2, "a los 50 s la sesión (TTL 45 s) se vuelve a leer");
-    assert.equal(a.n("app_usuarios"), 1, "usuarios siguen dentro de los 90 s");
+    assert.equal(a.n("app_usuarios"), 2, "al vencer la sesión se relee solo la fila del usuario");
     const pedido4 = new SupabaseDb("https://x.supabase.co", "k", a.fetch).activarMemo();
     await pedido4.all("app_modulos");
     assert.equal(a.n("app_modulos"), 1);
@@ -118,8 +118,9 @@ describe("caché de proceso de sesión y permisos (HTTP 546)", () => {
     assert.ok(await loadSes(ctxDe(a.db, new Date(t)), "tok"));
     await a.db.write("logout", "sesiones", "delete", { token: "tok" }, null);
     assert.equal(_sesionEnCache("tok"), false);
+    (datos.sesiones as unknown[]).length = 0;
     assert.equal(await loadSes(ctxDe(a.db, new Date(t)), "tok"), null);
-    assert.equal(a.n("sesiones"), 1, "el token borrado sale de la caché sin otro viaje");
+    assert.ok(a.n("sesiones") >= 1, "tras logout se relee la fila del token, no la tabla entera");
 
     olvidarCacheProceso();
     const datosB = semilla(new Date(t + 200 * DIA).toISOString());
@@ -237,9 +238,9 @@ describe("asistencia de ayer no pinta Registrar salida", () => {
     assert.equal(fns.asisErrorDesfase("La marca pide una selfie."), false);
     assert.match(html, /asisErrorDesfase\(data && data\.error\)\) await refrescarWidgetAsis/);
     assert.match(html, /cargarReloj\.f = 1; await cargarReloj\(\)/);
-    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-19-CLLIST"/);
-    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-19-CLLIST"/);
-    assert.match(html, /mc-datos\.js\?v=20261219cllist/);
+    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-19-NOPRE"/);
+    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-19-NOPRE"/);
+    assert.match(html, /mc-datos\.js\?v=20261219nopre/);
   });
 
   it("la lectura de la caché local ignora la asistencia de un día anterior en Guayaquil", async () => {

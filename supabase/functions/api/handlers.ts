@@ -1,7 +1,7 @@
 import { bloqueada, ESPERA_MIN, hashPass, igualSeguro, ITER, MAX_INTENTOS, normUsuario } from "./credenciales.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { cargarOverride, conPermisosUsuario, gateNivel, redactarFlags } from "./usuario_permisos.ts";
-import { acceso, clampPersonal, esAdmin, esPropio, flagsDeRol, gateAccion, lecturaEnVista, matrizDe, modulosVisibles, normalizarRol, redactar } from "./permisos.ts";
+import { acceso, clampPersonal, DEFAULT_MATRIZ, esAdmin, esPropio, flagsDeRol, gateAccion, lecturaEnVista, matrizDe, modulosVisibles, normalizarRol, redactar } from "./permisos.ts";
 import { actorOf, asignarTicketBeta, conTelefono, ensureUsers, espejo, expSesion, guardarArchivo, kvGet, kvSet, loadSes, loadUsuario, logAccion, nextSheet, publico, rowBySheet } from "./lib.ts";
 import {
   ADMIN, ALL_ROLES, APP_VERSION, BETA_TABLES, IVA, LEGACY_APPS_SCRIPT_URL,
@@ -22,7 +22,6 @@ import { activarPrueba, ocultarPrueba, purgarPrueba } from "./prueba.ts";
 import { enPrueba, type Db } from "./db.ts";
 import { ventaErpPorCodigo } from "./stock_venta.ts";
 import { facturaTxt } from "./ticket_total.ts";
-import { cargarAlias } from "./clientes_alias.ts";
 import { cacheProcesoActiva, generacionCiclo } from "./cache_proceso.ts";
 import { autorizaDe, autorizaFotosCorregidas, siNo } from "./consent_override.ts";
 import { cedVariantes, consultar, type Filtro } from "./query.ts";
@@ -37,15 +36,17 @@ import { lineasRecepDe, periodoLabel as periodoRecepLabel, recepcionDeCiclo } fr
 const VISTA_MSG = "Estás viendo como otra persona. Sal de la vista para guardar.";
 
 function dbSoloLectura(db: Db): Db {
+  const inner = db as Db & { consultar?: (table: string, q: unknown) => Promise<unknown> };
   return {
     all: (t) => db.all(t),
     prueba: db.prueba,
+    ...(typeof inner.consultar === "function" ? { consultar: (t: string, q: unknown) => inner.consultar!(t, q) } : {}),
     write: async () => { throw new Error(VISTA_MSG); },
     rpc: async (name, args) => {
       if (/^next_|erp_tx|purgar|login_pin|hash_pin|pin_/.test(name)) throw new Error(VISTA_MSG);
       return db.rpc(name, args);
     },
-  };
+  } as Db;
 }
 
 function previewPedido(p: R): boolean {
@@ -1523,6 +1524,8 @@ export async function handle(action: string, p: R, ctx: Ctx): Promise<unknown> {
     if (tk) await ctx.db.write("logout", "sesiones", "delete", { token: tk }, null).catch(() => null);
     return { ok: true };
   }
+  // Keep-alive: 0 lecturas. La sesión se valida en whoami y en cada acción de datos.
+  if (action === "ping") return { ok: true, t: ctx.now.toISOString() };
   let real = action === "login" || action === "login_pass" || action === "version" || action === "getVersion" || action === "logout" || action === "reset_pedir" || action === "reset_validar" || action === "reset_aplicar" ? null : await loadSes(ctx, p.token);
   if (!real) {
     const { MIGO_CRON_ACCIONES, sesionCronMigo } = await import("./migo_cuadre.ts");
@@ -1532,7 +1535,6 @@ export async function handle(action: string, p: R, ctx: Ctx): Promise<unknown> {
       real = sesionCronAsis(p, ctx.env);
     }
   }
-  if (real) await cargarAlias(ctx.db).catch(() => null); // 🔗 clientas unidas (clientes_alias)
   if (action === "ver_como") {
     if (!real || !esAdmin(real.rol)) return { error: "Solo un admin puede ver como otra persona" };
     const view = await loadUsuario(ctx, s(p.uid) || s(p.preview_uid));
@@ -1566,8 +1568,10 @@ export async function handle(action: string, p: R, ctx: Ctx): Promise<unknown> {
     db = dbSoloLectura(ocultarPrueba(ctx.db));
     ctx = { ...ctx, db, ses: ses0 };
   }
+  // ping ya salió arriba. Login/versión no necesitan matriz ni override.
+  const sinMatriz = action === "login" || action === "login_pass" || action === "version" || action === "getVersion" || action === "logout" || action === "reset_pedir" || action === "reset_validar" || action === "reset_aplicar";
   // Permisos por usuario (0040): sin fila, todo sigue igual que con el rol.
-  const ovUsuario = ses0 && !esAdmin(ses0.rol) ? await cargarOverride(db, ses0.uid) : null;
+  const ovUsuario = !sinMatriz && ses0 && !esAdmin(ses0.rol) ? await cargarOverride(db, ses0.uid) : null;
   if (ovUsuario && ses0) {
     db = conPermisosUsuario(db, ses0.rol, ovUsuario);
     if (ctx.ses) ctx = { ...ctx, db };
@@ -1576,7 +1580,7 @@ export async function handle(action: string, p: R, ctx: Ctx): Promise<unknown> {
       ctx = { ...ctx, ses: ses0 };
     }
   }
-  const matriz = await matrizDe(db);
+  const matriz = sinMatriz ? DEFAULT_MATRIZ : await matrizDe(db);
   if (ses0) {
     ses0 = { ...ses0, priv: flagsDeRol(ses0.rol, matriz) };
     ctx = { ...ctx, ses: ses0 };

@@ -10,9 +10,8 @@ import type { Consulta, Filtro, Resultado } from "./query.ts";
 export interface RangoRed { t: string; col: string; gte: string | null; lt: string | null; cols: string[]; paginas: number }
 export interface LoteDef { rpc: string; todo: string[]; grandes: string[]; parciales: string[]; args: (body: Row, now: Date) => Row; rangos?: (args: Row) => RangoRed[] }
 /* 18/12/2026 (HTTP 546): sesiones, app_usuarios, app_modulos y app_usuario_permisos ya no viajan dentro
-   del JSON del lote. Cada pantalla pesada los volvía a parsear enteros y el worker pasaba el tope de CPU.
-   Los sirve la caché de proceso (cache_proceso.ts); aquí solo queda el alias de clientas, que es chico. */
-const SES = ["beta_cliente_alias"];
+   del JSON del lote. 19/12/2026: beta_cliente_alias tampoco: solo las acciones de clientas lo piden. */
+const SES: string[] = [];
 const ymdEc = (d: Date) => new Date(d.getTime() - 5 * 3600000).toISOString().slice(0, 10);
 const addD = (ymd: string, n: number) => new Date(Date.parse(ymd + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
 const s = (v: unknown) => (v == null ? "" : String(v));

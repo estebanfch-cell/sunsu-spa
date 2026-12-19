@@ -64,7 +64,7 @@ describe("app_archivos: nunca un SELECT * de toda la tabla", () => {
 describe("caché de proceso: beta_cliente_alias + coalescing", () => {
   beforeEach(() => { desactivarCacheProceso(); _relojCache(null); });
 
-  it("beta_cliente_alias entra en TTL 90 s y no se relee en el pedido siguiente", async () => {
+  it("beta_cliente_alias entra en TTL 60 s y no se relee en el pedido siguiente", async () => {
     assert.equal(tablaEnCacheProceso("beta_cliente_alias"), true);
     const t = 1_700_000_000_000;
     _relojCache(() => t);
@@ -191,7 +191,9 @@ describe("bootstrap en olas y SQL pendiente", () => {
     assert.match(file("supabase/functions/api/tk109_api.ts"), /BOOT_MAX = 4/);
     const html = file("index.html");
     assert.match(html, /Math\.random\(\)/);
-    assert.match(html, /_reintento\) \|\| 0\) >= 2/);
+    assert.match(html, /_reintento\) \|\| 0\) >= 1/);
+    assert.match(html, /1500 \+ Math\.round\(Math\.random\(\) \* 1000\)/);
+    assert.match(html, /lecturasInflight/);
   });
 
   it("migración 0105 es idempotente y cubre las tablas pedidas", () => {

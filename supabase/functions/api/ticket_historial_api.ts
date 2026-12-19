@@ -7,7 +7,7 @@ import type { Ctx, Ses } from "./lib.ts";
 import { acceso, esAdmin, esVisor, matrizDe } from "./permisos.ts";
 import { s, type Row } from "./domain.ts";
 import { claveCliente } from "./ventas.ts";
-import { canonDeClave } from "./clientes_alias.ts";
+import { canonDeClave, cargarAlias } from "./clientes_alias.ts";
 
 /** ¿Puede este usuario ver (solo lectura) el ticket `r` porque lo abre desde el historial de la clienta `clienteKey`? */
 export async function puedeVerDesdeHistorial(ctx: Ctx, ses: Ses | undefined, r: Row, clienteKey: unknown): Promise<boolean> {
@@ -21,6 +21,7 @@ export async function puedeVerDesdeHistorial(ctx: Ctx, ses: Ses | undefined, r: 
   } catch { /* sin tabla de usuarios: la sesión ya es válida */ }
   // Mismo permiso que le muestra el historial completo de la clienta.
   if (!esAdmin(ses.rol) && acceso(ses.rol, "clientes", await matrizDe(ctx.db)) !== "todos") return false;
+  try { await cargarAlias(ctx.db); } catch { /* sin alias */ }
   const canon = canonDeClave(k), delTicket = claveCliente(r);
   return delTicket === canon || canonDeClave(delTicket) === canon;
 }
