@@ -71,10 +71,10 @@ describe("TK224 · aviso de ticket ya cancelado", () => {
 });
 
 describe("TK224 · aviso virtual no resucita y el × queda en el servidor", () => {
-  it("avisosVirtualesEdicion no vuelve a crear el aviso si ya se leyó o se descartó", () => {
+  it("avisosVirtualesEdicion recrea el pendiente vivo aunque ya se hubiera leído; no lo arma si el ticket está inactivo", () => {
     const sol = { id: "s1", tabla: "ticket_detalle", fila: "TK-SO-1978", tipo: "eliminacion", estado: "pendiente", solicitante: "Alejandra Rodriguez", enlace: "#/m/tickets/t/TK-SO-1978" };
     const leida = [{ id: "n1", tipo: "edicion_ticket", ref_id: "s1", link: "#/m/tickets/t/TK-SO-1978", leida: true, leida_at: "2026-11-26T12:00:00Z" }];
-    assert.equal(avisosVirtualesEdicion([sol], leida, { name: "Emilia" } as never, true).length, 0);
+    assert.equal(avisosVirtualesEdicion([sol], leida, { name: "Emilia" } as never, true).length, 0, "si ya hay fila de esa solicitud no se duplica");
     assert.equal(avisosVirtualesEdicion([sol], [], { name: "Emilia" } as never, true, new Set(["TK-SO-1978"])).length, 0);
     const vivo = avisosVirtualesEdicion([sol], [], { name: "Emilia" } as never, true);
     assert.equal(vivo.length, 1);
@@ -82,19 +82,21 @@ describe("TK224 · aviso virtual no resucita y el × queda en el servidor", () =
     assert.match(String(vivo[0].titulo), /eliminar ticket/);
   });
 
-  it("notif_leer de un id sol: guarda un acuse y notif_mias ya no lo lista", async () => {
+  it("notif_leer de un id sol: no silencia una solicitud que sigue pendiente", async () => {
     const { db, h } = semilla();
     db.tables.set("solicitudes_cambio", [
       { id: "7360aaed-1996-4a11-95d9-bd507f468a46", tabla: "ticket_detalle", fila: "TK-SO-1978", tipo: "eliminacion", estado: "pendiente", creado: "2026-11-24T18:09:00Z", solicitante: "Alejandra Rodriguez", enlace: "#/m/tickets/t/TK-SO-1978" },
     ]);
     const antes = await h("notif_mias", "adm");
-    const virt = ((antes.items || []) as Row[]).find((x) => String(x.id).startsWith("sol:"));
+    const virt = ((antes.items || []) as Row[]).find((x) => String(x.id).startsWith("sol:") || s(x.ref_id) === "7360aaed-1996-4a11-95d9-bd507f468a46");
     assert.ok(virt, "el aviso virtual aparece mientras la solicitud está pendiente");
     await h("notif_leer", "adm", { id: virt!.id });
-    const acuses = (db.tables.get("beta_notificaciones") || []).filter((x) => s(x.ref_id) === "7360aaed-1996-4a11-95d9-bd507f468a46");
-    assert.ok(acuses.length >= 1 && acuses.every((x) => x.leida_at), "queda un acuse por usuario");
     const despues = await h("notif_mias", "adm");
-    assert.ok(!((despues.items || []) as Row[]).some((x) => !x.leida && (x.id === virt!.id || s(x.ref_id) === "7360aaed-1996-4a11-95d9-bd507f468a46")));
+    const vivo = ((despues.items || []) as Row[]).find((x) => x.pendiente && (x.id === virt!.id || s(x.ref_id) === "7360aaed-1996-4a11-95d9-bd507f468a46"));
+    assert.ok(vivo, "el pendiente sigue visible aunque se haya abierto la campana");
+    assert.equal(vivo!.leida, false);
+    assert.ok(((despues.sinLeer as number) || 0) >= 1);
+    assert.ok(!(db.tables.get("beta_notificaciones") || []).some((x) => s(x.titulo) === "Aviso descartado" && s(x.ref_id) === "7360aaed-1996-4a11-95d9-bd507f468a46"));
   });
 
   it("si el ticket ya está cancelado, notif_mias no muestra el aviso de eliminar", async () => {
@@ -147,8 +149,8 @@ describe("TK224 · UI del dashboard", () => {
   it("cache al día en index.html y sw.js", () => {
     const html = file("index.html");
     const sw = file("sw.js");
-assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-19-FIX546"/);
-    assert.match(sw, /const CACHE = "sunsu-2026-12-19-FIX546"/);
+assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-19-AVISOS"/);
+    assert.match(sw, /const CACHE = "sunsu-2026-12-19-AVISOS"/);
     assert.match(html, /beta-screens\.js\?v=20261219fix546/);
     assert.match(html, /mc-conteo\.js\?v=20261207bod1/);
   });

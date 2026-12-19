@@ -985,11 +985,25 @@
     box-shadow: 0 -10px 32px rgba(61,90,122,0.18);
   }
   .notif-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0 10px; }
-  .notif-item { display: block; width: 100%; text-align: left; background: transparent; border: 0; border-bottom: 1px solid var(--cream-d); padding: 10px 0; color: var(--navy); cursor: pointer; }
-  .notif-item.nueva { background: var(--gold-l, #F7F1E6); margin: 0 -14px; padding: 10px 14px; }
+  .notif-line-acc { display: flex; align-items: center; gap: 6px; }
+  .notif-item { display: block; width: 100%; text-align: left; background: #fff; border: 1px solid var(--cream-d); border-left-width: 4px; border-radius: 10px; padding: 10px 12px; margin: 0 0 8px; color: var(--navy); cursor: pointer; }
+  .notif-item.nueva { box-shadow: 0 0 0 1px rgba(43,63,92,.06); }
+  .notif-item.cat-edicion { background: #FEF3C7; border-color: #D97706; }
+  .notif-item.cat-cancelacion { background: #FEE2E2; border-color: #DC2626; }
+  .notif-item.cat-permiso { background: #DBEAFE; border-color: #2563EB; }
+  .notif-item.cat-otro { background: #F3E8FF; border-color: #7C3AED; }
   .notif-item b { display: block; font-size: 0.86rem; }
-  .notif-item span { display: block; font-size: 0.75rem; color: var(--gray); margin-top: 2px; }
+  .notif-item span { display: block; font-size: 0.75rem; color: var(--navy); margin-top: 2px; }
   .notif-item em { display: block; font-size: 0.68rem; color: var(--gray); font-style: normal; margin-top: 4px; }
+  .notif-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+  .notif-pill { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 0.64rem; font-weight: 800; letter-spacing: 0.01em; }
+  .notif-pill.cat-edicion { background: #FDE68A; color: #92400E; }
+  .notif-pill.cat-cancelacion { background: #FECACA; color: #991B1B; }
+  .notif-pill.cat-permiso { background: #BFDBFE; color: #1E40AF; }
+  .notif-pill.cat-otro { background: #E9D5FF; color: #6B21A8; }
+  .notif-pill.pend { background: #fff; color: #9A3412; border: 1px solid #D97706; }
+  .notif-leyenda { position: relative; display: inline-block; }
+  .notif-ley-menu { right: 0; left: auto; width: 260px; }
   .sol-estado { font-size: 0.72rem; font-weight: 800; text-transform: capitalize; }
   .sol-estado.pendiente { color: #C9761F; }
   .sol-estado.aprobado { color: #1F8A4C; }
@@ -2624,6 +2638,10 @@ async function api(accion, body = {}) {
   if (escribe) window.__escrituraT = Date.now();
   const r = await apiRed(accion, body);
   if (escribe && D && r && !r.error) D.trasEscritura(apiRed);
+  if (escribe && r && !r.error && /^(solicitud_resolver|asis_permiso_resolver|asis_permiso_cancelar|updatePermiso)$/.test(String(accion))) {
+    try { if (typeof invalidarNotifMias === "function") invalidarNotifMias(); } catch (eN) {}
+    try { if (typeof pintarBadgeNotif === "function") void pintarBadgeNotif(); } catch (eB) {}
+  }
   return r;
 }
 async function apiRed(accion, body = {}) {
@@ -2838,7 +2856,6 @@ function htmlPermisosCascaron() {
     <p class="perm-pedir"><button class="btn" type="button" id="perm-pedir">Solicitar permiso o vacaciones</button></p>
     <h2>Solicitudes</h2>
     <div class="perm-lista"><p class="note">Permisos y vacaciones</p></div>
-    <p><button class="btn small" type="button" data-sunsu-reintentar>Reintentar</button></p>
   </div>`;
 }
 
@@ -3730,6 +3747,18 @@ function paintShell(title) {
   document.querySelectorAll("[data-ver-como]").forEach((b) => { b.onclick = (ev) => { if (ev) { ev.preventDefault(); ev.stopPropagation(); } abrirVerComo(); }; });
   if (window.SunsuInline) SunsuInline.contar();
   void pintarBadgeNotif();
+  if (!window._notifBadgeWired) {
+    window._notifBadgeWired = true;
+    window._notifBadgeTick = setInterval(() => {
+      if (document.visibilityState === "visible" && state.token && !state.vista) void pintarBadgeNotif();
+    }, 60000);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && state.token && !state.vista) void pintarBadgeNotif();
+    });
+    window.addEventListener("focus", () => {
+      if (state.token && !state.vista) void pintarBadgeNotif();
+    });
+  }
   // TK156 (Emilia t688u): Tickets ya listo antes de entrar (lista precalentada en segundo plano).
   if (!window._tkPrecalentado && window._tkPrecalentar) { window._tkPrecalentado = true; setTimeout(function () { try { window._tkPrecalentar(); } catch (eP) {} }, 300); }
   const btnNotif = document.getElementById("btn-notificaciones");
@@ -4713,7 +4742,7 @@ function bindAprobaciones(main) {
       const comentario = aprobar ? "" : (prompt("Comentario (opcional)") || "");
       const res = await api("solicitud_resolver", { id, aprobar, comentario });
       if (res.error) { toast(res.error); return; }
-      if (typeof pintarBadgeNotif === "function") pintarBadgeNotif();
+      if (typeof refrescarCampanaAvisos === "function") await refrescarCampanaAvisos();
       recargar();
     };
   });
@@ -4747,7 +4776,7 @@ function alertasDashboard(apr, notif, ocultas, vouchers) {
     add({ key: "apr:" + (it.tipo || g.id || "") + ":" + (it.id || it.fila || it.titulo || ""), icono: "🟣", texto: String(it.titulo || g.titulo || "Solicitud pendiente"), detalle: String(it.detalle || ""), href: it.href || g.href || "#/m/aprobaciones" });
   }));
   ((notif && notif.items) || []).forEach((n) => {
-    if (!n || n.leida) return;
+    if (!n || (n.leida && !n.pendiente)) return;
     add({ key: "notif:" + n.id, notifId: n.id, icono: n.tipo === "aviso_equipo" ? "📢" : "🔔", texto: String(n.titulo || "Aviso"), detalle: String(n.cuerpo || ""), href: n.link || "" });
   });
   return out.slice(0, 25);
@@ -9311,7 +9340,7 @@ function wireAsistencia(main) {
       const data = await api("asis_permiso_resolver", { id: b.getAttribute("data-aprobar"), estado: "APROBADO" });
       const err = main.querySelector("#f-err-perm");
       if (data.error) { if (err) err.textContent = data.error; return; }
-      if (typeof pintarBadgeNotif === "function") pintarBadgeNotif();
+      if (typeof refrescarCampanaAvisos === "function") await refrescarCampanaAvisos();
       recargarAsis();
     };
   });
@@ -9323,7 +9352,7 @@ function wireAsistencia(main) {
       const data = await api("asis_permiso_resolver", { id: b.getAttribute("data-rechazar"), estado: "RECHAZADO", motivo });
       const err = main.querySelector("#f-err-perm");
       if (data.error) { if (err) err.textContent = data.error; return; }
-      if (typeof pintarBadgeNotif === "function") pintarBadgeNotif();
+      if (typeof refrescarCampanaAvisos === "function") await refrescarCampanaAvisos();
       recargarAsis();
     };
   });
@@ -9487,12 +9516,27 @@ function bindCfgJump(main) {
 }
 
 
+function invalidarNotifMias() {
+  try { if (window.SunsuDatos && window.SunsuDatos.olvidar) window.SunsuDatos.olvidar("notif_mias"); } catch (eOl) {}
+  try {
+    const k = typeof swrKey === "function" ? swrKey("notif_mias", {}) : "";
+    if (k) localStorage.removeItem(k);
+  } catch (eSw) {}
+}
+async function refrescarCampanaAvisos() {
+  invalidarNotifMias();
+  await pintarBadgeNotif();
+}
+window.invalidarNotifMias = invalidarNotifMias;
+window.refrescarCampanaAvisos = refrescarCampanaAvisos;
 async function pintarBadgeNotif() {
   const badge = document.getElementById("notif-badge");
   if (!badge || !state.token || state.vista) return;
   try {
-    const data = await api("notif_mias", {});
-    const n = (data && data.sinLeer) || 0;
+    const data = await api("notif_mias", { fresco: true });
+    const items = (data && data.items) || [];
+    const pend = items.filter((it) => it && it.pendiente).length;
+    const n = Math.max((data && data.sinLeer) || 0, pend);
     if (n) {
       badge.hidden = false;
       badge.dataset.n = String(n);
@@ -9516,8 +9560,48 @@ function fmtNotifFecha(iso) {
   if (Number.isNaN(d.getTime())) return "";
   return d.toLocaleString("es-EC", { timeZone: "America/Guayaquil", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
+function categoriaNotif(it) {
+  const c = String((it && it.categoria) || "");
+  if (c === "edicion" || c === "cancelacion" || c === "permiso" || c === "otro") return c;
+  const tipo = String((it && it.tipo) || "");
+  const tit = String((it && it.titulo) || "").toLowerCase();
+  if (tipo === "permiso" || tipo === "permiso_aprobado" || tipo === "permiso_rechazado") return "permiso";
+  if (tipo === "anulacion_ticket" || /eliminar ticket|anulaci[oó]n|cancelaci[oó]n/.test(tit)) return "cancelacion";
+  if (tipo === "edicion_ticket" || /edici[oó]n de ticket/.test(tit)) return "edicion";
+  return "otro";
+}
+function etiquetaCategoriaNotif(cat) {
+  if (cat === "edicion") return "Edición de ticket";
+  if (cat === "cancelacion") return "Cancelación de ticket";
+  if (cat === "permiso") return "Permiso / vacaciones";
+  return "Otros";
+}
 function htmlNotifItems(items) {
-  return (items && items.length ? items.map((it) => `<button type="button" class="notif-item${it.leida ? "" : " nueva"}" data-notif="${esc(it.id)}" data-link="${esc(it.link || "#/m/solicitudes")}"><b>${esc(it.titulo || "Aviso")}</b><span>${esc(it.cuerpo || "")}</span><em>${esc(fmtNotifFecha(it.fecha))}</em></button>`).join("") : `<p class="note">No tienes avisos.</p>`);
+  const lista = (items || []).slice().sort((a, b) => {
+    const pa = a && a.pendiente ? 0 : 1, pb = b && b.pendiente ? 0 : 1;
+    if (pa !== pb) return pa - pb;
+    return String((b && b.fecha) || "").localeCompare(String((a && a.fecha) || ""));
+  });
+  return (lista.length ? lista.map((it) => {
+    const cat = categoriaNotif(it);
+    const pend = it.pendiente ? `<span class="notif-pill pend">Pendiente</span>` : "";
+    return `<button type="button" class="notif-item cat-${cat}${it.leida && !it.pendiente ? "" : " nueva"}" data-notif="${esc(it.id)}" data-link="${esc(it.link || "#/m/solicitudes")}" data-cat="${esc(cat)}"><b>${esc(it.titulo || "Aviso")}</b><span>${esc(it.cuerpo || "")}</span><div class="notif-meta">${pend}<span class="notif-pill cat-${cat}">${esc(etiquetaCategoriaNotif(cat))}</span></div><em>${esc(fmtNotifFecha(it.fecha))}</em></button>`;
+  }).join("") : `<p class="note">No tienes avisos.</p>`);
+}
+function htmlNotifLeyenda() {
+  return `<div class="tk-leyenda notif-leyenda"><button type="button" class="tk-ley-btn" id="notif-leyenda" aria-expanded="false" aria-controls="notif-ley-menu">Leyenda ▾</button><div class="tk-ley-menu notif-ley-menu" id="notif-ley-menu" role="dialog" aria-label="Leyenda de colores de Avisos" hidden><div class="tk-ley-h">Colores de avisos</div><div class="tk-ley-it"><span class="notif-pill cat-edicion">Edición de ticket</span><span class="tk-ley-t">Pedido para cambiar un ticket</span></div><div class="tk-ley-it"><span class="notif-pill cat-cancelacion">Cancelación de ticket</span><span class="tk-ley-t">Pedido para anular o cancelar un ticket</span></div><div class="tk-ley-it"><span class="notif-pill cat-permiso">Permiso / vacaciones</span><span class="tk-ley-t">Solicitud de permiso o vacaciones</span></div><div class="tk-ley-it"><span class="notif-pill cat-otro">Otros</span><span class="tk-ley-t">Inventario, conteos y el resto de avisos</span></div></div></div>`;
+}
+function cablearNotifLeyenda(overlay) {
+  const btn = overlay.querySelector("#notif-leyenda");
+  const menu = overlay.querySelector("#notif-ley-menu");
+  if (!btn || !menu) return;
+  btn.onclick = (ev) => {
+    ev.stopPropagation();
+    const abrir = menu.hidden;
+    menu.hidden = !abrir;
+    btn.setAttribute("aria-expanded", abrir ? "true" : "false");
+    btn.classList.toggle("on", abrir);
+  };
 }
 function cablearNotifOverlay(overlay, cerrar) {
   overlay.querySelectorAll("[data-notif]").forEach((b) => {
@@ -9542,8 +9626,11 @@ function notifCacheadas() {
   return swrDato("notif_mias", {});
 }
 async function marcarNotifLeidas(items) {
-  const ids = (items || []).filter((it) => !it.leida).map((it) => it.id);
-  if (!ids.length) return;
+  const ids = (items || []).filter((it) => !it.leida && !it.pendiente).map((it) => it.id);
+  if (!ids.length) {
+    void pintarBadgeNotif();
+    return;
+  }
   try { await api("notif_leer", { ids, todas: false }); } catch { /* ok */ }
   void pintarBadgeNotif();
 }
@@ -9552,7 +9639,7 @@ async function abrirNotificaciones() {
   const overlay = document.createElement("div");
   overlay.className = "notif-overlay";
   const items0 = (cached && cached.items) || [];
-  overlay.innerHTML = `<div class="notif-sheet"><div class="notif-line"><b>Avisos</b><button type="button" class="btn ghost small" id="notif-x">×</button></div><div data-notif-lista>` +
+  overlay.innerHTML = `<div class="notif-sheet"><div class="notif-line"><b>Avisos</b><div class="notif-line-acc">` + htmlNotifLeyenda() + `<button type="button" class="btn ghost small" id="notif-x">×</button></div></div><div data-notif-lista>` +
     (cached ? htmlNotifItems(items0) : `<p class="note">Avisos</p>`) +
     `</div><p class="note" style="margin-top:12px"><button class="btn ghost small" type="button" id="notif-mias">Ver mis solicitudes</button></p></div>`;
   document.body.appendChild(overlay);
@@ -9561,9 +9648,10 @@ async function abrirNotificaciones() {
   var _el = overlay.querySelector("#notif-x"); if (_el) _el.onclick = cerrar;
   const mias = overlay.querySelector("#notif-mias");
   if (mias) mias.onclick = () => { cerrar(); go("#/m/solicitudes"); };
+  cablearNotifLeyenda(overlay);
   cablearNotifOverlay(overlay, cerrar);
   if (cached) void marcarNotifLeidas(items0);
-  const data = await api("notif_mias", {});
+  const data = await api("notif_mias", { fresco: true });
   if (!overlay.parentNode) return;
   if (data && !data.error) {
     if (typeof sunsuSwrSet === "function") sunsuSwrSet("notif_mias", {}, data);
@@ -9571,6 +9659,7 @@ async function abrirNotificaciones() {
     if (lista) lista.innerHTML = htmlNotifItems(data.items || []);
     cablearNotifOverlay(overlay, cerrar);
     if (!cached) void marcarNotifLeidas(data.items || []);
+    else void pintarBadgeNotif();
   } else if (!cached) {
     const lista = overlay.querySelector("[data-notif-lista]");
     if (lista) lista.innerHTML = `<p class="note">No se pudieron cargar los avisos.</p>`;
@@ -9728,7 +9817,7 @@ function abrirDetalleSolicitud(id, hist) {
       const res = await api("solicitud_resolver", { id: sid, aprobar, comentario });
       if (res && res.error) { btn.disabled = false; toast(res.error); return; }
       if (typeof toast === "function") toast(aprobar ? "Solicitud aprobada" : "Solicitud rechazada");
-      if (typeof pintarBadgeNotif === "function") pintarBadgeNotif();
+      if (typeof refrescarCampanaAvisos === "function") await refrescarCampanaAvisos();
       cerrar();
       go(location.hash || "#/m/solicitudes");
     };
@@ -10072,7 +10161,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-19-FIX546"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-19-AVISOS"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;

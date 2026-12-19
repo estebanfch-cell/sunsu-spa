@@ -15,7 +15,10 @@ import { BOD_CABINA, BOD_CASA, BOD_VENTA, GRUPO_NOMBRE, SUBS_CABINA } from "./pr
 import { listaProductos } from "./productos_api.ts";
 import { aplicarConteoAStock } from "./conteo_aplica_stock.ts";
 import { consigEfectiva, famsConsig } from "./consig_config.ts";
-import { resolverAvisosObsoletos } from "./avisos_auto.ts";
+import {
+  avisoSigueVigente, avisosVivosAdmin, cargarDatosAvisos, categoriaDeAviso,
+  esAvisoAccionable, esAvisoDescartado, resolverAvisosObsoletos,
+} from "./avisos_auto.ts";
 
 export const BODEGAS_CONTEO = ["CONSIGNACION", "CABINA", "OFICINA"] as const;
 export const ESTADOS_CONTEO: Record<string, string> = {
@@ -434,23 +437,53 @@ extend("cf_revisar", "any", async (p, ctx, ses) => {
   return { error: "Acción inválida" };
 });
 
+type ItemAviso = {
+  id: unknown; tipo: string; titulo: string; cuerpo: string; link: string; ref_id: string;
+  leida: boolean; fecha: string; pendiente: boolean; categoria: string;
+};
+
+function itemDeFila(x: Row, data: Awaited<ReturnType<typeof cargarDatosAvisos>>): ItemAviso | null {
+  if (esAvisoDescartado(x)) return null;
+  const tipo = s(x.tipo);
+  const accionable = esAvisoAccionable(x);
+  if (accionable && !avisoSigueVigente(x, data)) return null;
+  const sol = data.solicitudes.find((r) => s(r.id) === s(x.ref_id) || s(r.id) === s(x.id).replace(/^sol:/, ""));
+  const pendiente = accionable && avisoSigueVigente(x, data);
+  return {
+    id: x.id, tipo, titulo: s(x.titulo), cuerpo: s(x.cuerpo || x.texto), link: s(x.link || x.ruta),
+    ref_id: s(x.ref_id), fecha: s(x.created_at),
+    pendiente, leida: pendiente ? false : !!s(x.leida_at),
+    categoria: categoriaDeAviso(x, sol),
+  };
+}
+
 // Avisos dentro de la app (campana, dropdown de alertas y lista compacta arriba del dashboard).
 extend("notif_mias", "any", async (_p, ctx, ses) => {
   // TK223 / TK224: apaga avisos cuya condición ya se resolvió (solicitud, permiso, conteo, ticket cancelado).
   try { await resolverAvisosObsoletos(ctx, actorOf(ses)); } catch { /* la lista igual se sirve */ }
-  const rows = (await todas(ctx, "beta_notificaciones")).filter((x) => s(x.usuario) === yo(ses)).sort((a, b) => s(b.created_at).localeCompare(s(a.created_at))).slice(0, 30);
-  const items = rows.map((x) => ({ id: x.id, tipo: s(x.tipo), titulo: s(x.titulo), cuerpo: s(x.cuerpo || x.texto), link: s(x.link || x.ruta), ref_id: s(x.ref_id), leida: !!s(x.leida_at), fecha: s(x.created_at) }));
+  const uid = yo(ses);
+  const rows = (await todas(ctx, "beta_notificaciones")).filter((x) => s(x.usuario) === uid);
+  const data = await cargarDatosAvisos(ctx);
+  const items: ItemAviso[] = [];
+  for (const x of rows) {
+    const it = itemDeFila(x, data);
+    if (it) items.push(it);
+  }
   if (esAdmin(ses.rol)) {
     try {
-      const { avisosVirtualesEdicion } = await import("./ticket_edicion_api.ts");
-      const { cargarTicketsInactivos } = await import("./avisos_auto.ts");
-      const sols = await ctx.db.all("solicitudes_cambio").catch(() => [] as Row[]);
-      const inactivos = await cargarTicketsInactivos(ctx);
-      const extra = avisosVirtualesEdicion(sols, items as Row[], ses, true, inactivos);
-      for (const it of extra) items.unshift(it);
-    } catch { /* sin solicitudes */ }
+      const extra = avisosVivosAdmin(data, items as unknown as Row[]);
+      for (const it of extra) {
+        items.unshift({
+          id: it.id, tipo: s(it.tipo), titulo: s(it.titulo), cuerpo: s(it.cuerpo), link: s(it.link),
+          ref_id: s(it.ref_id), leida: false, fecha: s(it.fecha), pendiente: true, categoria: s(it.categoria) || "otro",
+        });
+      }
+    } catch { /* sin pendientes fuente */ }
   }
-  items.sort((a, b) => s(b.fecha).localeCompare(s(a.fecha)));
+  items.sort((a, b) => {
+    if (a.pendiente !== b.pendiente) return a.pendiente ? -1 : 1;
+    return s(b.fecha).localeCompare(s(a.fecha));
+  });
   // TK225: aviso al equipo de la regla del 50%, visible para todos hasta el 6 dic 2026 (Ecuador),
   // salvo que esa persona lo haya descartado con × (acuse en beta_notificaciones).
   try {
@@ -458,39 +491,44 @@ extend("notif_mias", "any", async (_p, ctx, ses) => {
     const { ecuadorParts } = await import("./domain.ts");
     if (avisoTardeActivo(ecuadorParts(ctx.now).ymd)) {
       const key = AVISO_TARDE_ID;
-      const hay = items.some((x) => s(x.id) === key || s((x as Row).ref_id) === key);
-      if (!hay) {
+      const descartado = rows.some((x) => esAvisoDescartado(x) && (s(x.ref_id) === key || s(x.id) === key));
+      const hay = items.some((x) => s(x.id) === key || s(x.ref_id) === key);
+      if (!hay && !descartado) {
         items.unshift({
           id: key, tipo: "aviso_equipo", titulo: AVISO_TARDE_TEXTO, cuerpo: "",
           link: "", ref_id: key, leida: false, fecha: ctx.now.toISOString(),
+          pendiente: false, categoria: "otro",
         });
       }
     }
   } catch { /* el resto de avisos se sirve igual */ }
-  return { ok: true, items: items.slice(0, 30), sinLeer: items.filter((x) => !x.leida).length };
+  const visibles = items.filter((x) => x.titulo !== "Aviso descartado").slice(0, 40);
+  const sinLeer = visibles.filter((x) => x.pendiente || !x.leida).length;
+  return { ok: true, items: visibles, sinLeer };
 });
 extend("notif_leer", "any", async (p, ctx, ses) => {
-  const ids = new Set((Array.isArray(p.ids) ? p.ids : [p.id]).map((x) => s(x)));
+  const ids = new Set((Array.isArray(p.ids) ? p.ids : [p.id]).map((x) => s(x)).filter(Boolean));
   const actor = actorOf(ses);
   const uid = yo(ses);
   const now = ctx.now.toISOString();
   const rows = await todas(ctx, "beta_notificaciones");
-  for (const x of rows.filter((r) => s(r.usuario) === uid && !s(r.leida_at) && (ids.has(s(r.id)) || p.todas === true))) {
+  const data = await cargarDatosAvisos(ctx);
+  const quiere = (x: Row) => p.todas === true || ids.has(s(x.id)) || ids.has(s(x.ref_id)) || ids.has("sol:" + s(x.ref_id));
+  for (const x of rows.filter((r) => s(r.usuario) === uid && !s(r.leida_at) && quiere(r))) {
+    // Abrir la campana no silencia un pendiente vivo: solo se marcan los FYI.
+    if (esAvisoAccionable(x) && avisoSigueVigente(x, data)) continue;
     await ctx.db.write(actor, "beta_notificaciones", "update", { id: x.id }, { leida_at: now });
   }
-  // TK224: el × de un aviso virtual (id sol:…) debe quedar en el servidor por usuario.
-  // Esas filas no existen en beta_notificaciones; se guarda un acuse con ref_id para que no reaparezca.
+  // El × de un aviso de equipo (aviso:…) sí deja acuse. Un pendiente vivo no se silencia.
   if (p.todas !== true) {
     for (const id of ids) {
-      if (!id.startsWith("sol:") && !id.startsWith("aviso:")) continue;
-      const sid = id.startsWith("sol:") ? id.slice(4) : id;
-      if (!sid) continue;
-      const hay = rows.some((r) => s(r.usuario) === uid && (s(r.id) === id || s(r.ref_id) === sid));
+      if (!id.startsWith("aviso:")) continue;
+      const hay = rows.some((r) => s(r.usuario) === uid && (s(r.id) === id || s(r.ref_id) === id));
       if (hay) continue;
       try {
         await ctx.db.write(actor, "beta_notificaciones", "insert", {}, {
-          id: crypto.randomUUID(), usuario: uid, tipo: id.startsWith("aviso:") ? "aviso_equipo" : "edicion_ticket",
-          titulo: "Aviso descartado", cuerpo: "", ref_id: sid, link: "",
+          id: crypto.randomUUID(), usuario: uid, tipo: "aviso_equipo",
+          titulo: "Aviso descartado", cuerpo: "", ref_id: id, link: "",
           leida_at: now, created_at: now,
         });
       } catch { /* el dismiss de la pantalla ya se aplicó */ }
