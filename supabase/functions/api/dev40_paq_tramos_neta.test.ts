@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   CICLO_TRAMOS_121520_DESDE,
@@ -14,16 +15,16 @@ import {
 } from "./domain.ts";
 import { aplicarNetosRealesPaquete, mapaSubtotalMigoPaquetes } from "./ticket_beta.ts";
 
-describe("tramos 12-15-20 por ciclo y base neta real", () => {
-  it("ciclos hasta el 25-nov-2026 siguen 10-10-10; desde el 26-nov-2026 usan 12-15-20", () => {
+describe("tramos 10 / 11–27 / 28–47 / 48+ por ciclo y base neta real", () => {
+  it("ciclos hasta el 25-nov-2026 siguen 10-10-10; desde el 26-nov-2026 el primer corte vuelve a 10", () => {
     assert.equal(CICLO_TRAMOS_121520_DESDE, "2026-11-26");
     const nov = tramosPorCiclo("2026-10-26");
     assert.deepEqual(nov.map((t) => [t.desde, t.hasta, t.valor]), TRAMOS_PAQUETE.map((t) => [t.desde, t.hasta, t.valor]));
     assert.deepEqual(tramosPorCiclo("2026-11-25").map((t) => t.hasta), [10, 20, 30, 100000]);
     const dic = tramosPorCiclo("2026-11-26");
     assert.deepEqual(dic.map((t) => [t.desde, t.hasta, t.valor]), TRAMOS_PAQUETE_121520.map((t) => [t.desde, t.hasta, t.valor]));
-    assert.deepEqual(dic.map((t) => t.hasta), [12, 27, 47, 100000]);
-    assert.deepEqual(tramosPorCiclo("2026-12-26").map((t) => t.desde), [1, 13, 28, 48]);
+    assert.deepEqual(dic.map((t) => t.hasta), [10, 27, 47, 100000]);
+    assert.deepEqual(tramosPorCiclo("2026-12-26").map((t) => t.desde), [1, 11, 28, 48]);
   });
 
   it("fábrica sin reglas: un KV viejo 10-10-10 no pisa el ciclo de diciembre", () => {
@@ -32,7 +33,8 @@ describe("tramos 12-15-20 por ciclo y base neta real", () => {
     assert.equal(nov.tramos[0].hasta, 10);
     assert.equal(nov.tramos[1].hasta, 20);
     const dic = cfgDesdeReglas([], "2026-11-26", kvViejo);
-    assert.equal(dic.tramos[0].hasta, 12);
+    assert.equal(dic.tramos[0].hasta, 10);
+    assert.equal(dic.tramos[1].desde, 11);
     assert.equal(dic.tramos[1].hasta, 27);
     const vacio = cfgDesdeReglas([], "2026-11-26", null);
     assert.equal(vacio.tramos[2].hasta, 47);
@@ -43,10 +45,17 @@ describe("tramos 12-15-20 por ciclo y base neta real", () => {
     const nov = desglosePaquetesTramo(28, tramosPorCiclo("2026-10-26"), netos);
     assert.deepEqual(nov.filter((t) => t.n).map((t) => `${t.desde}–${t.hasta >= 100000 ? "+" : t.hasta}`), ["1–10", "11–20", "21–30"]);
     const dic = desglosePaquetesTramo(28, tramosPorCiclo("2026-11-26"), netos);
-    assert.deepEqual(dic.filter((t) => t.n).map((t) => t.hasta >= 100000 ? `${t.desde}+` : `${t.desde}–${t.hasta}`), ["1–12", "13–27", "28–47"]);
-    assert.equal(dic.find((t) => t.desde === 1)?.n, 12);
-    assert.equal(dic.find((t) => t.desde === 13)?.n, 15);
+    assert.deepEqual(dic.filter((t) => t.n).map((t) => t.hasta >= 100000 ? `${t.desde}+` : `${t.desde}–${t.hasta}`), ["1–10", "11–27", "28–47"]);
+    assert.equal(dic.find((t) => t.desde === 1)?.n, 10);
+    assert.equal(dic.find((t) => t.desde === 11)?.n, 17);
     assert.equal(dic.find((t) => t.desde === 28)?.n, 1);
+  });
+
+  it("Configuración → Tramos de paquete muestra 1–10 / 11–27 desde el rol de diciembre", () => {
+    const html = readFileSync(new URL("../../../index.html", import.meta.url), "utf8");
+    assert.match(html, /Desde el ciclo 26-nov-2026 → 25-dic-2026 \(rol de diciembre\): 1–10 al 5%, 11–27 al 8%, 28–47 al 11% y 48\+ al 14%/);
+    assert.doesNotMatch(html, /1–12 al 5%/);
+    assert.doesNotMatch(html, /13–27 al 8%/);
   });
 
   it("el % se aplica al subtotal real sin IVA; Migo gana al catálogo (caso 1825)", () => {
