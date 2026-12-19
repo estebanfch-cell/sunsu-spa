@@ -122,6 +122,7 @@ export async function asegurarSnapshots(
   preview: boolean,
   tickets: Row[],
   claveDe: (r: Row) => string,
+  soloClaves?: Set<string>,
 ): Promise<void> {
   if (preview) return;
   const costos = await mapaCostoReal(db);
@@ -139,6 +140,7 @@ export async function asegurarSnapshots(
   const cfgDe = async (ciclo: string) => { if (!cfgCache.has(ciclo)) { try { cfgCache.set(ciclo, (await cfgAplicada(db, ciclo)).cfg); } catch { return null; } } return cfgCache.get(ciclo)!; };
   for (const l of lineas) {
     if (l.snapshot_at != null && l.snapshot_at !== "") continue;
+    if (soloClaves && !soloClaves.has(s(l.ticket_clave))) continue;
     const cab = porClave.get(s(l.ticket_clave));
     const hermanas = lineas.filter((x) => s(x.ticket_clave) === s(l.ticket_clave));
     const suma = hermanas.reduce((a, x) => a + n(x.total_linea), 0);

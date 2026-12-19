@@ -126,7 +126,7 @@ describe("Dashboard admin pinta caché SWR y el aviso no miente", () => {
     const datos = file("mc-datos.js");
     assert.match(datos, /hayCopiaPintada/);
     assert.match(datos, /AVISO_SIN/);
-    assert.match(file("sw.js"), /sunsu-2026-12-19-AVISOS/);
-    assert.match(html, /sunsu-2026-12-19-AVISOS/);
+    assert.match(file("sw.js"), /sunsu-2026-12-19-AVISOS1/);
+    assert.match(html, /sunsu-2026-12-19-AVISOS1/);
   });
 });
