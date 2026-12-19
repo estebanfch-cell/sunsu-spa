@@ -366,7 +366,6 @@ export function datosCambiados(antes: Row, des: Row, explicitos: boolean): Row {
 
 export async function pedirEdicionTicket(p: Row, ctx: Ctx, ses: Ses): Promise<Row> {
   if (p.anular === true || s(p.tipo) === "anular" || s(p.tipo) === "eliminacion") return pedirAnulacionTicket(p, ctx, ses);
-  if (esAdmin(ses.rol) && p.forzar_solicitud !== true) return { error: "Un admin guarda el cambio directo o lo aprueba en Aprobaciones" };
   const clave = s(p.clave || p.fila);
   const r = await ticketPorClave(ctx, clave);
   if (!r) return { error: "Ticket no encontrado" };
@@ -441,6 +440,17 @@ export async function pedirEdicionTicket(p: Row, ctx: Ctx, ses: Ses): Promise<Ro
     },
     antes,
   } as Row;
+  // Admin (EFCH / emi: super_admin o admin) guarda el formulario directo. No crea solicitud ni pide motivo.
+  if (esAdmin(ses.rol) && p.forzar_solicitud !== true) {
+    const aplicado = await aplicarEdicionTicket(ctx, ses, clave, {
+      ...(recBase.propuestos as Row),
+      descuento: p.descuento,
+      _via: "edición directa de administración",
+      _directo: true,
+    });
+    if (aplicado.error) return aplicado;
+    return { ok: true, directo: true, clave, total: aplicado.total, mensaje: "✓ Ticket guardado" };
+  }
   const sols = await ctx.db.all("solicitudes_cambio").catch(() => [] as Row[]);
   const hay = sols.find((x) => s(x.tabla) === "ticket_detalle" && s(x.fila) === clave && s(x.estado) === "pendiente" && x.prueba !== true);
   if (hay && s(hay.solicitante_uid) && s(hay.solicitante_uid) !== ses.uid && s(hay.solicitante) !== ses.name) {
@@ -537,7 +547,7 @@ export async function aplicarEdicionTicket(ctx: Ctx, ses: Ses, fila: string, pro
     datos: (propuestos.datos && typeof propuestos.datos === "object" ? propuestos.datos : {}) as Row,
     descuento: propuestos.descuento,
     ...(s(form.justificacion_descuento) ? { justificacion_descuento: s(form.justificacion_descuento) } : {}),
-    _via: "solicitud aprobada (edición" + (sol && s(sol.solicitante) ? " pedida por " + s(sol.solicitante) : "") + ")",
+    _via: s(propuestos._via) || ("solicitud aprobada (edición" + (sol && s(sol.solicitante) ? " pedida por " + s(sol.solicitante) : "") + ")"),
   });
   if (g.error) return g;
   const patch: Row = {};
@@ -562,7 +572,7 @@ export async function aplicarEdicionTicket(ctx: Ctx, ses: Ses, fila: string, pro
     await cuadreTrasTicket(ctx, actor);
     void reevaluarFlags(ctx, actor).catch(() => { /* no frena la aprobación */ });
   } catch { /* el ticket ya quedó */ }
-  try { await logAccion(ctx.db, actor, "APROBAR EDICIÓN", (s(r.so_num) || fila) + " · pedido por " + s(sol?.solicitante) + " · atendió " + cosm); } catch { /* */ }
+  try { await logAccion(ctx.db, actor, propuestos._directo === true ? "EDITAR TICKET" : "APROBAR EDICIÓN", (s(r.so_num) || fila) + (propuestos._directo === true ? " · edición directa" : " · pedido por " + s(sol?.solicitante)) + " · atendió " + cosm); } catch { /* */ }
   return { ok: true, clave: s(r.so_num) || fila, uso, atendido_por: cosm, total: g.total };
 }
 

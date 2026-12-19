@@ -270,7 +270,8 @@ describe("TK154 UI: comparativo, Eliminar ticket y violeta en la lista", () => {
     assert.match(mc, /SOLICITUD PARA ELIMINAR TICKET/);
     assert.match(mc, /Aprobar y eliminar/);
     assert.match(mc, /Aprobar y aplicar/);
-    assert.match(mc, /id="mctk-edicion-no">Rechazar/);
+    assert.match(mc, /id="mctk-edicion-no"/);
+    assert.match(mc, /"Rechazar"/);
     assert.match(mc, /Pedido por <b>/);
     assert.match(mc, /Motivo:<\/b>/);
     assert.match(mc, /el ticket sigue bloqueado/);
@@ -394,8 +395,8 @@ describe("TK154 fotitos de la lista en lote y con caché", () => {
 
 describe("TK154 versión", () => {
   it("caché y motor en TK154", () => {
-assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-19-FIX546"/);
-    assert.match(file("index.html"), /window\.SUNSU_CACHE = "sunsu-2026-12-19-FIX546"/);
+assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-19-TKADMIN"/);
+    assert.match(file("index.html"), /window\.SUNSU_CACHE = "sunsu-2026-12-19-TKADMIN"/);
     assert.match(file("supabase/functions/api/sunsu_version.ts"), /sunsu-engine-2026-11-19-TK157/);
   });
 });
