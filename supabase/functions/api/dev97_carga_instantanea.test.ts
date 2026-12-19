@@ -179,8 +179,8 @@ describe("DEV-96 · caché por usuario en index.html (datos y pantallas)", () =>
 describe("DEV-96 · arranque, service worker y pantallas", () => {
   it("sw: caché nueva igual en sw.js e index.html; los .js con ?v= salen del caché sin revalidar cada vez", () => {
     const a = /const CACHE = "([^"]+)"/.exec(sw)![1];
-    assert.equal(a, "sunsu-2026-12-19-FASTAPI");
-    assert.match(index, /window\.SUNSU_CACHE = "sunsu-2026-12-19-FASTAPI"/);
+    assert.equal(a, "sunsu-2026-12-19-JSONFIX");
+    assert.match(index, /window\.SUNSU_CACHE = "sunsu-2026-12-19-JSONFIX"/);
     assert.match(sw, /url\.searchParams\.has\("v"\)/);
     assert.match(sw, /caches\.match\(event\.request\)\.then\(\(hit\) => hit \|\| fetch/);
     assert.match(sw, /fetch\(event\.request, \{ cache: "no-cache" \}\)/); // lo demás sigue revalidando
