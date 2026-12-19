@@ -10,7 +10,7 @@ import type { Ctx, Ses } from "./lib.ts";
 import {
   ADMIN, BETA_TABLES, addDays, b, calcularCiclo, cicloFin, cicloInicio, comisionProductos, comisionRecepcionDia,
   compraParaComision, ecuadorParts, esInterno, estadoTicket, facialSku, marcaDePersona, n, nombreEsAdmin, normCedula, normNombre, toCosmMark,
-  productQtys, rolCalcular, round2, s, skuCode, telefonoEc, validarBitacora, ymdUtc, type Row, type TicketIn, esCancelado, personaEsRecepcionista, factorTk, factorAprendizDe } from "./domain.ts";
+  productQtys, rolCalcular, round2, s, skuCode, telefonoEc, validarBitacora, ymdUtc, type Row, type TicketIn, esCancelado, personaEsRecepcionista, factorTk, factorAprendizDe, esPagoDirectoMarca } from "./domain.ts";
 import { factorComisionTicket } from "./fecha_atencion.ts";
 import { acceso, esAdmin, esPropio, matrizDe } from "./permisos.ts";
 import { hayTelWa, telefonoDeFuentes } from "./wa_lib.ts";
@@ -267,6 +267,7 @@ function ticketIn(r: R, cats?: Map<string, R>): TicketIn {
     productos: productQtys(r),
     netoPack: neto(pack3), netoPack6: neto(pack6),
     ...(factorComisionTicket(r) < 1 ? { factor: factorComisionTicket(r) } : {}),
+    ...(esPagoDirectoMarca(r) ? { pagoDirecto: true } : {}),
   };
 }
 function subtotalCatalogo(row: R | undefined): number {
@@ -296,13 +297,20 @@ export async function comisionesDeTablas(ctx: Ctx, nombreApp: string, anio: numb
   const cabs = await ctx.db.all("beta_tickets").catch(() => [] as R[]);
   const cabBy = new Map(cabs.map((c) => [s(c.clave), c]));
   const promos = await ctx.db.all("promos").catch(() => [] as R[]);
-  const tks = rowsTk.map((r) => ovMod.aplicarNetosRealesPaquete(
-    aplicarSnapsATicket(ovb(r, ticketIn(r, cmap0)), snaps.get(claveTk(r))),
-    r,
-    mapaMigo,
-    cabBy.get(claveTk(r)),
-    { promos },
-  ));
+  const tks = rowsTk.map((r) => {
+    const cab = cabBy.get(claveTk(r));
+    const t = ovMod.aplicarNetosRealesPaquete(
+      aplicarSnapsATicket(ovb(r, ticketIn(r, cmap0)), snaps.get(claveTk(r))),
+      r,
+      mapaMigo,
+      cab,
+      { promos },
+    );
+    if (t.pagoDirecto || esPagoDirectoMarca(r, { datos: cab?.datos && typeof cab.datos === "object" ? cab.datos as R : undefined })) {
+      return { ...t, pagoDirecto: true };
+    }
+    return t;
+  });
   const key = normNombre(nombreApp).split(" ")[0] || normNombre(nombreApp);
   const users = await ctx.db.all("usuarios");
   const admins = users.filter((u) => s(u.rol) === "admin" || s(u.rol) === "super_admin").map((u) => ({ nombre: s(u.nombre), short: s(u.short), id: s(u.id) }));
@@ -315,7 +323,7 @@ export async function comisionesDeTablas(ctx: Ctx, nombreApp: string, anio: numb
   const persona = calc.personas.find((p) => normNombre(p.cosm).startsWith(key));
   const cat = await ctx.db.all("catalogo");
   const cmap = new Map(cat.map((r) => [skuCode(s(r.sku)), r]));
-  const propios = tks.filter((t) => t.fecha >= ciclo && t.fecha <= fin && normNombre(t.cosm).startsWith(key) && !esInterno(t.cosm, t.cedula) && !t.exclProducto);
+  const propios = tks.filter((t) => t.fecha >= ciclo && t.fecha <= fin && normNombre(t.cosm).startsWith(key) && !esInterno(t.cosm, t.cedula) && !t.exclProducto && !t.pagoDirecto);
   const items = propios.flatMap((t) => t.productos.map((pr) => {
     const row = cmap.get(skuCode(pr.sku));
     return { venta: subtotalCatalogo(row), compra: compraParaComision(row), qty: pr.qty, excluido: false, sku: pr.sku, factor: factorTk(t), aprendiz: factorAprendizDe(filaCosm, t.fecha, ciclo) };

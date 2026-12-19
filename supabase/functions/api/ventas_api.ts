@@ -5,7 +5,7 @@ import type { Ctx, Ses } from "./lib.ts";
 import { actorOf, logAccion } from "./lib.ts";
 import { BODEGA_CABINA, BODEGA_VENTA, runErp } from "./erp.ts";
 import { acceso, esAdmin, matrizDe } from "./permisos.ts";
-import { cicloInicio, ecuadorParts, marcaDePersona, n, pagaComisionFacial, s, skuCode, toCosmMark, ymdUtc, type Row } from "./domain.ts";
+import { cicloInicio, ecuadorParts, esPagoDirectoMarca, marcaDePersona, n, pagaComisionFacial, s, skuCode, toCosmMark, ymdUtc, type Row } from "./domain.ts";
 import { cfgAplicada } from "./comision_cfg.ts";
 import {
   aplicarGiftCard, borradorConsig, claveTicket, clienteDetalle, clientesResumen, kardexPrevio, lineasTicket,
@@ -120,7 +120,8 @@ extend("ticket_editar", "any", async (p, ctx, ses) => {
   orig0.subtotal = calc.subtotal;
   orig0.iva = calc.iva;
   orig0.total = calc.total;
-  orig0.comision = { productos: calc.comProductos, facial: calc.comFacial };
+  const pagoDirTk = esPagoDirectoMarca(row);
+  orig0.comision = pagoDirTk ? { productos: 0, facial: 0 } : { productos: calc.comProductos, facial: calc.comFacial };
   const patch: Row = {
     ...patchProductos(calc.lineas),
     facial_hecho: textoFacial(calc.lineas),
@@ -134,7 +135,7 @@ extend("ticket_editar", "any", async (p, ctx, ses) => {
   if (p.gift_card != null) patch.gift_card = s(p.gift_card);
   const match = row.sheet_row != null ? { sheet_row: row.sheet_row } : { id: row.id };
   await ctx.db.write(actor, "tickets", "update", match, patch);
-  await logAccion(ctx.db, actor, "TICKET EDIT", ref + " sub=" + calc.subtotal + " iva=" + calc.iva + " total=" + calc.total + " comP=" + calc.comProductos + " comF=" + calc.comFacial);
+  await logAccion(ctx.db, actor, "TICKET EDIT", ref + " sub=" + calc.subtotal + " iva=" + calc.iva + " total=" + calc.total + " comP=" + (pagoDirTk ? 0 : calc.comProductos) + " comF=" + (pagoDirTk ? 0 : calc.comFacial));
   return { ok: true, ref: numeroTicket(row), clave: claveTicket(row), ...calc, kardex: moves.length };
 });
 

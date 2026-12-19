@@ -1,6 +1,6 @@
 // Costo real de compra (última OC, ficha beta o inventario_base) y snapshots de
 // precios en el ticket. Nunca usa precio_compra, compra_comision ni costo_promedio.
-import { cicloInicio, comisionFacialLinea, compraParaComision, marcaDePersona, n, pagaComisionFacial, productQtys, round2, s, skuCode, toCosmMark, ymdUtc, type Row, type TicketIn, aplicarAprendiz } from "./domain.ts";
+import { cicloInicio, comisionFacialLinea, compraParaComision, esPagoDirectoMarca, marcaDePersona, n, pagaComisionFacial, productQtys, round2, s, skuCode, toCosmMark, ymdUtc, type Row, type TicketIn, aplicarAprendiz } from "./domain.ts";
 import { cfgAplicada } from "./comision_cfg.ts";
 import { cargarOcJson, costoRealElegido, ponerPrecioOc, snapProducto, ventaNetaLineas } from "./productos.ts";
 import { IVA_TK } from "./ticket_beta.ts";
@@ -173,6 +173,8 @@ export async function asegurarSnapshots(
       const fechaP = ymdUtc(tk.timestamp);
       if (fechaP) snap.comision = aplicarAprendiz(n(snap.comision), marcaDePersona(marcas, s(tk.atendido_por)), fechaP, cicloInicio(fechaP));
     }
+    const tkPd = tkPorClave.get(s(l.ticket_clave));
+    if (tkPd && esPagoDirectoMarca(tkPd, { datos: cab?.datos && typeof cab.datos === "object" ? cab.datos as Row : undefined })) snap.comision = 0;
     try {
       await db.write(actor, "beta_ticket_lineas", "update", { id }, { ...snap, snapshot_at: new Date().toISOString() });
     } catch { /* columna aún no aplicada */ }
@@ -198,6 +200,7 @@ export async function asegurarSnapshots(
       });
       const fechaP = ymdUtc(r.timestamp);
       if (fechaP) snap.comision = aplicarAprendiz(n(snap.comision), marcaDePersona(marcas, s(r.atendido_por)), fechaP, cicloInicio(fechaP));
+      if (esPagoDirectoMarca(r, { datos: porClave.get(clave)?.datos && typeof porClave.get(clave)!.datos === "object" ? porClave.get(clave)!.datos as Row : undefined })) snap.comision = 0;
       try {
         await db.write(actor, "beta_ticket_snaps", "insert", {}, {
           id: crypto.randomUUID(), ticket_clave: clave, sku: code, qty: pr.qty, ...snap, es_paquete: false, snapshot_at: new Date().toISOString(),

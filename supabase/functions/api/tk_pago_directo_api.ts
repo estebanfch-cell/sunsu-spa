@@ -143,6 +143,7 @@ export async function marcarPagoDirecto(ctx: Ctx, ses: Ses, p: Row): Promise<Row
   } catch { /* log opcional */ }
 
   const pago = esPagoDirecto({ ...t, notas_generales: recortar(notas), estimado, orig }, { datos });
+  // Emilia 2026-12-19: Comisiones y el rol leen la marca y dejan el ticket en $0; no se reescriben líneas ni snapshots.
   return { ok: true, pago_directo: pago, quitado: quitar || undefined, ticket_clave: clave, estimado, reversible: !quitar };
 }
 

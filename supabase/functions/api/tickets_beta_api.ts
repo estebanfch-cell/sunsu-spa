@@ -11,7 +11,7 @@ import { leerFecha, FECHA_NO_ENTIENDO } from "./fecha_flexible.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { actorOf, copiarAStorage, guardarArchivo, logAccion } from "./lib.ts";
 import { esAdmin, esSuperAdmin, esVisor } from "./permisos.ts";
-import { b, colTicket, hmUtc, n, productQtys, round2, s, skuCode, ymdUtc, type Row } from "./domain.ts";
+import { b, colTicket, esPagoDirectoMarca, hmUtc, n, productQtys, round2, s, skuCode, ymdUtc, type Row } from "./domain.ts";
 import { armarCatalogoTicket, preciosMigoDeTablas } from "./catalogo_ticket.ts";
 import { contactoParaMostrar } from "./clientes_contacto.ts";
 import { leerSerie } from "./series.ts";
@@ -315,7 +315,7 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
   // DEV-77: la «Diferencia por mejora de paquete» muestra la MISMA comisión que Comisiones (% del tramo × diferencia sin IVA); nunca un paquete vendido.
   try {
     const mejLin = (calc.lineas as unknown as Row[]).filter((l) => l.mejoraPaquete === true && n(l.precio_unit) > 0 && l.canje !== true && l.excluir_comision !== true);
-    if (mejLin.length && ymdUtc(r.timestamp) >= MEJORA_PROPORCIONAL_DESDE && cab?.excluir_cosmetologa !== true) {
+    if (mejLin.length && ymdUtc(r.timestamp) >= MEJORA_PROPORCIONAL_DESDE && cab?.excluir_cosmetologa !== true && !esPagoDirecto(r, { datos: (cab?.datos && typeof cab.datos === "object" ? cab.datos : {}) as Row })) {
       // DEV-80: misma regla que Comisiones, pero solo con los tickets del ciclo (cicloDe bajaba todo y tardaba ~3 s).
       const { mejoraComisionTicket } = await import("./mejora_comision_tk.ts");
       const m = await mejoraComisionTicket(ctx, r, clave);
@@ -352,7 +352,7 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
   const dFac = cab && cab.datos && typeof cab.datos === "object" ? (cab.datos as Row).factura : "";
   const linkFac: unknown = await pLinkFacV;
   const facRealLed = hayFactura(r.fac_7, dFac, linkFac);
-  const pagoDirLed = esPagoDirecto(r);
+  const pagoDirLed = esPagoDirecto(r, { datos: cab?.datos && typeof cab.datos === "object" ? cab.datos as Row : undefined });
   const paqsMejora = await pPaqsMejora;
   const faltaFacLed = faltaFacturaTicket({ anulado, facReal: facRealLed, total: calc.total, fecha: ymdUtc(r.timestamp), pagoDirecto: pagoDirLed , exento: exentoFaltaFactura(r, cab) });
   // DEV-80 rendimiento: estas cuatro lecturas no dependen entre sí; antes iban una tras otra (~2 s de espera sumada).
@@ -718,6 +718,10 @@ async function guardar(ctx: Ctx, ses: Ses, r: Row, p: Row): Promise<Row> {
     });
     const staffTk = await listaStaffActivo(ctx);
     if (esNombreAdmin(s(r.atendido_por), staffTk)) snaps.forEach((sn, i) => { snaps[i] = { ...sn, comision: 0 }; });
+    // Emilia 2026-12-19: un ticket de pago directo no genera comisión en ninguna línea.
+    if (esPagoDirecto(r, { datos: (cab?.datos && typeof cab.datos === "object" ? cab.datos : {}) as Row })) {
+      snaps.forEach((sn, i) => { snaps[i] = { ...sn, comision: 0 }; });
+    }
   } catch { /* sin config: queda en 0 como antes */ }
   const packSnap = calc.lineas.map((l, i) => ({ l, s: snaps[i] })).filter((x) => x.l.tipo === "paquete");
   const netoPackVenta = packSnap.filter((x) => n(x.l.precio_unit) > 0).map((x) => x.s.venta_neta);
@@ -899,17 +903,7 @@ export const FALTA_DESDE = "2026-11-01";
  *  Se avisa de inmediato (no se espera al import horario ni al martes). */
 /** TK209 (Emilia): pago directo EGB = venta en $0 para Sunsu, sin factura (el stock sí se descuenta). */
 export function esPagoDirecto(r?: Row, extra?: { notas?: unknown; justificacion?: unknown; datos?: Row }): boolean {
-  const row = (r && typeof r === "object") ? r : {} as Row;
-  const orig = row.orig && typeof row.orig === "object" ? row.orig as Row : {};
-  const d = extra?.datos && typeof extra.datos === "object" ? extra.datos : {} as Row;
-  const just = s(extra?.justificacion) || s(orig.justificacion_descuento) || s(row.justificacion_descuento) || s(d.justificacion_descuento);
-  if (/pago\s*directo/i.test(just)) return true;
-  const notas = s(extra?.notas) || s(row.notas_generales) || s(row.notas) || s(orig["NOTAS GENERALES"]) || s(orig.notas_generales);
-  if (/pago\s*directo(\s+egb)?/i.test(notas) || /descuento:\s*directo/i.test(notas)) return true;
-  const desc = row.descuento;
-  if (desc && typeof desc === "object" && /^directo$/i.test(s((desc as Row).tipo))) return true;
-  if (typeof desc === "string" && /^directo$/i.test(desc.trim())) return true;
-  return false;
+  return esPagoDirectoMarca(r, extra);
 }
 export function faltaFacturaTicket(opts: { anulado?: boolean; facReal?: boolean; total?: number; fecha?: string; pagoDirecto?: boolean; exento?: boolean }): boolean {
   if (opts.pagoDirecto) return false;
@@ -1147,7 +1141,7 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
   const linkFac: unknown = await pLinkFac;
   const anulado = orig.anulado === true, facReal = hayFactura(r.fac_7, d.factura, linkFac), cobrado = estaPagado(r, { factura: d.factura, linkFac, pagadoBeta, total, cab });
   const sinCobro = tipoSinCobro(r, cab);
-  const pagoDir = esPagoDirecto(r);
+  const pagoDir = esPagoDirecto(r, { datos: d });
   const faltaFac = faltaFacturaTicket({ anulado, facReal, total, fecha: ymdUtc(r.timestamp), pagoDirecto: pagoDir , exento: exentoFaltaFactura(r, cab) });
   const fac = facReal || b(r.fac) || (!!sinCobro && !faltaFac) || (pagoDir && !facReal);
   const chips: Row[] = [

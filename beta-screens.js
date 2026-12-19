@@ -158,7 +158,6 @@ const DEFAULT_USERS=[
   {id:'emi',name:'Emi',short:'Emi',role:'admin',color:'#8FA8C8'},
   {id:'andrea',name:'Andrea Robles',short:'Andrea',role:'staff',color:'#5B7FA6'},
   {id:'daniela',name:'Daniela Mora',short:'Daniela',role:'staff',color:'#C4943A'},
-  {id:'dejaneira',name:'Dejaneira Espinoza',short:'Dejaneira',role:'staff',color:'#7A9E8A'},
   {id:'alejandra',name:'Alejandra Rodriguez',short:'Alejandra',role:'reception',color:'#D4956A'},
 ];
 function getUsers(){try{return JSON.parse(localStorage.getItem('sunsu_users'))||DEFAULT_USERS;}catch(e){return DEFAULT_USERS;}}
@@ -259,7 +258,7 @@ function _htmlComFacial_(n, dinero, off){
   return izq+'<span style="color:var(--green)">$'+((Number(dinero)||0).toFixed(2))+'</span>';
 }
 function _nombresMulta_(){
-  var fallback=['Andrea Robles','Daniela Mora','Dejaneira Espinoza','Alejandra Rodriguez'];
+  var fallback=['Andrea Robles','Daniela Mora','Alejandra Rodriguez'];
   var users=[];
   try{ users=getUsers()||[]; }catch(e){ users=[]; }
   var out=[], seen={};
@@ -21358,7 +21357,7 @@ function _migoCosmetologas(){
     var rol=String(u.role||'');
     return rol==='staff'||rol==='reception'||rol==='cosmetologa'||rol==='asistente_cosmetologia'||rol==='recepcion';
   });
-  if(!out.length) out=[{name:'Andrea Robles'},{name:'Daniela Mora'},{name:'Dejaneira Espinoza'},{name:'Alejandra Rodriguez'}];
+  if(!out.length) out=[{name:'Andrea Robles'},{name:'Daniela Mora'},{name:'Alejandra Rodriguez'}];
   return out.filter(function(u){ var k=_migoNormTxt(u.name); if(seen[k]) return false; seen[k]=1; return true; });
 }
 function _migoSelectAsignar(fac, selected){

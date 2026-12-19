@@ -79,7 +79,7 @@ describe("DEV-36b Comisiones: casos 1–4 aprobados", () => {
     assert.equal(com, 1.58);
   });
 
-  it("caso 1 y 4: extras de cortesía o de un canje $0 no pagan; un extra cobrado en canje de sesión sí; el pago directo $0 sí paga", async () => {
+  it("caso 1 y 4: extras de cortesía o de un canje $0 no pagan; un extra cobrado en canje de sesión sí; el pago directo $0 no paga", async () => {
     const tickets: Row[] = [
       { id: 1, timestamp: "2026-11-07T18:00:00Z", atendido_por: "Andrea Robles", id_3: "0101", facial_hecho: "SUNSU-02", paquete: "SI, 2/3", comp: "Canje", estimado: 0, servicios_adicionales: "SUNSU-15 Ampolla Especial · Purificación [CORTESIA: Comentario Google]", orig: {} },
       { id: 2, timestamp: "2026-11-04T18:00:00Z", atendido_por: "Andrea Robles", id_3: "0102", facial_hecho: "SUNSU-02", paquete: "", comp: "Canje", estimado: 0, servicios_adicionales: "SUNSU-15 Ampolla Especial · Hidratación", orig: {} },
@@ -89,10 +89,10 @@ describe("DEV-36b Comisiones: casos 1–4 aprobados", () => {
     const c = ctx(seed(tickets));
     const tabla = await handle("getComisionesTabla", { token: c.token, desde: "2026-10-26", hasta: "2026-10-26", persona: "Andrea" }, c) as Row;
     const ext = (tabla.filas as Row[]).find((f) => f.concepto === "Extras")?.total;
-    // solo el PDRN cobrado ($1) y el pago directo ($1) = $2. Las dos de canje $0 no pagan.
-    assert.equal(ext, 2);
+    // solo el PDRN cobrado ($1). Canje $0 y pago directo no pagan.
+    assert.equal(ext, 1);
     const det = (tabla.detalle as Row).extras as Row[];
-    assert.equal(det.reduce((a, l) => a + Number(l.qty), 0), 2);
+    assert.equal(det.reduce((a, l) => a + Number(l.qty), 0), 1);
   });
 
   it("caso 3: un producto en ticket con RUC interno no comisiona, ni el de $0 con comisión fija ni el con precio de catálogo", async () => {

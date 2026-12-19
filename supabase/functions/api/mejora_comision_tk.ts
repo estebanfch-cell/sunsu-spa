@@ -5,7 +5,7 @@
 import { consultar } from "./query.ts";
 import {
   b, cicloFin, cicloInicio, comisionMejoraLinea, notaPaqueteComision, usaNivelesPaquete, pctTramoDe, esCancelado, esInterno, marcaDePersona, mejorasDePersona, n, s, toCosmMark, ymdUtc,
-  type CosmMark, type Row, type TicketIn,
+  type CosmMark, type Row, type TicketIn, esPagoDirectoMarca,
 } from "./domain.ts";
 import { leerSerie } from "./series.ts";
 import { claveDe, overlayComision } from "./ticket_beta.ts";
@@ -28,6 +28,7 @@ function toInLigero(r: Row): TicketIn {
     exclExtras: b(r.excluir_extras),
     productos: [],
     ...(factorComisionTicket(r) < 1 ? { factor: factorComisionTicket(r) } : {}),
+    ...(esPagoDirectoMarca(r) ? { pagoDirecto: true } : {}),
   } as TicketIn;
 }
 
@@ -56,7 +57,10 @@ export async function mejoraComisionTicket(ctx: { db: unknown }, r: Row, clave: 
   const claveTk = (x: Row) => claveDe(x, leerSerie(x, "so_num"));
   const tks = rows.map((x) => {
     const k = claveTk(x);
-    return overlayComision(toInLigero(x) as never, C.get(k), P.get(k)) as TicketIn;
+    const cab = C.get(k);
+    const t = overlayComision(toInLigero(x) as never, cab, P.get(k)) as TicketIn;
+    if (t.pagoDirecto || esPagoDirectoMarca(x, { datos: cab?.datos && typeof cab.datos === "object" ? cab.datos as Row : undefined })) t.pagoDirecto = true;
+    return t;
   });
   const clavePorTk = new Map<TicketIn, string>(tks.map((t, i) => [t, claveTk(rows[i])]));
   const aplicado = await cfgAplicada(db as never, ciclo);
@@ -64,6 +68,10 @@ export async function mejoraComisionTicket(ctx: { db: unknown }, r: Row, clave: 
   try { marcas = ((await (db as { all: (t: string) => Promise<Row[]> }).all("cosmetologas")) as Row[]).map(toCosmMark); } catch { marcas = []; }
   const cosm = s(r.atendido_por);
   const mark = marcaDePersona(marcas, cosm);
+  const cabActual = C.get(clave);
+  if (esPagoDirectoMarca(r, { datos: cabActual?.datos && typeof cabActual.datos === "object" ? cabActual.datos as Row : undefined })) {
+    return { monto: 0, pct: 0, neto: 0, nota: "Pago directo · $0" };
+  }
   let out = null as MejoraTkInfo | null;
   for (const m of mejorasDePersona(tks, cosm, ciclo, fin)) {
     const k = clavePorTk.get(m.t);
