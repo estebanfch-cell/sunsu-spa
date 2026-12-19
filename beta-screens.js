@@ -1612,9 +1612,13 @@ function renderTicket(c){
   const _cotMode=!!window._esCotizacion;
   const _cotBanner=_cotMode?'<div class="card" id="cot-banner" style="background:#FBF3E3;border:1.5px solid var(--gold);margin-bottom:12px"><div style="font-weight:800;color:var(--gold);letter-spacing:0.2px">Esto es una COTIZACIÓN</div><div style="font-size:0.72rem;margin-top:4px">Se guarda como COT y se descarga el PDF. No mueve stock, comisiones ni gift cards.</div></div>':'';
   const _editClave=window._tkEdicion&&window._tkEdicion.clave;
+  const _adminEdita=_editClave&&typeof _tkAdminEditaDirecto==='function'&&_tkAdminEditaDirecto();
   // TK154 (Emilia t671u): modo «Proponer cambios». El ticket real no cambia hasta que un admin apruebe.
-  const _editBanner=_editClave?'<div class="card" id="tk-edit-banner" style="background:#F3E8FF;border:1.5px solid #7C3AED;margin-bottom:12px"><div style="font-weight:800;color:#4C1D95">Propuesta de edición — los cambios se aplicarán solo cuando un admin apruebe</div><div style="font-size:0.74rem;margin-top:4px;color:var(--navy)">Ticket '+_tkEsc(_editClave)+': está todo prellenado. Agrega, quita o cambia líneas, precios, descuento o notas y pulsa «Enviar propuesta para aprobación» (te pedirá el motivo). El ticket queda bloqueado e igual hasta que lo aprueben.</div><button type="button" id="tk-edit-anular" onclick="_tkPedirAnulacionForm()" style="margin-top:8px;background:white;color:#B42318;border:1.5px solid #B42318;border-radius:9px;padding:6px 10px;font-size:0.74rem;font-weight:800;cursor:pointer">🚫 Solicitar anulación / cancelación de este ticket</button></div>':'';
-  const _etiqEnviar=_cotMode?'✓ Guardar cotización':(_editClave?'📨 Enviar propuesta para aprobación':'✓ Enviar Ticket');
+  // Admin (EFCH / emi): el mismo formulario guarda directo con «Guardar cambios».
+  const _editBanner=!_editClave?'':(_adminEdita
+    ?'<div class="card" id="tk-edit-banner" style="background:#E8F5E9;border:1.5px solid #2E7D32;margin-bottom:12px"><div style="font-weight:800;color:#1B5E20">Edición directa</div><div style="font-size:0.74rem;margin-top:4px;color:var(--navy)">Ticket '+_tkEsc(_editClave)+': está todo prellenado. Cambia lo que haga falta y pulsa «Guardar cambios». El ticket se actualiza al momento.</div></div>'
+    :'<div class="card" id="tk-edit-banner" style="background:#F3E8FF;border:1.5px solid #7C3AED;margin-bottom:12px"><div style="font-weight:800;color:#4C1D95">Propuesta de edición — los cambios se aplicarán solo cuando un admin apruebe</div><div style="font-size:0.74rem;margin-top:4px;color:var(--navy)">Ticket '+_tkEsc(_editClave)+': está todo prellenado. Agrega, quita o cambia líneas, precios, descuento o notas y pulsa «Enviar propuesta para aprobación» (te pedirá el motivo). El ticket queda bloqueado e igual hasta que lo aprueben.</div><button type="button" id="tk-edit-anular" onclick="_tkPedirAnulacionForm()" style="margin-top:8px;background:white;color:#B42318;border:1.5px solid #B42318;border-radius:9px;padding:6px 10px;font-size:0.74rem;font-weight:800;cursor:pointer">🚫 Solicitar anulación / cancelación de este ticket</button></div>');
+  const _etiqEnviar=_cotMode?'✓ Guardar cotización':(_editClave?(_adminEdita?'💾 Guardar cambios':'📨 Enviar propuesta para aprobación'):'✓ Enviar Ticket');
   const _notasCard=_cotMode?'':`
     <div class="card">
       <div class="card-title">📝 Notas</div>
@@ -3898,13 +3902,15 @@ function enviarTicket(){
   // re-renderiza con debounce y CAMBIA DE ALTO: el boton se mueve bajo el dedo
   // (iOS) y un tap perdido caia aqui y mandaba el ticket solo. Ahora un solo
   // tap ya no manda nada: el 1ro arma (3.5s para confirmar), el 2do envia.
-  var _etiqEnv=window._esCotizacion?'✓ Guardar cotización':'✓ Enviar Ticket';
+  var _editandoTk=!!(window._tkEdicion&&window._tkEdicion.clave);
+  var _adminEditaTk=_editandoTk&&typeof _tkAdminEditaDirecto==='function'&&_tkAdminEditaDirecto();
+  var _etiqEnv=window._esCotizacion?'✓ Guardar cotización':(_editandoTk?(_adminEditaTk?'💾 Guardar cambios':'📨 Enviar propuesta para aprobación'):'✓ Enviar Ticket');
   var _btnE=document.getElementById('btn-env-tk');
   if(!window._envArmado){
     window._envArmado=true;
-    if(_btnE){_btnE.textContent=window._esCotizacion?'👆 ¿Confirmar cotización? Toca de nuevo':'👆 ¿Confirmar envío? Toca de nuevo';_btnE.style.background='#C9A227';}
+    if(_btnE){_btnE.textContent=window._esCotizacion?'👆 ¿Confirmar cotización? Toca de nuevo':(_adminEditaTk?'👆 ¿Guardar cambios? Toca de nuevo':'👆 ¿Confirmar envío? Toca de nuevo');_btnE.style.background='#C9A227';}
     clearTimeout(window._envArmT);
-    window._envArmT=setTimeout(function(){window._envArmado=false;var b=document.getElementById('btn-env-tk');if(b){b.textContent=window._esCotizacion?'✓ Guardar cotización':'✓ Enviar Ticket';b.style.background='';}},3500);
+    window._envArmT=setTimeout(function(){window._envArmado=false;var b=document.getElementById('btn-env-tk');if(b){b.textContent=_etiqEnv;b.style.background='';}},3500);
     return;
   }
   window._envArmado=false; clearTimeout(window._envArmT);
@@ -4149,7 +4155,8 @@ function enviarTicket(){
     return;
   }
   var _motEd='';
-  if(window._tkEdicion&&window._tkEdicion.clave){
+  var _adminGuarda=_tkAdminEditaDirecto();
+  if(window._tkEdicion&&window._tkEdicion.clave&&!_adminGuarda){
     _motEd=prompt('Propuesta de edición — los cambios se aplicarán solo cuando un admin apruebe.\n\nMotivo del cambio (obligatorio):');
     if(_motEd==null) return;
     _motEd=String(_motEd).trim();
@@ -4157,23 +4164,24 @@ function enviarTicket(){
   }
   // TK210: atención de otro día → fecha real (formato que escriban) y aviso del 50%. No bloquea el envío.
   if(!(window._tkEdicion&&window._tkEdicion.clave)&&window.SunsuTarde){ var _fAt=window.SunsuTarde.fechaParaEnvio(); if(_fAt) payload.fecha_atencion=_fAt; }
-  if(btn){btn.disabled=true;btn.textContent=window._tkEdicion?'⏳ Enviando propuesta...':'⏳ Enviando...';}
+  if(btn){btn.disabled=true;btn.textContent=window._tkEdicion?(_adminGuarda?'⏳ Guardando...':'⏳ Enviando propuesta...'):'⏳ Enviando...';}
   // 28/11 (TK-SO-2037): llave del envío. Si se corta la red o se reintenta, el servidor devuelve el MISMO ticket.
   if(!(window._tkEdicion&&window._tkEdicion.clave)){
     if(!T._idem) T._idem='tk-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
     payload.idem=T._idem;
   }
   if(window._tkEdicion&&window._tkEdicion.clave){
-    Promise.resolve(window.api('tk_edicion_pedir',{clave:window._tkEdicion.clave,form:payload,motivo:_motEd}))
+    var _etiqFail=_adminGuarda?'💾 Guardar cambios':'📨 Enviar propuesta para aprobación';
+    Promise.resolve(window.api('tk_edicion_pedir',{clave:window._tkEdicion.clave,form:payload,motivo:_adminGuarda?'':_motEd}))
       .then(function(d){
-        if(d&&d.error){ toast(d.error,'#B86B6B'); if(btn){btn.disabled=false;btn.textContent='📨 Enviar propuesta para aprobación';} return; }
+        if(d&&d.error){ toast(d.error,'#B86B6B'); if(btn){btn.disabled=false;btn.textContent=_etiqFail;} return; }
         var clave=window._tkEdicion.clave;
-        toast((d&&d.mensaje)||'📨 Propuesta enviada: el ticket no cambia hasta que un admin la apruebe','#6A9E7A');
+        toast((d&&d.mensaje)||(_adminGuarda|| (d&&d.directo) ?'✓ Ticket guardado':'📨 Propuesta enviada: el ticket no cambia hasta que un admin la apruebe'),'#6A9E7A');
         window._tkEdicion=null; window._ticketOrigen='';
         if(typeof _ticketNuevoEnBlanco==='function') _ticketNuevoEnBlanco();
         if(typeof go==='function') go('#/m/tickets/t/'+encodeURIComponent(clave));
       })
-      .catch(function(e){ toast((e&&e.message)||'No se pudo enviar la solicitud','#B86B6B'); if(btn){btn.disabled=false;btn.textContent='📨 Enviar propuesta para aprobación';} });
+      .catch(function(e){ toast((e&&e.message)||(_adminGuarda?'No se pudo guardar':'No se pudo enviar la solicitud'),'#B86B6B'); if(btn){btn.disabled=false;btn.textContent=_etiqFail;} });
     return;
   }
 
@@ -21865,6 +21873,26 @@ function _tkSkuForm(sku, tipo){
   if((tipo==='facial'||tipo==='extra'||tipo==='servicio'||tipo==='paquete') && /^\d+$/.test(s0)) return 'SUNSU-'+s0;
   return 'SUNSU-'+s0.replace(/^SUNSU-?/, '');
 }
+function _tkRolEsAdmin(rol){
+  var r=String(rol||'').trim().toLowerCase();
+  return r==='admin'||r==='super_admin'||r==='admin_master';
+}
+/* Admin (EFCH super_admin, emi admin): el formulario de un ticket existente guarda directo. */
+function _tkAdminEditaDirecto(){
+  try{
+    if(typeof state!=='undefined'&&state){
+      if(state.vista) return _tkRolEsAdmin(state.vista.role||state.vista.rol);
+      if(state.admin===true) return true;
+      if(state.user&&_tkRolEsAdmin(state.user.role||state.user.rol)) return true;
+    }
+  }catch(eS){}
+  try{ if(typeof esAdminRol==='function'&&esAdminRol()) return true; }catch(eA){}
+  try{ if(typeof CU!=='undefined'&&CU&&_tkRolEsAdmin(CU.role||CU.rol)) return true; }catch(eC){}
+  var v=window._tkEdicion&&window._tkEdicion.vista;
+  if(v&&(v.admin===true||v.puedeEditar===true)) return true;
+  return false;
+}
+window._tkAdminEditaDirecto=_tkAdminEditaDirecto;
 function _tkCargarEdicion(d, clave){
   if(!d||d.error){ toast((d&&d.error)||'No se pudo abrir el ticket','#B86B6B'); return; }
   var t=d.ticket||{}, info=d.info||{};

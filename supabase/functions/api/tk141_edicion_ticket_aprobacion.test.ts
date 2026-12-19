@@ -168,10 +168,17 @@ describe("TK141 edición de ticket con aprobación", () => {
     assert.equal(L.some((l) => l.tipo === "facial"), false);
   });
 
-  it("un admin no crea la solicitud (guarda directo o aprueba)", async () => {
-    const { h } = semilla();
+  it("un admin no crea la solicitud: guarda el cambio directo", async () => {
+    const { db, h } = semilla();
     const ped = await h("tk_edicion_pedir", "emi", { clave: "TK-SO-1925", form: formCanje });
-    assert.match(String(ped.error), /admin/i);
+    assert.equal(ped.ok, true, String(ped.error));
+    assert.equal(ped.directo, true);
+    assert.equal(ped.error, undefined);
+    assert.doesNotMatch(String(ped.error || ped.mensaje || ""), /Un admin guarda el cambio directo/);
+    const pend = (db.tables.get("solicitudes_cambio") || []).filter((x) => x.estado === "pendiente");
+    assert.equal(pend.length, 0, "el admin no deja una solicitud pendiente");
+    const t = (db.tables.get("tickets") || []).find((x) => x.so_num === "TK-SO-1925")!;
+    assert.match(String(t.facial_hecho), /SUNSU-40/);
   });
 
   it("si otra persona ya tiene una pendiente, no se crea otra", async () => {
@@ -195,7 +202,7 @@ describe("TK141 edición de ticket con aprobación", () => {
     assert.match(mc, /Aprobar y aplicar/); // TK154
     const html = readFileSync(new URL("../../../index.html", import.meta.url), "utf8");
     assert.match(html, /_tkPintarDiffEdicion/);
-    assert.match(html, /sunsu-2026-11-20-TK191/);
+    assert.match(screens, /_tkAdminEditaDirecto/);
   });
 });
 

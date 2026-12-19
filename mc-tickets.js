@@ -4,6 +4,13 @@
 (function () {
   var K = { d: null, cat: null, dirty: false, L: null, desc: null, promo: "", exclC: false, exclN: "", edResueltas: {}, edicionAviso: null, edicionEnCurso: "" };
   function e(v) { return typeof esc === "function" ? esc(v) : String(v == null ? "" : v); }
+  function rolAdminTk(rol) { var r = String(rol || "").trim().toLowerCase(); return r === "admin" || r === "super_admin" || r === "admin_master"; }
+  function esAdminTk() {
+    try { if (typeof state !== "undefined" && state && state.vista) return rolAdminTk(state.vista.role || state.vista.rol); } catch (xV) {}
+    try { if (typeof esAdminRol === "function" && esAdminRol()) return true; } catch (xA) {}
+    try { if (typeof state !== "undefined" && state && (state.admin === true || (state.user && rolAdminTk(state.user.role || state.user.rol)))) return true; } catch (xS) {}
+    return !!(typeof CU !== "undefined" && CU && rolAdminTk(CU.role || CU.rol));
+  }
   function r2(v) { return Math.round((Number(v) || 0) * 100) / 100; }
   function $m(v) { return "$" + r2(v).toFixed(2); }
   // TK39 (Emilia 18/11): en pantalla los precios de línea van SIN IVA (como Migo); internamente se guardan con IVA
@@ -514,13 +521,13 @@
     try { forma = typeof _tkForma === "function" ? (_tkForma(t) || "") : ""; } catch (x2) {}
     pagado = !!(t.cob || L.p || (typeof _tkPagoMigo === "function" && _tkPagoMigo(t)));
     return {
-      ok: true, clave: clave, hidratando: true, pago_directo: !!(t.pago_directo === true || L.pagoDirecto), admin: !!(typeof CU !== "undefined" && CU && (CU.role === "admin" || CU.role === "admin_master" || CU.role === "super_admin")),
+      ok: true, clave: clave, hidratando: true, pago_directo: !!(t.pago_directo === true || L.pagoDirecto), admin: esAdminTk(),
       ticket: { clave: clave, id: t.id || null, soNum: t.so_num || "", betaNum: t.beta_num || "", sheetRow: t.tkRow || t.sheet_row || null, fecha: t.fecha || "", hora: t.hora || "", nombre: t.nombre || "", apellido: t.apellido || "", cedula: t.cedula || t.id_3 || "", cosmetologa: t.cosmetologa || t.atendido_por || "", cobradoSistema: tot, factura: fac, notas: t.notas || t.notas_generales || "", cancelado: (t.anulado || (t.orig && t.orig.anulado)) ? { motivo: (t.orig && t.orig.cancelado_motivo) || "", por: (t.orig && t.orig.cancelado_por) || "", ts: (t.orig && t.orig.cancelado_ts) || "" } : null },
       info: { factura: fac, nombre: t.nombre || "", apellido: t.apellido || "", cedula: t.cedula || t.id_3 || "", cosmetologa: t.cosmetologa || t.atendido_por || "", notas: t.notas || t.notas_generales || "", local: t.local || "Sunsu Spa", fecha: t.fecha || "", hora: t.hora || "", orden: t.id || null, cabina: t.cabina || "", retorno: t.retorno || t.fecha_retorno || "", recomendaciones: t.recomendaciones || "" },
       lineas: lineasCacheDe(clave) || t.lineas || [], totales: { subtotal: tot / 1.15, iva: tot - tot / 1.15, total: tot },
       descuento: { tipo: null, valor: 0 }, promo: "", pagos: { metodos: forma ? [{ metodo: forma }] : [], cobrado: pagado, total: tot, pagado: pagado ? tot : 0, saldo: pagado ? 0 : tot },
       chips: chipsDesdeLista(t), documentos: [], faltan: (L.falta && L.falta.length) ? L.falta : [], flags: L.flag ? [{ id: "", motivo: L.flag }] : [], reagendada: { si: !!L.g, cita: "", fuente: "" },
-      puedeEditar: !!(typeof CU !== "undefined" && CU && (CU.role === "admin" || CU.role === "admin_master" || CU.role === "super_admin") && !t.anulado), puedePedir: !(typeof CU !== "undefined" && CU && (CU.role === "admin" || CU.role === "admin_master" || CU.role === "super_admin")), puedeCancelar: !!(typeof CU !== "undefined" && CU && (CU.role === "admin" || CU.role === "admin_master" || CU.role === "super_admin") && !t.anulado),
+      puedeEditar: !!(esAdminTk() && !t.anulado), puedePedir: !esAdminTk(), puedeCancelar: !!(esAdminTk() && !t.anulado),
       clienteKey: t.clienteKey || t.cliente_key || "",
       pagosFaltan: (L && L.pagosFaltan) || [],
       posible_duplicado: t.posible_duplicado || null,
@@ -1009,8 +1016,9 @@
 
   function editarMiniHtml() {
     var d = K.d || {}, t = d.ticket || {};
-    if (t.cancelado || (d.edicion && d.edicion.id)) return "";
-    if (!(d.puedePedir || d.puedeEditar)) return "";
+    if (t.cancelado) return "";
+    if (d.edicion && d.edicion.id && !(d.admin || d.puedeEditar || esAdminTk())) return "";
+    if (!(d.puedePedir || d.puedeEditar || d.admin || esAdminTk())) return "";
     return '<button type="button" class="mctk-edit-mini" id="mctk-editar-form">Editar</button>';
   }
   // TK154 (Emilia t671u/t675u): la admin ve EXACTAMENTE qué se pide (Antes → Después o eliminar) y aprueba;
@@ -1080,7 +1088,7 @@
       (K.editandoLineas ? ('<a href="#" class="mctk-link mctk-addbtn" id="mctk-addlink">+ Agregar producto</a><div id="mctk-addbox" hidden><div class="mctk-scan" style="margin-top:6px"><input type="search" id="mctk-q" placeholder="Nombre, SKU o escanea el código" autocomplete="off"><button class="btn ghost small" type="button" id="mctk-cam" title="Leer con la cámara" aria-label="Leer con la cámara">📷</button></div><div class="mccf-hits" id="mctk-hits" hidden></div><div class="mctk-gcq" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 0"><button type="button" class="btn small" id="mctk-gc65">Facial Premium $65.00 con IVA</button><label class="mccf-sub" style="display:flex;align-items:center;gap:4px">Subtotal $<input type="number" id="mctk-gcsub" step="0.01" min="0" placeholder="130.43" style="width:80px"></label><label class="mccf-sub" style="display:flex;align-items:center;gap:4px">IVA $<input type="number" id="mctk-gciv" step="0.01" min="0" placeholder="19.57" style="width:72px"></label><label class="mccf-sub" style="display:flex;align-items:center;gap:4px">Total con IVA $<input type="number" id="mctk-gcval" step="0.01" min="0" placeholder="150.00" style="width:88px"></label><button type="button" class="btn ghost small" id="mctk-gcadd">Agregar gift</button><button type="button" class="btn ghost small" id="mctk-caja">Agregar caja (+$3)</button></div><div id="mctk-gciva" class="mccf-sub" style="margin-top:4px"></div></div>') : "") +
       '<div class="mctk-foot">' + (K.editandoLineas ? ('<div class="mctk-adj"><button type="button" class="btn ghost small" id="mctk-promos">🏷️ Promociones</button>' + (K.promo ? '<label>Promoción anterior <select id="mctk-promo">' + opt("", "Sin promoción", K.promo) + (d.promos || []).map(function (p) { return opt(p.nombre, p.nombre, K.promo); }).join("") + (K.promo && !(d.promos || []).some(function (p) { return p.nombre === K.promo; }) ? opt(K.promo, K.promo + " (ya no vigente)", K.promo) : "") + "</select></label>" : "") +
       '<label>Descuento <input id="mctk-dv" type="text" inputmode="decimal" placeholder="10% o $5" title="Descuento del ticket: 10% o $5" value="' + e(descTxt(K.desc.tipo, K.desc.valor)) + '"></label>' + justHtml() + '</div>') : "") + '<div id="mctk-tot">' + totHtml() + '</div></div><div id="mctk-pagos"></div>' + previasHtml() +
-      '<p class="err" id="mctk-err"></p><div class="mctk-acts" id="mctk-save"' + (K.dirty ? "" : " hidden") + ">" + (d.puedeEditar ? '<button class="btn small" type="button" id="mctk-guardar">Guardar cambios</button>' : '<span class="mctk-prop-note">Propuesta de edición — los cambios se aplicarán solo cuando un admin apruebe</span><button class="btn small" type="button" id="mctk-pedir">📨 Enviar propuesta para aprobación</button>') + '<button class="btn ghost small" type="button" id="mctk-descartar">Descartar</button></div></div>' +
+      '<p class="err" id="mctk-err"></p><div class="mctk-acts" id="mctk-save"' + (K.dirty ? "" : " hidden") + ">" + ((d.puedeEditar || d.admin || esAdminTk()) ? '<button class="btn small" type="button" id="mctk-guardar">Guardar cambios</button>' : '<span class="mctk-prop-note">Propuesta de edición — los cambios se aplicarán solo cuando un admin apruebe</span><button class="btn small" type="button" id="mctk-pedir">📨 Enviar propuesta para aprobación</button>') + '<button class="btn ghost small" type="button" id="mctk-descartar">Descartar</button></div></div>' +
       relHtml() + "</div>";
   }
 
