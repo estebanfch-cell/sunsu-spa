@@ -20,13 +20,34 @@ export const BOOTSTRAP_LECTURAS = new Set([
   "getDashboard", "aprobaciones_pendientes", "voucher_alertas", "cf_list", "getProveedoresTabla", "lugares_list", "ag_meta", "ag_citas",
   "tk_catalogo", "getInventario", "getCatalogo", "whoami", "asis_calendario", "personal_personas",
 ]);
-/** Tope por llamada: 30+ lecturas en UN bootstrap disparaban 546 (CPU). El front manda olas chicas. */
-export const BOOT_MAX = 8, BOOT_ESPERA_MS = 9000;
+/** Tope por llamada: 6–8 lecturas pesadas en UN isolate disparaban 546 (CPU). El front manda olas de 1–2. */
+export const BOOT_MAX = 4, BOOT_ESPERA_MS = 9000;
+/** Lecturas caras: como máximo UNA por bootstrap (el resto espera la siguiente ola). */
+export const BOOT_PESADAS = new Set([
+  "getDashboard", "tk_historial", "voucher_alertas", "getInventario", "getSolicitudes",
+  "aprobaciones_pendientes", "asis_hoy", "migo_borradores_lista",
+]);
 extend("bootstrap", "any", async (p: Row, ctx: Ctx, ses: Ses) => {
   const local_id = s(p.local_id);
   let lugares: Row = {};
   const enVista = !!s(p.preview_uid) || p.preview === true || p.preview === "true" || p.preview === 1;
-  const pedidos = Array.isArray(p.pedidos) && !enVista ? (p.pedidos as unknown[]).slice(0, BOOT_MAX) : null;
+  const crudos = Array.isArray(p.pedidos) && !enVista ? (p.pedidos as unknown[]) : null;
+  let pedidos: unknown[] | null = null;
+  if (crudos) {
+    const out: unknown[] = [];
+    let pesadas = 0;
+    for (const x of crudos) {
+      if (out.length >= BOOT_MAX) break;
+      const par = Array.isArray(x) ? x : [];
+      const accion = s(par[0]);
+      if (BOOT_PESADAS.has(accion)) {
+        if (pesadas >= 1) { out.push({ pendiente: true, a: accion }); continue; }
+        pesadas++;
+      }
+      out.push(x);
+    }
+    pedidos = out;
+  }
   const lug = (async () => {
     try {
       const r = await runErp("lugares_list", { local_id }, ctx.db, actorOf(ses), ctx.now) as Row;
@@ -39,6 +60,7 @@ extend("bootstrap", "any", async (p: Row, ctx: Ctx, ses: Ses) => {
   const r = await Promise.all(pedidos.map(async (x, i) => {
     const par = Array.isArray(x) ? x : [];
     const accion = s(par[0]);
+    if (x && typeof x === "object" && !Array.isArray(x) && (x as Row).pendiente) return { i, a: accion || s((x as Row).a), pendiente: true };
     const cuerpo = par[1] && typeof par[1] === "object" && !Array.isArray(par[1]) ? par[1] as Row : {};
     if (!BOOTSTRAP_LECTURAS.has(accion)) return { i, a: accion, error: "No va en bootstrap" };
     const limpio: Row = {};

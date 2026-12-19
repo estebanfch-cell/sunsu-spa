@@ -400,32 +400,48 @@ extend("asis_hoy", "any", async (p, ctx, ses) => {
   const matriz = await matrizDe(ctx.db);
   if (acceso(ses.rol, "asistencia", matriz) === "no") return { error: "No tienes permiso" };
   const nombre = esAdmin(ses.rol) && s(p.nombre) ? s(p.nombre) : ses.name;
-  const cfg = await configDe(ctx);
   const fecha = ecuadorParts(ctx.now).ymd;
-  // Al abrir Mi asistencia / Asistencias: cierra salidas olvidadas de días anteriores, y las de hoy después de las 21:00.
-  await aplicarCierresAutomaticos(ctx, ses, esAdmin(ses.rol) ? undefined : nombre).catch(() => []);
-  const deHoy = await marcajesDesde(ctx, fecha);
+  const soloPermisos = p.soloPermisos === true || p.soloPermisos === 1 || p.soloPermisos === "1" || s(p.pantalla) === "permisos";
+  // Permisos y vacaciones no espera el cierre automático (eso tardaba ~21 s junto con 1 500 filas de auditoría).
+  if (!soloPermisos) await aplicarCierresAutomaticos(ctx, ses, esAdmin(ses.rol) ? undefined : nombre).catch(() => []);
+  const [cfg, deHoy, feriadosYmd, permisosRows, propia] = await Promise.all([
+    configDe(ctx),
+    soloPermisos ? Promise.resolve([] as Row[]) : marcajesDesde(ctx, fecha),
+    feriadosDe(ctx),
+    ctx.db.all("permisos"),
+    empleadaDe(ctx, ses.name),
+  ]);
   const crudos = deHoy.filter((r) => mismo(s(r.nombre), nombre) && ymdDeTs(s(r.ts)) === fecha);
   const marcajes = marcajesDe(crudos, nombre);
-  const dia = calcularDia(fecha, marcajes, cfg, await feriadosDe(ctx), permisosDe(await ctx.db.all("permisos"), nombre));
+  const dia = calcularDia(fecha, marcajes, cfg, feriadosYmd, permisosDe(permisosRows, nombre));
   const reloj = estadoReloj(marcajes, ctx.now.toISOString());
-  const permisos = (await ctx.db.all("permisos"))
+  const permisos = permisosRows
     .filter((r) => !r.borrado_at && (!propio(ses, matriz) || esPropio(s(r.empleada), ses)))
     .map(permisoPub);
   let vacaciones: unknown = null;
   try { vacaciones = await saldoDe(ctx, nombre); } catch { vacaciones = null; }
   let auditoria: Row[] = [];
-  try {
-    // DEV-100: las más recientes primero (antes bajaba la auditoría entera, 8 200 filas, para mostrar 8).
-    let aud: Row[];
-    try { aud = (await consultar(ctx.db, "asistencia_auditoria", { orden: [{ col: "ts", desc: true }], limite: 1500 })).rows; }
-    catch { aud = (await ctx.db.all("asistencia_auditoria")).slice().reverse(); }
-    auditoria = aud.filter((r) => esAdmin(ses.rol) || esPropio(s(r.nombre), ses)).slice(0, 8);
-  } catch { auditoria = []; }
+  if (!soloPermisos) {
+    try {
+      // Solo las filas que asis_hoy muestra (8). Nunca 1 500 ni la tabla entera.
+      let aud: Row[];
+      try {
+        aud = (await consultar(ctx.db, "asistencia_auditoria", {
+          cols: ["ts", "actor", "accion", "nombre", "motivo", "antes", "despues"],
+          orden: [{ col: "ts", desc: true }],
+          limite: 24,
+        })).rows;
+      } catch (e) {
+        console.error("asis_hoy auditoria", e instanceof Error ? e.message : e);
+        aud = [];
+      }
+      auditoria = aud.filter((r) => esAdmin(ses.rol) || esPropio(s(r.nombre), ses)).slice(0, 8);
+    } catch { auditoria = []; }
+  }
   const pendientes = puedeAprobar(ses.rol) ? permisos.filter((r) => /pend/i.test(s(r.estado))).length : 0;
   let equipo: R[] | undefined;
   let feriados: R[] | undefined;
-  if (esAdmin(ses.rol)) {
+  if (esAdmin(ses.rol) && !soloPermisos) {
     const esAdm = await adminesDe(ctx.db);
     equipo = deHoy
       .filter((r) => ymdDeTs(s(r.ts)) === fecha && !esAdm(s(r.nombre)))
@@ -438,20 +454,21 @@ extend("asis_hoy", "any", async (p, ctx, ses) => {
         no_recuperable: r.no_recuperable === true,
       })).filter((f) => f.fecha).sort((a, b) => a.fecha.localeCompare(b.fecha));
     } catch {
-      feriados = (await feriadosDe(ctx)).map((fechaFer) => ({ fecha: fechaFer, nombre: "", fuente: "", ambito: "nacional" }));
+      feriados = feriadosYmd.map((fechaFer) => ({ fecha: fechaFer, nombre: "", fuente: "", ambito: "nacional" }));
     }
   }
-  const propia = await empleadaDe(ctx, ses.name);
   // TK197 (Emilia): el panel rápido de «Crear» muestra el horario de hoy de la persona.
   let horarioHoy: { trabaja: boolean; desde: string | null; hasta: string | null } | null = null;
-  try {
-    const { cargarHorarios } = await import("./horarios_api.ts");
-    const { horarioAsignado, jornadaDe } = await import("./horarios.ts");
-    const pack = await cargarHorarios(ctx);
-    const emp = await empleadaDe(ctx, nombre);
-    const h = horarioAsignado(pack.horarios, pack.asignaciones, [nombre, s(emp?.nombre_app), s(emp?.apellidos_y_nombres), s(emp?.nombre_jibble)]);
-    if (h) horarioHoy = jornadaDe(h, fecha);
-  } catch { horarioHoy = null; }
+  if (!soloPermisos) {
+    try {
+      const { cargarHorarios } = await import("./horarios_api.ts");
+      const { horarioAsignado, jornadaDe } = await import("./horarios.ts");
+      const pack = await cargarHorarios(ctx);
+      const emp = await empleadaDe(ctx, nombre);
+      const h = horarioAsignado(pack.horarios, pack.asignaciones, [nombre, s(emp?.nombre_app), s(emp?.apellidos_y_nombres), s(emp?.nombre_jibble)]);
+      if (h) horarioHoy = jornadaDe(h, fecha);
+    } catch { horarioHoy = null; }
+  }
   return {
     ok: true, fecha, dia, reloj, horarioHoy, marcajes: crudos.map(marcaPub), permisos, pendientes, vacaciones, puedeAprobar: puedeAprobar(ses.rol), esAdmin: esAdmin(ses.rol), empleada: !!propia, equipo, feriados, auditoria: auditoria.map(audPub),
     config: {
