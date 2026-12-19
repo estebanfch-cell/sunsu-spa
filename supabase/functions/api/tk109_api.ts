@@ -20,7 +20,8 @@ export const BOOTSTRAP_LECTURAS = new Set([
   "getDashboard", "aprobaciones_pendientes", "voucher_alertas", "cf_list", "getProveedoresTabla", "lugares_list", "ag_meta", "ag_citas",
   "tk_catalogo", "getInventario", "getCatalogo", "whoami", "asis_calendario", "personal_personas",
 ]);
-const BOOT_MAX = 40, BOOT_ESPERA_MS = 9000;
+/** Tope por llamada: 30+ lecturas en UN bootstrap disparaban 546 (CPU). El front manda olas chicas. */
+export const BOOT_MAX = 8, BOOT_ESPERA_MS = 9000;
 extend("bootstrap", "any", async (p: Row, ctx: Ctx, ses: Ses) => {
   const local_id = s(p.local_id);
   let lugares: Row = {};

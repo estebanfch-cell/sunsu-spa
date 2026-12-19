@@ -390,13 +390,22 @@ extend("voucher_alertas", "any", async (_p, ctx, ses) => {
     const cabs = (await todas(ctx, "beta_tickets")).filter((c) => compsVivos((c.datos || {}) as Row).some((x) => s((x.cruce as Row | undefined)?.estado) === "descuadre"));
     if (cabs.length) {
       const anulados = new Set<string>();
-      // DEV-100: antes 1 consulta por ticket en fila (~34 × 60 ms = 2,3 s); ahora de a 8 en paralelo.
-      for (let i = 0; i < cabs.length; i += 8) {
-        const tramo = cabs.slice(i, i + 8);
-        const rs = await Promise.all(tramo.map((c) => ticketPorClave(ctx, s(c.clave))));
-        rs.forEach((r, j) => {
-          if (!r || (r.orig && typeof r.orig === "object" && (r.orig as Row).anulado === true) || r.borrado_at) anulados.add(s(tramo[j].clave));
-        });
+      // Una sola consulta por lote de claves (antes ticketPorClave × N = 41–44 viajes).
+      const claves = [...new Set(cabs.map((c) => s(c.clave)).filter(Boolean))];
+      let filas: Row[] = [];
+      try {
+        filas = claves.length ? (await consultar(ctx.db, "tickets", { cols: ["id", "so_num", "beta_num", "orig", "borrado_at", "anulado"], filtros: [{ col: "so_num", op: "in", val: claves }], limite: claves.length + 8 })).rows : [];
+      } catch { filas = []; }
+      const porClave = new Map(filas.map((r) => [s(r.so_num), r]));
+      for (const c of cabs) {
+        const clave = s(c.clave);
+        const r = porClave.get(clave);
+        if (!r) {
+          const uno = await ticketPorClave(ctx, clave);
+          if (!uno || (uno.orig && typeof uno.orig === "object" && (uno.orig as Row).anulado === true) || uno.borrado_at) anulados.add(clave);
+          continue;
+        }
+        if ((r.orig && typeof r.orig === "object" && (r.orig as Row).anulado === true) || r.borrado_at || r.anulado === true) anulados.add(clave);
       }
       items.push(...alertasDescuadre(cabs, anulados));
     }

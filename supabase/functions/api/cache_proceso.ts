@@ -18,6 +18,8 @@ const TTL_TABLA: Record<string, number> = {
   app_usuarios: TTL_PERMISO_MS,
   app_modulos: TTL_PERMISO_MS,
   app_usuario_permisos: TTL_PERMISO_MS,
+  // Alias de clientas: se lee en CADA pedido autenticado (TABLAS_SESION). 90 s evita el viaje.
+  beta_cliente_alias: TTL_PERMISO_MS,
 };
 
 interface Tabla { at: number; rows: Row[] }
@@ -27,6 +29,9 @@ let activa = false;
 let reloj: () => number = () => Date.now();
 const tablas = new Map<string, Tabla>();
 const resueltas = new Map<string, Resuelta>();
+/** Una sola lectura PostgREST por tabla mientras el isolate está frío o el TTL venció. */
+const inflightTablas = new Map<string, Promise<Row[]>>();
+const genTabla = new Map<string, number>();
 
 function ahora(): number { return reloj(); }
 function clonar<T>(v: T): T {
@@ -37,7 +42,33 @@ function clonar<T>(v: T): T {
 export function cacheProcesoActiva(): boolean { return activa; }
 export function activarCacheProceso(): void { activa = true; }
 export function desactivarCacheProceso(): void { activa = false; olvidarCacheProceso(); }
-export function olvidarCacheProceso(): void { tablas.clear(); resueltas.clear(); }
+export function olvidarCacheProceso(): void { tablas.clear(); resueltas.clear(); inflightTablas.clear(); genTabla.clear(); }
+export function tablaEnCacheProceso(table: string): boolean { return !!TTL_TABLA[table]; }
+function bumpGen(table: string): void {
+  genTabla.set(table, (genTabla.get(table) || 0) + 1);
+  inflightTablas.delete(table);
+  tablas.delete(table);
+}
+/**
+ * Lectura coalescida de una tabla con TTL: N pedidos concurrentes en un isolate frío
+ * comparten UN viaje a PostgREST. Sin caché activa, llama a `cargar` tal cual.
+ */
+export async function cargarTablaCoalescida(table: string, cargar: () => Promise<Row[]>): Promise<Row[]> {
+  if (!activa || !TTL_TABLA[table]) return cargar();
+  const hit = leerTablaCache(table);
+  if (hit) return hit;
+  let pr = inflightTablas.get(table);
+  if (!pr) {
+    const gen = genTabla.get(table) || 0;
+    pr = cargar().then((rows) => {
+      if ((genTabla.get(table) || 0) === gen) guardarTablaCache(table, rows);
+      return rows;
+    }).finally(() => { if (inflightTablas.get(table) === pr) inflightTablas.delete(table); });
+    inflightTablas.set(table, pr);
+  }
+  const rows = await pr;
+  return rows.slice();
+}
 /** Reloj inyectable para las pruebas de TTL. `null` vuelve a Date.now. */
 export function _relojCache(fn: (() => number) | null): void { reloj = fn || (() => Date.now()); }
 
@@ -112,24 +143,25 @@ export function notarEscrituraAuth(table: string, op: string, match: Row | null,
     const tk = String((match && match.token) || (row && row.token) || "");
     if (op === "delete") { quitarToken(tk); return; }
     if (op === "update" && row && soloEstos(row, ["exp", "modo_prueba", "local_id"])) { parcharSesion(tk, row); return; }
-    tablas.delete("sesiones");
+    bumpGen("sesiones");
     if (tk) resueltas.delete(tk);
     else resueltas.clear();
     return;
   }
   if (table === "app_usuarios" || table === "usuarios") {
-    tablas.delete("app_usuarios");
+    bumpGen("app_usuarios");
     resueltas.clear();
     return;
   }
   // Contraseña (beta_credenciales) o PIN ya cubierto por el update de app_usuarios.
   if (table === "beta_credenciales") { resueltas.clear(); return; }
-  if (table === "app_modulos") { tablas.delete("app_modulos"); return; }
+  if (table === "app_modulos") { bumpGen("app_modulos"); return; }
   if (table === "app_usuario_permisos" || table === "app_perfiles_permiso") {
-    tablas.delete("app_usuario_permisos");
+    bumpGen("app_usuario_permisos");
     resueltas.clear();
     return;
   }
+  if (table === "beta_cliente_alias") { bumpGen("beta_cliente_alias"); return; }
   // El rol staff/cosmetóloga sale de esta tabla al armar la sesión.
   if (table === "cosmetologas") resueltas.clear();
 }
@@ -137,8 +169,8 @@ export function notarEscrituraAuth(table: string, op: string, match: Row | null,
 export function notarRpcAuth(name: string): void {
   if (!activa) return;
   if (/app_usuario_permiso_guardar|app_perfil_permiso_guardar/.test(name)) {
-    tablas.delete("app_usuario_permisos");
-    tablas.delete("app_modulos");
+    bumpGen("app_usuario_permisos");
+    bumpGen("app_modulos");
     resueltas.clear();
   }
 }

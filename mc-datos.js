@@ -307,21 +307,43 @@
        permisos que sola. Lo que no venga (error, tarde, servidor viejo) se pide una por una como antes. */
     var enBoot = lista.filter(function (u) { return BOOT.test(u.a); });
     var fuera = lista.filter(function (u) { return !BOOT.test(u.a); });
-    var trabajo;
-    if (enBoot.length >= 2) {
-      trabajo = Promise.resolve(red("bootstrap", { pedidos: enBoot.map(function (u) { return [u.a, u.b]; }) })).then(function (res) {
-        var faltan = enBoot.slice();
+    var hash = "";
+    try { hash = String((typeof location !== "undefined" && location.hash) || ""); } catch (eH) { hash = ""; }
+    function prioPantalla(a) {
+      if (/inicio|citas/.test(hash) && /^(staff_home|getDashboard|notif_mias|aprobaciones_pendientes|voucher_alertas|whoami)$/.test(a)) return 0;
+      if (/tickets/.test(hash) && /^(tk_historial|tk_catalogo|tk_preasociadas|migo_borradores_lista|mb_facturas_borrador)$/.test(a)) return 0;
+      if (/clientes/.test(hash) && /^(cl_list)$/.test(a)) return 0;
+      if (/recepcion/.test(hash) && /^(rcp_lista)$/.test(a)) return 0;
+      if (/caja/.test(hash) && /^(cj_resumen|pg_lista)$/.test(a)) return 0;
+      return 1;
+    }
+    enBoot.sort(function (a, b) { return prioPantalla(a.a) - prioPantalla(b.a); });
+    var OLA = 6;
+    function unaOla(lote) {
+      if (!lote.length) return Promise.resolve([]);
+      return Promise.resolve(red("bootstrap", { pedidos: lote.map(function (u) { return [u.a, u.b]; }) })).then(function (res) {
+        var faltan = lote.slice();
         if (res && !res.error && Array.isArray(res.r) && cuenta() === cu) {
           var hechos = {};
           res.r.forEach(function (x) {
-            var u = x && enBoot[x.i];
+            var u = x && lote[x.i];
             if (!u || !respuestaGuardable(u.a, x.d)) return;
             hechos[x.i] = 1;
             var habia = mem.has(u.k);
             if (guardar(u.k, u.a, x.d) && habia) avisar(u.k, u.a);
           });
-          faltan = enBoot.filter(function (_u, j) { return !hechos[j]; });
+          faltan = lote.filter(function (_u, j) { return !hechos[j]; });
         }
+        return faltan;
+      }, function () { return lote; });
+    }
+    function olas(desde, faltanAcc) {
+      if (desde >= enBoot.length || cuenta() !== cu) return Promise.resolve(faltanAcc);
+      return unaOla(enBoot.slice(desde, desde + OLA)).then(function (f) { return olas(desde + OLA, faltanAcc.concat(f)); });
+    }
+    var trabajo;
+    if (enBoot.length >= 2) {
+      trabajo = olas(0, []).then(function (faltan) {
         lista = faltan.concat(fuera); i = 0;
         return uno_a_uno();
       }, function () { lista = enBoot.concat(fuera); i = 0; return uno_a_uno(); });

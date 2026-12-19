@@ -31,9 +31,9 @@ export function copiaFilas<T>(rows: T[]): T[] {
   }
   return out;
 }
-import { guardarTablaCache, leerTablaCache, notarEscrituraAuth, notarRpcAuth } from "./cache_proceso.ts";
+import { cargarTablaCoalescida, notarEscrituraAuth, notarRpcAuth } from "./cache_proceso.ts";
 import type { Row } from "./domain.ts";
-import { type Consulta, type Resultado, urlConsulta } from "./query.ts";
+import { exigirConsultaArchivos, type Consulta, type Resultado, urlConsulta } from "./query.ts";
 import { armarLote, ColumnaInexistente, cubrir, servir, type Lote, type LoteDef, type RangoRed } from "./lote.ts";
 import { cuerpoEsHtml, ErrorTransitorio, statusEsPasajero, UPSTREAM_TIMEOUT_MS } from "./upstream.ts";
 
@@ -297,6 +297,9 @@ export class SupabaseDb implements Db {
     return r;
   }
   async all(table: string): Promise<Row[]> {
+    if (table === "app_archivos") {
+      throw new Error("app_archivos no se lee completa: usa consultar con filtro id o kind, sin data_b64 salvo por id");
+    }
     this.leidas.add(table);
     if (!this.memo) return this.allRed(table);
     let pr = this.memo.get(table);
@@ -316,18 +319,18 @@ export class SupabaseDb implements Db {
   /* DEV-99 (Emilia 12/12/2026, «la app es lenta»): antes las páginas de 1000 filas se pedían UNA DETRÁS DE OTRA (asistencia_marcajes
      = 9 viajes seguidos, app_archivos = 36). Ahora la primera página trae el total (count=exact) y el resto se pide EN PARALELO. */
   private async allRed(table: string): Promise<Row[]> {
-    const hit = leerTablaCache(table);
-    if (hit) {
-      this.anotar("cache:" + table, Date.now(), hit.length);
-      return hit;
+    if (table === "app_archivos") {
+      throw new Error("app_archivos no se lee completa: usa consultar con filtro id o kind, sin data_b64 salvo por id");
     }
     const t0 = Date.now();
-    const out = await this.allRed0(table);
+    const out = await cargarTablaCoalescida(table, () => this.allRed0(table));
     this.anotar("all:" + table, t0, out.length);
-    guardarTablaCache(table, out);
     return out;
   }
   private async allRed0(table: string): Promise<Row[]> {
+    if (table === "app_archivos") {
+      throw new Error("app_archivos no se lee completa: usa consultar con filtro id o kind, sin data_b64 salvo por id");
+    }
     const page = 1000;
     const pedir = async (from: number, contar: boolean) => {
       this.llamadas++;
@@ -373,6 +376,7 @@ export class SupabaseDb implements Db {
       Igual que all(): cualquier escritura o rpc la vacía. */
   private memoQ: Map<string, Promise<Resultado>> | null = null;
   async consultar(table: string, q: Consulta): Promise<Resultado> {
+    if (table === "app_archivos") exigirConsultaArchivos(q);
     if (!this.memo) return this.consultarRed(table, q);
     if (!this.memoQ) this.memoQ = new Map();
     const k = table + "|" + JSON.stringify(q);
@@ -487,9 +491,16 @@ export class SupabaseDb implements Db {
 }
 
 /** DEV-99: busca un archivo por id sin bajar la tabla completa (los fakes de los tests no tienen archivo(): usan all()). */
-export async function archivoPorId(db: { all(t: string): Promise<Row[]>; archivo?: (id: string) => Promise<Row | null> }, id: string): Promise<Row | null> {
+export async function archivoPorId(db: { all(t: string): Promise<Row[]>; archivo?: (id: string) => Promise<Row | null>; consultar?: (table: string, q: Consulta) => Promise<Resultado> }, id: string): Promise<Row | null> {
   const k = String(id ?? "");
   if (!k) return null;
   if (typeof db.archivo === "function") { try { return await db.archivo(k); } catch { return null; } }
+  if (typeof db.consultar === "function") {
+    try {
+      const r = await db.consultar("app_archivos", { cols: ["id", "kind", "nombre", "mime", "data_b64", "created_at"], filtros: [{ col: "id", op: "eq", val: k }], limite: 1 });
+      return r.rows[0] || null;
+    } catch { return null; }
+  }
+  // MemoryDb de tests: la tabla vive en RAM, no hay blob de 442 MB ni PostgREST.
   try { return (await db.all("app_archivos")).find((r) => String(r.id ?? "") === k) || null; } catch { return null; }
 }
