@@ -12,6 +12,9 @@ import type { Row } from "./domain.ts";
 export const TTL_SESION_MS = 45_000;
 /** app_usuarios, app_modulos, app_usuario_permisos. Dentro del rango pedido (60–120 s). */
 export const TTL_PERMISO_MS = 90_000;
+/** Tablas de consulta compartida (catálogo, clientas, tickets del ciclo). 30–45 s. */
+export const TTL_LOOKUP_MS = 45_000;
+export const TTL_CORTO_MS = 30_000;
 
 const TTL_TABLA: Record<string, number> = {
   sesiones: TTL_SESION_MS,
@@ -20,6 +23,49 @@ const TTL_TABLA: Record<string, number> = {
   app_usuario_permisos: TTL_PERMISO_MS,
   // Alias de clientas: se lee en CADA pedido autenticado (TABLAS_SESION). 90 s evita el viaje.
   beta_cliente_alias: TTL_PERMISO_MS,
+  // 19/12/2026: cl_get / comisiones / consignación / agenda releían estas tablas enteras en cada pedido.
+  catalogo: TTL_PERMISO_MS,
+  cosmetologas: TTL_PERMISO_MS,
+  usuarios: TTL_PERMISO_MS,
+  configuracion: TTL_PERMISO_MS,
+  promos: TTL_PERMISO_MS,
+  ciclo_override: TTL_PERMISO_MS,
+  inventario_base: TTL_PERMISO_MS,
+  erp_bodegas: TTL_PERMISO_MS,
+  erp_proveedores: TTL_PERMISO_MS,
+  beta_sku_alias: TTL_PERMISO_MS,
+  beta_proveedores_ficha: TTL_PERMISO_MS,
+  beta_acuity_calendars: TTL_PERMISO_MS,
+  paquetes: TTL_LOOKUP_MS,
+  gift_cards: TTL_LOOKUP_MS,
+  clientas_registro: TTL_LOOKUP_MS,
+  beta_clientes: TTL_LOOKUP_MS,
+  beta_paquete_ajustes: TTL_LOOKUP_MS,
+  tickets: TTL_CORTO_MS,
+  beta_tickets: TTL_CORTO_MS,
+  beta_ticket_lineas: TTL_CORTO_MS,
+  beta_ticket_snaps: TTL_CORTO_MS,
+  beta_migo_facturas_vivo: TTL_CORTO_MS,
+  beta_migo_lineas: TTL_CORTO_MS,
+  erp_productos: TTL_LOOKUP_MS,
+  erp_movimientos: TTL_CORTO_MS,
+  erp_stock: TTL_LOOKUP_MS,
+  erp_oc: TTL_LOOKUP_MS,
+  erp_oc_lineas: TTL_LOOKUP_MS,
+  ordenes_compra: TTL_LOOKUP_MS,
+  beta_consig_restock: TTL_LOOKUP_MS,
+  erp_consignacion_consumo: TTL_LOOKUP_MS,
+  multas_descuentos: TTL_LOOKUP_MS,
+  beta_citas_ticket: TTL_CORTO_MS,
+  wa_enviados: TTL_CORTO_MS,
+  beta_ticket_flags: TTL_CORTO_MS,
+  solicitudes_cambio: TTL_CORTO_MS,
+  beta_cuadre_link: TTL_CORTO_MS,
+  beta_pagos: TTL_CORTO_MS,
+  beta_ajustes: TTL_LOOKUP_MS,
+  beta_ajuste_lineas: TTL_LOOKUP_MS,
+  beta_conteos: TTL_LOOKUP_MS,
+  beta_conteo_lineas: TTL_LOOKUP_MS,
 };
 
 interface Tabla { at: number; rows: Row[] }
@@ -32,6 +78,13 @@ const resueltas = new Map<string, Resuelta>();
 /** Una sola lectura PostgREST por tabla mientras el isolate está frío o el TTL venció. */
 const inflightTablas = new Map<string, Promise<Row[]>>();
 const genTabla = new Map<string, number>();
+let genCiclo = 0;
+const TABLAS_CICLO = new Set([
+  "tickets", "beta_tickets", "beta_ticket_lineas", "beta_ticket_snaps", "beta_migo_facturas_vivo",
+  "catalogo", "cosmetologas", "usuarios", "promos", "ciclo_override", "multas_descuentos",
+  "app_kv", "configuracion",
+]);
+export function generacionCiclo(): number { return genCiclo; }
 
 function ahora(): number { return reloj(); }
 function clonar<T>(v: T): T {
@@ -42,7 +95,7 @@ function clonar<T>(v: T): T {
 export function cacheProcesoActiva(): boolean { return activa; }
 export function activarCacheProceso(): void { activa = true; }
 export function desactivarCacheProceso(): void { activa = false; olvidarCacheProceso(); }
-export function olvidarCacheProceso(): void { tablas.clear(); resueltas.clear(); inflightTablas.clear(); genTabla.clear(); }
+export function olvidarCacheProceso(): void { tablas.clear(); resueltas.clear(); inflightTablas.clear(); genTabla.clear(); genCiclo = 0; }
 export function tablaEnCacheProceso(table: string): boolean { return !!TTL_TABLA[table]; }
 function bumpGen(table: string): void {
   genTabla.set(table, (genTabla.get(table) || 0) + 1);
@@ -150,6 +203,8 @@ export function notarEscrituraAuth(table: string, op: string, match: Row | null,
   }
   if (table === "app_usuarios" || table === "usuarios") {
     bumpGen("app_usuarios");
+    bumpGen("usuarios");
+    genCiclo++;
     resueltas.clear();
     return;
   }
@@ -163,7 +218,10 @@ export function notarEscrituraAuth(table: string, op: string, match: Row | null,
   }
   if (table === "beta_cliente_alias") { bumpGen("beta_cliente_alias"); return; }
   // El rol staff/cosmetóloga sale de esta tabla al armar la sesión.
-  if (table === "cosmetologas") resueltas.clear();
+  if (table === "cosmetologas") { bumpGen("cosmetologas"); genCiclo++; resueltas.clear(); return; }
+  if (TTL_TABLA[table]) bumpGen(table);
+  if (table === "usuarios") bumpGen("app_usuarios");
+  if (TABLAS_CICLO.has(table)) genCiclo++;
 }
 
 export function notarRpcAuth(name: string): void {

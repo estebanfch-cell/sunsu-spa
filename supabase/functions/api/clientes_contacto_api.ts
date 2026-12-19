@@ -6,6 +6,7 @@ import type { Ctx, Ses } from "./lib.ts";
 import { esAdmin } from "./permisos.ts";
 import { ADMIN, normCedula, normNombre, s, type Row } from "./domain.ts";
 import { citasRango } from "./acuity.ts";
+import { consultar } from "./query.ts";
 import { acuityReq } from "./acuity.ts";
 import {
   contactoDeAcuity, contactoDeAntigua, contactoDeFactura,
@@ -152,8 +153,13 @@ export async function rellenarContactosClientes(ctx: Ctx, actor: string, opts: {
 export async function rellenarContactosDeFuentes(ctx: Ctx, actor: string, extras: ContactoFuente[]): Promise<Row | null> {
   if (!extras.length) return null;
   try {
-    const destinos = destinosDeTablas(await todas(ctx, "beta_clientes"), await todas(ctx, "clientas_registro"));
-    const fuentes = [...extras, ...await fuentesContacto(ctx)];
+    const [cli, regs] = await Promise.all([
+      consultar(ctx.db, "beta_clientes", { cols: ["key", "cedula", "nombre", "telefono", "email", "datos", "borrado"] }).then((x) => x.rows).catch(() => todas(ctx, "beta_clientes")),
+      consultar(ctx.db, "clientas_registro", { cols: ["cedula", "nombre", "apellido", "telefono", "email", "borrado_at"] }).then((x) => x.rows).catch(() => todas(ctx, "clientas_registro")),
+    ]);
+    const destinos = destinosDeTablas(cli, regs);
+    // Agenda: solo las citas que ya vienen en memoria. Migo / clientas antiguas se rellenan en el cron, no en cada listado.
+    const fuentes = extras;
     const res = rellenarContactos(destinos, fuentes);
     if (!res.updates.length) return resumenRelleno(res);
     await aplicar(ctx, actor, destinos, res);

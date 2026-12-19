@@ -33,7 +33,7 @@ export function copiaFilas<T>(rows: T[]): T[] {
 }
 import { cargarTablaCoalescida, notarEscrituraAuth, notarRpcAuth } from "./cache_proceso.ts";
 import type { Row } from "./domain.ts";
-import { exigirConsultaArchivos, type Consulta, type Resultado, urlConsulta } from "./query.ts";
+import { consultarEnJs, exigirConsultaArchivos, type Consulta, type Resultado, urlConsulta } from "./query.ts";
 import { armarLote, ColumnaInexistente, cubrir, servir, type Lote, type LoteDef, type RangoRed } from "./lote.ts";
 import { cuerpoEsHtml, ErrorTransitorio, statusEsPasajero, UPSTREAM_TIMEOUT_MS } from "./upstream.ts";
 
@@ -83,6 +83,11 @@ export class MemoryDb implements Db {
   }
   async all(table: string): Promise<Row[]> {
     return clone(this.tables.get(table) || []);
+  }
+  /** Misma regla que PostgREST, aplicada en JS: las pruebas ven los filtros de cl_get / agenda. */
+  async consultar(table: string, q: Consulta): Promise<Resultado> {
+    if (table === "app_archivos") exigirConsultaArchivos(q);
+    return consultarEnJs(await this.all(table), q);
   }
   async write(actor: string, table: string, op: "insert" | "update" | "delete", match: Row, row: Row | null): Promise<Row | null> {
     if (!actor) throw new Error("actor requerido");

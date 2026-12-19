@@ -8,9 +8,9 @@ import { acceso, esAdmin, esVisor, matrizDe, puedePriv, type PrivFlag } from "./
 import { cedulaVer, detectarIdentificacion, n, normCedula, telefonoEc, normNombre, round2, s, ymdUtc, type Row } from "./domain.ts";
 import { leerSerie } from "./series.ts";
 import { consultar, type Filtro } from "./query.ts";
-import { claveCliente, claveRegistro, clienteDetalle, clientesResumen, codigoCliente, numeroTicket, registrosDeClave, saldoGift, ticketsDeClave } from "./ventas.ts";
+import { claveCliente, claveRegistro, clienteDetalle, clientesResumen, codigoCliente, filtrosIdentidad, numeroTicket, registrosDeClave, saldoGift, ticketsDeClave } from "./ventas.ts";
 import { claveDe } from "./ticket_beta.ts";
-import { canonDeClave, clavesDe } from "./clientes_alias.ts";
+import { canonDeClave, cargarAlias, clavesDe } from "./clientes_alias.ts";
 import { docsDe } from "./tickets_beta_api.ts";
 import { SOLICITUD_HOOKS } from "./inline_api.ts";
 import { siNo } from "./consent_override.ts";
@@ -104,14 +104,28 @@ function redactarBitacora(L: Row[], ses: Ses, matriz?: Parameters<typeof puedePr
     return { ...x, cambios: limpio };
   });
 }
-export async function overlays(ctx: Ctx): Promise<Map<string, Row>> {
-  // Varias filas de la misma clienta (c:…001, c:… o unidas a mano) → una sola: la de la clave principal manda,
-  // los datos que le falten salen de las otras, y el código es el más antiguo.
+function mapaOverlays(rows: Row[]): Map<string, Row> {
   const grupos = new Map<string, Row[]>();
-  for (const r of await todas(ctx, "beta_clientes")) { const k = canonDeClave(s(r.key)); const L = grupos.get(k) || []; L.push(r); grupos.set(k, L); }
+  for (const r of rows) { const k = canonDeClave(s(r.key)); const L = grupos.get(k) || []; L.push(r); grupos.set(k, L); }
   const m = new Map<string, Row>();
   for (const [k, L] of grupos) m.set(k, L.length === 1 ? L[0] : fusionarFilas(k, L));
   return m;
+}
+export async function overlays(ctx: Ctx): Promise<Map<string, Row>> {
+  // Varias filas de la misma clienta (c:…001, c:… o unidas a mano) → una sola: la de la clave principal manda,
+  // los datos que le falten salen de las otras, y el código es el más antiguo.
+  return mapaOverlays(await todas(ctx, "beta_clientes"));
+}
+/** Overlay de UNA clienta: filtra beta_clientes por las claves con las que puede estar guardada. */
+export async function overlayDeClave(ctx: Ctx, key: string, extra?: { ced?: string; nom?: string; codigo?: string }): Promise<Row | undefined> {
+  const claves = clavesGuardadas(key, extra);
+  let rows: Row[] = [];
+  try {
+    rows = (await consultar(ctx.db, "beta_clientes", { filtros: [{ col: "key", op: "in", val: claves }] })).rows;
+  } catch {
+    rows = (await todas(ctx, "beta_clientes")).filter((r) => claves.includes(s(r.key)) || canonDeClave(s(r.key)) === key);
+  }
+  return mapaOverlays(rows).get(key);
 }
 const nDatos = (r: Row) => Object.values((r.datos || {}) as Row).filter((v) => s(v).trim()).length;
 /** Fusiona filas de beta_clientes de una misma clienta (sin escribir). Exportada para las pruebas. */
@@ -217,18 +231,23 @@ extend("cl_list", "any", async (_p, ctx, ses) => {
 
 export async function ficha(ctx: Ctx, ses: Ses, key0: string): Promise<Row> {
   const admin = esAdmin(ses.rol);
+  try { await cargarAlias(ctx.db); } catch { /* sin alias */ }
   const matriz = await matrizSes(ctx);
   const key = canonDeClave(key0), claves = clavesGuardadas(key);
-  const ov = (await overlays(ctx)).get(key);
+  let ov = await overlayDeClave(ctx, key);
   if (ov?.borrado === true && !admin) return { error: "Esa clienta está eliminada" };
   const vt = admin || await verTodos(ctx, ses);
-  const [det, regs0, filas0, cabs0, gifts0, pdfsIn] = await Promise.all([
+  const gifsFiltro = filtrosIdentidad(claves, { ced: "cedula_comprador", nom: ["nombre_comprador"], ape: "apellido_comprador" });
+  const [det, regs0, filas0, gifts0, pdfsIn, cats, paqs] = await Promise.all([
     clienteDetalle(ctx.db, lite(ses), admin, key, vt),
     registrosDeClave(ctx.db, key),
     ticketsDeClave(ctx.db, key),
-    todas(ctx, "beta_tickets"),
-    todas(ctx, "gift_cards"),
+    (gifsFiltro.length
+      ? consultar(ctx.db, "gift_cards", { filtros: gifsFiltro }).then((x) => x.rows).catch(() => todas(ctx, "gift_cards"))
+      : todas(ctx, "gift_cards")),
     consultar(ctx.db, "beta_cliente_documentos", { filtros: [{ col: "cliente_id", op: "in", val: claves }] }).then((x) => x.rows).catch(() => [] as Row[]),
+    ctx.db.all("catalogo").catch(() => [] as Row[]),
+    ctx.db.all("paquetes").catch(() => [] as Row[]),
   ]);
   if (det.error) return det;
   let pdfs0 = pdfsIn;
@@ -254,9 +273,23 @@ export async function ficha(ctx: Ctx, ses: Ses, key0: string): Promise<Row> {
       if (more.length) pdfs0 = pdfs0.concat(more);
     } catch { /* sin tabla o sin filas nuevas */ }
   }
+  if (faltan.length || !ov) {
+    const ov2 = await overlayDeClave(ctx, key, { ced, nom, codigo });
+    if (ov2) {
+      ov = ov2;
+      const corr2 = (ov2.datos || {}) as Row;
+      for (const [k, v] of Object.entries(corr2)) datos[k] = s(v);
+    }
+  }
   // Historial: cada ticket con la clave que abre el detalle de ticket de la beta.
   const filas = filas0.filter((r) => !r.borrado_at && claveCliente(r) === key);
   const porNum = new Map(filas.map((r) => [numeroTicket(r), r]));
+  const clavesTk = [...new Set(filas.map((r) => claveDe(r, leerSerie(r, "so_num"))).filter(Boolean))];
+  let cabs0: Row[] = [];
+  if (clavesTk.length) {
+    try { cabs0 = (await consultar(ctx.db, "beta_tickets", { filtros: [{ col: "clave", op: "in", val: clavesTk }] })).rows; }
+    catch { cabs0 = (await todas(ctx, "beta_tickets")).filter((c) => clavesTk.includes(s(c.clave))); }
+  }
   const cabs = new Map(cabs0.map((c) => [s(c.clave), c]));
   const documentos: Row[] = [];
   const historial = ((det.tickets || []) as Row[]).map((t) => {
@@ -284,7 +317,14 @@ export async function ficha(ctx: Ctx, ses: Ses, key0: string): Promise<Row> {
   for (const c of reg.consentimientos) documentos.push({ tipo: "consentimiento", nombre: "Consentimiento informado" + (c.autorizaFotos ? " · fotos: " + c.autorizaFotos : ""), fecha: c.fecha, url: c.firma, texto: c.texto });
   // Gift cards: de ella o de las clientas unidas a ella (🔗 Duplicados).
   const otras = clavesDe(key).filter((k) => k !== key).map((k) => ({ ced: k.startsWith("c:") ? k.slice(2) : "", nom: k.startsWith("n:") ? k.slice(2) : "" }));
-  const giftsCli = gifts0.filter((r) => !r.borrado_at && s(r.codigo_gc) && [{ ced, nom }, ...otras].some((q) =>
+  let giftsBase = gifts0;
+  if (nom) {
+    try {
+      const extraG = (await consultar(ctx.db, "gift_cards", { filtros: [{ op: "palabras", cols: ["usado_por", "nombre_comprador", "apellido_comprador"], val: nom.split(" ").filter((x) => x.length >= 2).slice(0, 2) }] })).rows;
+      for (const g of extraG) if (!giftsBase.some((x) => String(x.id ?? x.codigo_gc) === String(g.id ?? g.codigo_gc))) giftsBase = giftsBase.concat(g);
+    } catch { /* el filtro por comprador ya cubre el caso habitual */ }
+  }
+  const giftsCli = giftsBase.filter((r) => !r.borrado_at && s(r.codigo_gc) && [{ ced, nom }, ...otras].some((q) =>
     mismaPersona(q.ced, q.nom, r.cedula_comprador, s(r.nombre_comprador) + " " + s(r.apellido_comprador)) || (!!q.nom && normNombre(r.usado_por) === q.nom)));
   // PDFs de gift cards (TK20) de las gift cards de esta clienta → Documentos.
   if (giftsCli.length) {
@@ -293,8 +333,6 @@ export async function ficha(ctx: Ctx, ses: Ses, key0: string): Promise<Row> {
     try { gdocs = (await consultar(ctx.db, "beta_gift_documentos", { filtros: [{ col: "gift_id", op: "in", val: [...ids].map(Number) }] })).rows; } catch { gdocs = []; }
     for (const d of gdocs) if (ids.has(String(d.gift_id))) documentos.push({ tipo: "pdf", sub: "gift_card", docId: "gc:" + s(d.id), nombre: "Gift card " + s(d.codigo) + " · certificado PDF", fecha: localEc(d.created_at).slice(0, 10), hora: localEc(d.created_at).slice(11, 16), giftId: d.gift_id });
   }
-  const cats = await ctx.db.all("catalogo").catch(() => [] as Row[]);
-  const paqs = await ctx.db.all("paquetes").catch(() => [] as Row[]);
   const gifts = giftsCli
     .map((r) => ({ codigo: s(r.codigo_gc), valor: s(r.valor), saldo: admin ? saldoGift(r, cats, paqs) : undefined, usado: r.usado === true, fechaUso: s(r.fecha_uso), usadoPor: s(r.usado_por),
       comprador: (s(r.nombre_comprador) + " " + s(r.apellido_comprador)).trim(), fecha: [r.dia, r.mes, r.ano].every((x) => x != null && s(x) !== "") ? `${s(r.ano).split(".")[0]}-${String(n(r.mes)).padStart(2, "0")}-${String(n(r.dia)).padStart(2, "0")}` : "" }));

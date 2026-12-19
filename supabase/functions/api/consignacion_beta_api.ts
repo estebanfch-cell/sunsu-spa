@@ -113,18 +113,26 @@ extend("cns_calc", "any", async (p, ctx, ses) => {
   if (!prov) return { error: "Elige un proveedor en consignación" };
   const r = await borradorConsig(ctx.db, ctx.now, { proveedor_id: prov.id, familia: prov.familia, anio: p.anio, mes: p.mes, quincena: p.quincena, soloConsig: true });
   if (r.error) return r;
-  const prods = await todas(ctx, "erp_productos");
+  const [prods, ocsAll, rstAll, stock, ordenes, consumosAll, bodegas, precios] = await Promise.all([
+    todas(ctx, "erp_productos"),
+    todas(ctx, "erp_oc"),
+    todas(ctx, "beta_consig_restock"),
+    stockConsig(ctx, ses, s(prov.familia)),
+    todas(ctx, "ordenes_compra"),
+    todas(ctx, "erp_consignacion_consumo"),
+    todas(ctx, "erp_bodegas"),
+    cargarPreciosConsig(ctx.db, s(prov.familia)),
+  ]);
   const idDe = new Map(prods.map((x) => [skuCode(s(x.sku)), s(x.id)]));
-  const ocs = (await todas(ctx, "erp_oc")).filter((o) => o.proveedor_id === prov.id && s(o.tipo) === "consignacion" && s(o.estado) !== "cancelada");
+  const ocs = ocsAll.filter((o) => o.proveedor_id === prov.id && s(o.tipo) === "consignacion" && s(o.estado) !== "cancelada");
   const oc = ocs.find((o) => { const pr = periodoDe(o); return pr.desde === r.ini && pr.hasta === r.fin; });
-  const rst = (await todas(ctx, "beta_consig_restock")).filter((x) => s(x.proveedor_id) === prov.id && s(x.estado) !== "anulada");
+  const rst = rstAll.filter((x) => s(x.proveedor_id) === prov.id && s(x.estado) !== "anulada");
   const restock = rst.find((x) => s(x.desde) === s(r.ini) && s(x.hasta) === s(r.fin));
-  const stock = await stockConsig(ctx, ses, s(prov.familia));
   // TK-OC1630 (Emilia t1017u): lo pedido en restocks anteriores que todavía no llega se muestra como pendiente
   // (sigue abierto en 📥 Recepciones; no se suma al pedido nuevo para no recibirlo dos veces).
   const pendientes = pendientesRestock(rst, s(r.ini));
   // DEV-88: control por línea (recibido − ya cobrado y facturas Migo ±3 días). La OC del mismo periodo no se cuenta como «ya cobrado».
-  const legPer = ocLegacyDelPeriodo(await todas(ctx, "ordenes_compra"), s(prov.familia), s(r.qLabel));
+  const legPer = ocLegacyDelPeriodo(ordenes, s(prov.familia), s(r.qLabel));
   const excl = new Set<string>([...(oc ? [s(oc.id), s(oc.numero)] : []), ...(legPer ? [s(legPer.numero)] : [])]);
   // Periodo ya liquidado por el sistema viejo (OC-064…086): cerrado, no se controla (su «vendido» recalculado
   // trae las ventas importadas al kardex el 21/10 y no es lo que se cobró). Lo ya cobrado no cambia.
@@ -134,13 +142,11 @@ extend("cns_calc", "any", async (p, ctx, ses) => {
   const items: Row[] = ((r.items || []) as Row[]).map((it) => ({ ...it, producto_id: idDe.get(skuCode(s(it.sku))) || "", ...(ctlDe.has(skuCode(s(it.sku))) ? { control: ctlDe.get(skuCode(s(it.sku))) } : {}) }));
   // TK44: detalle del consumo interno del periodo (📦 Abrir producto o transferencia a cabina), a costo.
   const nomDe = new Map(prods.map((x) => [skuCode(s(x.sku)), s(x.nombre)]));
-  const consumos = (await todas(ctx, "erp_consignacion_consumo")).filter((c) => s(c.familia) === s(prov.familia) && s(c.quincena_ini).slice(0, 10) === s(r.ini) && s(c.quincena_fin).slice(0, 10) === s(r.fin))
+  const consumos = consumosAll.filter((c) => s(c.familia) === s(prov.familia) && s(c.quincena_ini).slice(0, 10) === s(r.ini) && s(c.quincena_fin).slice(0, 10) === s(r.fin))
     .sort((a, b) => s(a.fecha).localeCompare(s(b.fecha)))
     .map((c) => ({ fecha: s(c.fecha), sku: skuCode(s(c.sku)), producto: nomDe.get(skuCode(s(c.sku))) || skuCode(s(c.sku)), cantidad: n(c.cantidad), costo: round2(n(c.costo_unit)), origen: /apertura:/.test(s(c.nota)) ? "📦 Abrir producto" : s(c.transferencia_id) ? "🔁 Transferencia a cabina" : "Consumo", detalle: s(c.nota).replace(/\s*·?\s*apertura:[0-9a-f-]+/i, ""), por: s(c.creado_por) }));
   const historial = ocs.map((o) => ({ id: s(o.id), numero: s(o.numero), fecha: s(o.fecha), total: n(o.total), ...periodoDe(o) })).sort((a, b) => s(b.desde).localeCompare(s(a.desde)));
-  const ordenes = await todas(ctx, "ordenes_compra");
   const ocLegacy = ocLegacyDelPeriodo(ordenes, s(prov.familia), s(r.qLabel));
-  const precios = await cargarPreciosConsig(ctx.db, s(prov.familia));
   return {
     ok: true, proveedor: prov, familia: prov.familia, desde: r.ini, hasta: r.fin, label: r.qLabel,
     items, fact: items.filter((it) => n(it.vendido) + n(it.consumido) > 0), totales: r.totales,
@@ -152,7 +158,7 @@ extend("cns_calc", "any", async (p, ctx, ses) => {
     precios: [...precios.values()].sort((a, b) => a.sku.localeCompare(b.sku)),
     restock: restock ? { id: s(restock.id), numero: s(restock.numero), lineas: restock.lineas, estado: s(restock.estado), fecha: s(restock.created_at) } : null,
     pendientes,
-    stock, stockNota: notaStock(stock), bodegaConsig: (await todas(ctx, "erp_bodegas")).some((b) => s(b.id) === BODEGA_CONSIGNACION),
+    stock, stockNota: notaStock(stock), bodegaConsig: bodegas.some((b) => s(b.id) === BODEGA_CONSIGNACION),
     consumos, historial, restocks: rst.map((x) => ({ id: s(x.id), numero: s(x.numero), desde: s(x.desde), hasta: s(x.hasta), estado: s(x.estado), oc_id: s(x.oc_id) })),
   };
 });

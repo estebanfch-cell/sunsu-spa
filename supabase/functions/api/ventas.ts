@@ -4,14 +4,14 @@ import { extraerCodigosGc } from "./gift_beta.ts";
 // Si nunca se usó, la columna valor suele decir «Gift Card» (no el monto): el monto está en el catálogo (SUNSU-35 = $65).
 // La quincena de proveedores es 1–15 y 16–fin. No es el ciclo de comisiones 26–25.
 
-import { consultar } from "./query.ts";
+import { cedVariantes, consultar, type Filtro } from "./query.ts";
 import { aplicarAjuste, vistaPaquete } from "./paquetes_beta.ts";
 import type { Db } from "./db.ts";
 import {
   FACIALES_2, FACIALES_3, IVA, PROD_COLS, USO_FIELDS, cantAmpollas, ecuadorParts, facialSku, n, normCedula, normNombre,
   packSesiones, prodCol, productQtys, round2, s, skuCode, tiposAmpolla, ymdUtc, type ComCfg, type Row,
   codigoPaquete, esCancelado, normCedulaVieja, cedulasCompatibles } from "./domain.ts";
-import { claveIdentidad, clavesDe } from "./clientes_alias.ts";
+import { canonDeClave, cargarAlias, claveIdentidad, clavesDe } from "./clientes_alias.ts";
 import { conSector, conTelefono, logAccion, type Ses } from "./lib.ts";
 import { esPropio, type SesLite } from "./permisos.ts";
 import { cargarPreciosConsig, resolverPrecio, type PrecioConsig } from "./consig_precios.ts";
@@ -901,25 +901,82 @@ export async function ticketsLigeros(db: Db): Promise<Row[]> {
     return rows.rows;
   } catch { return await db.all("tickets"); }
 }
-/** Tickets completos de una clienta (por su clave), sin bajar la tabla entera. */
+/** Variantes de cédula/RUC tal como pueden estar en la hoja (con/sin 001, .0, cero a la izquierda). */
+export function variantesCedulaClave(ced: unknown): string[] {
+  const out = new Set(cedVariantes([ced]));
+  const raw = String(ced ?? "").split(".")[0].replace(/[^0-9]/g, "");
+  const nrm = normCedula(ced) || raw.replace(/^0+/, "");
+  if (raw) { out.add(raw); out.add(raw + ".0"); }
+  if (nrm) {
+    out.add(nrm);
+    out.add("0" + nrm);
+    out.add(nrm + ".0");
+    out.add("0" + nrm + ".0");
+    out.add(nrm + "001");
+    out.add(nrm + "001.0");
+    // Cédula de Ecuador: 10 dígitos. Las pruebas usan claves cortas (1711 / 01711).
+    if (/^\d+$/.test(nrm) && nrm.length < 10) {
+      const p = nrm.padStart(10, "0");
+      out.add(p);
+      out.add(p + ".0");
+    }
+  }
+  return [...out].filter(Boolean);
+}
+/** Filtros PostgREST para no bajar tickets/registro/paquetes enteros al abrir UNA clienta. */
+export function filtrosIdentidad(claves: string[], cols: { ced: string; nom: string[]; ape?: string }): Filtro[] {
+  const de: Filtro[] = [];
+  const ceds: string[] = [];
+  let hayNombre = false;
+  for (const k of claves) {
+    if (k.startsWith("c:")) ceds.push(k.slice(2));
+    else if (/^\d{5,13}$/.test(k)) ceds.push(k);
+    else if (k.startsWith("n:")) {
+      hayNombre = true;
+      const tok = k.slice(2).split(" ").filter((x) => x.length >= 2)[0];
+      if (tok) de.push({ op: "palabras", cols: cols.nom.concat(cols.ape ? [cols.ape] : []), val: [tok] });
+    } else if (k.startsWith("t:") || k.startsWith("r:")) {
+      const rest = k.slice(2);
+      if (rest) {
+        de.push({ col: "beta_num", op: "eq", val: rest });
+        if (/^\d+$/.test(rest)) {
+          de.push({ col: "id", op: "eq", val: Number(rest) });
+          de.push({ col: "sheet_row", op: "eq", val: Number(rest) });
+        }
+      }
+    }
+  }
+  const vars = [...new Set(ceds.flatMap((c) => variantesCedulaClave(c)))];
+  if (vars.length) de.push({ col: cols.ced, op: "in", val: vars });
+  if (hayNombre) {
+    de.push({ col: cols.ced, op: "is_null" });
+    de.push({ col: cols.ced, op: "eq", val: "" });
+  }
+  return de.length ? [{ op: "or", de }] : [];
+}
+async function clavesDeFicha(db: Db, key: string): Promise<{ canon: string; claves: string[] }> {
+  try { await cargarAlias(db); } catch { /* sin alias */ }
+  const canon = canonDeClave(key);
+  return { canon, claves: [...new Set([canon, key, ...clavesDe(canon)])] };
+}
+async function filasPorIdentidad(db: Db, table: string, filtros: Filtro[], fallback: () => Promise<Row[]>): Promise<Row[]> {
+  if (!filtros.length) return fallback();
+  try { return (await consultar(db, table, { filtros })).rows; }
+  catch { return fallback(); }
+}
+/** Tickets completos de una clienta (por su clave), filtrados en PostgREST. */
 export async function ticketsDeClave(db: Db, key: string): Promise<Row[]> {
-  try {
-    const idx = (await consultar(db, "tickets", { cols: ["id", "sheet_row", "beta_num", "nombre", "apellido", "id_3"] })).rows.filter((r) => claveCliente(r) === key);
-    if (!idx.length) return [];
-    if (idx.some((r) => r.id == null)) throw new Error("sin id");
-    const out: Row[] = [];
-    for (let i = 0; i < idx.length; i += 150) out.push(...(await consultar(db, "tickets", { filtros: [{ col: "id", op: "in", val: idx.slice(i, i + 150).map((r) => n(r.id)) }] })).rows);
-    return out;
-  } catch { return (await db.all("tickets")).filter((r) => claveCliente(r) === key); }
+  const { canon, claves } = await clavesDeFicha(db, key);
+  const filtros = filtrosIdentidad(claves, { ced: "id_3", nom: ["nombre"], ape: "apellido" });
+  const rows = await filasPorIdentidad(db, "tickets", filtros, async () => db.all("tickets"));
+  return rows.filter((r) => claveCliente(r) === canon || claveCliente(r) === key);
 }
 /** Registros (QR) completos de una clienta por su clave. */
 export async function registrosDeClave(db: Db, key: string): Promise<Row[]> {
-  try {
-    const idx = (await consultar(db, "clientas_registro", { cols: ["id", "sheet_row", "cedula", "nombre", "apellido"] })).rows.filter((r) => claveRegistro(r) === key);
-    if (!idx.length) return [];
-    if (idx.some((r) => r.id == null)) throw new Error("sin id");
-    return (await consultar(db, "clientas_registro", { filtros: [{ col: "id", op: "in", val: idx.slice(0, 150).map((r) => n(r.id)) }] })).rows;
-  } catch { return (await db.all("clientas_registro").catch(() => [] as Row[])).filter((r) => claveRegistro(r) === key); }
+  const { canon, claves } = await clavesDeFicha(db, key);
+  const filtros = filtrosIdentidad(claves, { ced: "cedula", nom: ["nombre"], ape: "apellido" });
+  const rows = await filasPorIdentidad(db, "clientas_registro", filtros, async () => db.all("clientas_registro").catch(() => [] as Row[]));
+  return rows.filter((r) => claveRegistro(r) === canon || claveRegistro(r) === key);
 }
 const REG_LIGERO = ["id", "sheet_row", "cedula", "nombre", "apellido", "borrado_at", "sector_donde_vive", "telefono"];
 export async function registrosLigeros(db: Db): Promise<Row[]> {
@@ -1000,14 +1057,27 @@ export async function paquetesDe(db: Db, ced: string, nom: string): Promise<Row[
   // Ajustes beta del paquete (sesiones, clienta, producto, baja): beta_paquete_ajustes.
   const AJ = new Map(((await db.all("beta_paquete_ajustes").catch(() => [] as Row[])) as Row[]).map((a) => [String(a.paquete_id), a]));
   try {
-    // Índice liviano → solo se bajan completos los paquetes de esta clienta.
-    const idx = (await consultar(db, "paquetes", { cols: ["id", "cedula", "nombres", "apellidos", "borrado_at"] })).rows.filter((r0) => {
+    const claves: string[] = [];
+    if (ced) claves.push("c:" + (normCedula(ced) || ced));
+    if (nom) claves.push("n:" + nom);
+    const filtros = filtrosIdentidad(claves, { ced: "cedula", nom: ["nombres"], ape: "apellidos" });
+    const idsAj = [...AJ.values()].filter((a) => {
+      const d = a.datos && typeof a.datos === "object" ? a.datos as Row : {};
+      const pc = normCedula(d.cedula), pn = normNombre((s(d.nombres) + " " + s(d.apellidos)).trim());
+      return (ced && pc && (pc === ced || cedulasCompatibles(d.cedula, ced))) || (nom && pn === nom);
+    }).map((a) => a.paquete_id as string | number).filter((id) => id != null);
+    const cand = filtros.length
+      ? (await consultar(db, "paquetes", { filtros })).rows
+      : await db.all("paquetes");
+    if (idsAj.length) {
+      const extra = (await consultar(db, "paquetes", { filtros: [{ col: "id", op: "in", val: idsAj }] })).rows;
+      for (const r of extra) if (!cand.some((x) => String(x.id) === String(r.id))) cand.push(r);
+    }
+    rows = cand.filter((r0) => {
       const r = aplicarAjuste(r0, AJ.get(String(r0.id)) || null);
       const pc = normCedula(r.cedula), pn = normNombre((s(r.nombres) + " " + s(r.apellidos)).trim());
       return (ced && (pc === ced || cedulasCompatibles(r.cedula, ced))) || (nom && pn === nom && (!ced || !pc));
     });
-    if (idx.some((r) => r.id == null)) throw new Error("sin id");
-    for (let i = 0; i < idx.length; i += 150) rows.push(...(await consultar(db, "paquetes", { filtros: [{ col: "id", op: "in", val: idx.slice(i, i + 150).map((r) => r.id as string | number) }] })).rows);
   } catch {
     try { rows = await db.all("paquetes"); } catch { return []; }
   }
@@ -1248,10 +1318,19 @@ export async function borradorConsig(db: Db, now: Date, p: Row): Promise<Row> {
   // Periodo elegido (Consignación en Compras, TK26): año + mes + quincena; si no, la quincena actual de siempre.
   const q = n(p.anio) && n(p.mes) ? quincenaDe(n(p.anio), n(p.mes), 1, (n(p.quincena) === 2 ? 2 : 1)) : quincenaActual(now, n(p.quincena) || undefined);
   const buffer = bufferDe(p.buffer);
-  const prods = await db.all("erp_productos");
+  const [prods, precios, descuentos, stock, aliasesRows, bods, tickets0, lineasBeta0, movs0, consumos0] = await Promise.all([
+    db.all("erp_productos"),
+    cargarPreciosConsig(db, familia),
+    cargarDescuentosConsig(db, familia),
+    db.all("erp_stock"),
+    db.all("beta_sku_alias").catch(() => [] as Row[]),
+    db.all("erp_bodegas").catch(() => [] as Row[]),
+    db.all("tickets").catch(() => [] as Row[]),
+    db.all("beta_ticket_lineas").catch(() => [] as Row[]),
+    db.all("erp_movimientos").catch(() => [] as Row[]),
+    db.all("erp_consignacion_consumo").catch(() => [] as Row[]),
+  ]);
   const porSkuProd = new Map(prods.map((r) => [skuCode(s(r.sku)), r]));
-  const precios = await cargarPreciosConsig(db, familia);
-  const descuentos: DescConsig[] = await cargarDescuentosConsig(db, familia);
   const descAplicado = descuentoVigente(descuentos, q.ini, q.fin);
   const precioDeSku = (sku: string, res: PrecioConsig) => {
     const liq = precioLiquidacionConsig(n(res.precio), descuentos, sku, q.ini, q.fin);
@@ -1260,13 +1339,11 @@ export async function borradorConsig(db: Db, now: Date, p: Row): Promise<Row> {
       precioFuente: res.fuente, ocNumero: res.oc_numero || "",
     };
   };
-  const stock = await db.all("erp_stock");
   const ventaId = "11111111-1111-4111-8111-111111111111";
   // TK27: lo que está en la bodega CONSIGNACION también es stock en consignación (Venta + Consignación).
   const consigId = "66666666-6666-4666-8666-666666666666";
   const items: Row[] = [];
-  const aliases = mapaAliases(await (async () => { try { return await db.all("beta_sku_alias"); } catch { return []; } })());
-  const bods = await (async () => { try { return await db.all("erp_bodegas"); } catch { return []; } })();
+  const aliases = mapaAliases(aliasesRows);
   const bodDe = new Map(bods.map((b) => [String(b.id), b]));
   const canonDe = (code: string) => resolverSku(code, aliases, prods);
   const skuPagoDe = (pid: string, fallback: string) => {
@@ -1282,15 +1359,13 @@ export async function borradorConsig(db: Db, now: Date, p: Row): Promise<Row> {
   // Si el kardex trae otro SKU que el del ticket (columnas corridas, antes de DEV-88), no crea una venta nueva:
   // mandan las unidades del ticket. Y el kardex de ese ticket no suma más unidades que las del ticket.
   const conMov = new Set<string>();
-  let tickets: Row[] = [];
-  try { tickets = await db.all("tickets"); } catch { tickets = []; }
+  const tickets: Row[] = tickets0;
   const porRef = new Map<string, Row>();
   for (const t of tickets) {
     if (t.borrado_at) continue;
     for (const r of refsTicketConsig(t)) if (!porRef.has(r)) porRef.set(r, t);
   }
-  let lineasBeta: Row[] = [];
-  try { lineasBeta = await db.all("beta_ticket_lineas"); } catch { lineasBeta = []; }
+  const lineasBeta: Row[] = lineasBeta0;
   const lineasPago = new Map<string, { sku: string; qty: number }[]>();
   const skusDeTicket = (t: Row): { sku: string; qty: number }[] => {
     const id = s(t.id) || refsTicketConsig(t).join(",");
@@ -1315,7 +1390,7 @@ export async function borradorConsig(db: Db, now: Date, p: Row): Promise<Row> {
     type Acum = { sku: string; qty: number; tope: number | null };
     const porTk = new Map<string, Acum>();
     const sueltos = new Map<string, number>();
-    for (const m of await db.all("erp_movimientos")) {
+    for (const m of movs0) {
       const tipo = s(m.tipo);
       const esVenta = tipo === "venta" || tipo === "anulacion";
       const tk = esVenta ? ticketDeMovConsig(m, porRef) : null;
@@ -1423,8 +1498,7 @@ export async function borradorConsig(db: Db, now: Date, p: Row): Promise<Row> {
     }
   }
   const consumido = new Map<string, number>();
-  let consumos: Row[] = [];
-  try { consumos = await db.all("erp_consignacion_consumo"); } catch { consumos = []; }
+  const consumos: Row[] = consumos0;
   for (const c of consumos) {
     if (s(c.familia) !== familia) continue;
     if (s(c.quincena_ini).slice(0, 10) !== q.ini || s(c.quincena_fin).slice(0, 10) !== q.fin) continue;

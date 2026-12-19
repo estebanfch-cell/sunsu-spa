@@ -14,6 +14,7 @@ import { claveRegistro } from "./ventas.ts";
 import { autorizaDe, autorizaFotosCorregidas } from "./consent_override.ts";
 import { leerSerie } from "./series.ts";
 import { claveDe } from "./ticket_beta.ts";
+import { consultar } from "./query.ts";
 import { aplicarPlantilla, aislarLinkRegistro, conSaltoTrasRegistro, digitosWa, mezclarPlantillas, plantillasDefault, respuestaWa, telefonoDeFuentes } from "./wa_lib.ts";
 // 04/12 (CPU): un solo formateador por proceso, no uno por cita.
 let _fmtDia: Intl.DateTimeFormat | null = null, _fmtHora: Intl.DateTimeFormat | null = null;
@@ -91,6 +92,39 @@ function visitasPrevias(tks: Row[], nombre: string, apellido: string, antesDe: s
     return normNombre(s(t.nombre)).split(" ")[0] === pn && normNombre(s(t.apellido)).split(" ")[0] === ap;
   });
 }
+type IdxVisitas = { porCed: Map<string, string[]>; porNom: Map<string, string[]>; porNomSinCed: Map<string, string[]> };
+function indiceVisitas(tks: Row[]): IdxVisitas {
+  const porCed = new Map<string, string[]>(), porNom = new Map<string, string[]>(), porNomSinCed = new Map<string, string[]>();
+  const push = (m: Map<string, string[]>, k: string, f: string) => { const L = m.get(k) || []; L.push(f); m.set(k, L); };
+  for (const t of tks) {
+    if (t.borrado_at) continue;
+    const f = ymdUtc(t.timestamp);
+    if (!f) continue;
+    const cedT = normCedula(t.id_3);
+    const kNom = (normNombre(s(t.nombre)).split(" ")[0] || "") + "|" + (normNombre(s(t.apellido)).split(" ")[0] || "");
+    if (cedT) push(porCed, cedT, f);
+    push(porNom, kNom, f);
+    if (!cedT) push(porNomSinCed, kNom, f);
+  }
+  return { porCed, porNom, porNomSinCed };
+}
+function visitasPreviasIdx(idx: IdxVisitas, nombre: string, apellido: string, antesDe: string, ced?: string): boolean {
+  const antes = (fs: string[] | undefined) => !!fs && fs.some((f) => f < antesDe);
+  const kNom = (normNombre(nombre).split(" ")[0] || "") + "|" + (normNombre(apellido).split(" ")[0] || "");
+  if (ced) return antes(idx.porCed.get(ced)) || antes(idx.porNomSinCed.get(kNom));
+  return antes(idx.porNom.get(kNom));
+}
+const TK_AGENDA = ["id", "sheet_row", "beta_num", "so_num", "timestamp", "nombre", "apellido", "id_3", "borrado_at"];
+const REG_AGENDA = ["id", "sheet_row", "cedula", "nombre", "apellido", "telefono", "timestamp", "borrado_at"];
+let ultimoRellenoAgenda = 0;
+async function ticketsAgenda(ctx: Ctx): Promise<Row[]> {
+  try { return (await consultar(ctx.db, "tickets", { cols: TK_AGENDA })).rows; }
+  catch { return todas(ctx, "tickets"); }
+}
+async function regsAgenda(ctx: Ctx): Promise<Row[]> {
+  try { return (await consultar(ctx.db, "clientas_registro", { cols: REG_AGENDA })).rows; }
+  catch { return todas(ctx, "clientas_registro"); }
+}
 function etiquetaCerrada(et: string): boolean {
   return /CONFIRMADA|COMPLETADO|INGRESADO|NO LLEGO/.test(et.toUpperCase());
 }
@@ -159,27 +193,38 @@ extend("ag_citas", "any", async (p, ctx, ses) => {
   if (addD(desde, 62) < hasta) return { error: "Máximo 2 meses por consulta" };
   let cal = s(p.calendarID);
   if (c.niv !== "todos") { if (!c.mios.length) return { ok: true, citas: [], porDia: {}, aviso: "No tienes un calendario de Acuity asignado. Pide a un admin que lo enlace en Agenda → Calendarios." }; if (cal && !c.mios.includes(Number(cal))) cal = ""; }
-  const L = await citasRango(ctx, desde, hasta, { calendarID: cal || undefined });
+  const citasP = citasRango(ctx, desde, hasta, { calendarID: cal || undefined });
+  const datosP = Promise.all([
+    todas(ctx, "beta_citas_ticket"),
+    ticketsAgenda(ctx),
+    enviadosCita(ctx),
+    regsAgenda(ctx),
+  ]);
+  const L = await citasP;
   if (!Array.isArray(L)) return { error: L.error };
   try {
-    if (!esVisor(ses.rol)) {
+    if (!esVisor(ses.rol) && Date.now() - ultimoRellenoAgenda > 5 * 60_000) {
+      ultimoRellenoAgenda = Date.now();
       const extras = L.map((a) => contactoDeAcuity(a as Row)).filter((x): x is NonNullable<typeof x> => !!x);
       if (extras.length) await rellenarContactosDeFuentes(ctx, actorOf(ses), extras);
     }
   } catch { /* el listado de citas no depende del relleno */ }
   const vis = L.filter((a) => c.niv === "todos" || c.mios.includes(Number(a.calendarID)));
-  const links = await todas(ctx, "beta_citas_ticket");
-  const tksAll = (await todas(ctx, "tickets")).filter((t) => !t.borrado_at);
+  const [links, tksRaw, waOk, regsRaw] = await datosP;
+  const tksAll = tksRaw.filter((t) => !t.borrado_at);
   const tks = tksAll.filter((t) => ymdUtc(t.timestamp) >= desde && ymdUtc(t.timestamp) <= hasta);
-  const waOk = await enviadosCita(ctx);
-  const regs = (await todas(ctx, "clientas_registro")).filter((x) => !x.borrado_at);
+  const tksPorDia = new Map<string, Row[]>();
+  for (const t of tks) { const d = ymdUtc(t.timestamp); const arr = tksPorDia.get(d) || []; arr.push(t); tksPorDia.set(d, arr); }
+  const linksPorApt = new Map(links.map((x) => [s(x.appointment_id), x]));
+  const regs = regsRaw.filter((x) => !x.borrado_at);
+  const idxVis = indiceVisitas(tksAll);
   const citas = vis.map((a) => {
-    const f = fechaCita(a), ln = links.find((x) => s(x.appointment_id) === s(a.id));
-    const tk = ln ? null : tks.find((t) => ymdUtc(t.timestamp) === f && citaDeNombre([a], s(t.nombre), s(t.apellido)));
+    const f = fechaCita(a), ln = linksPorApt.get(s(a.id));
+    const tk = ln ? null : (tksPorDia.get(f) || []).find((t) => citaDeNombre([a], s(t.nombre), s(t.apellido)));
     const et = etiquetaDe(a).toUpperCase();
     const ficha = fichaDeCita(regs, s(a.firstName), s(a.lastName), a.phone);
     const ced = ficha ? normCedula(ficha.cedula) : "";
-    const nueva = !visitasPrevias(tksAll, s(a.firstName), s(a.lastName), f || desde, ced);
+    const nueva = !visitasPreviasIdx(idxVis, s(a.firstName), s(a.lastName), f || desde, ced);
     return sinTelefono(vistaCita(a, {
       ticket: ln ? s(ln.ticket_clave) : tk ? claveDe(tk, leerSerie(tk, "so_num")) : "",
       atendida: !!ln || !!tk || et === "COMPLETADO" || et.includes("INGRESADO"),
@@ -242,7 +287,7 @@ extend("ag_cita", "any", async (p, ctx, ses) => {
   if ("error" in r) return { error: r.error };
   const a = r.data as Row;
   if (!puedeCal(c, a.calendarID)) return { error: "Esa cita no es de tu calendario" };
-  const regs = (await todas(ctx, "clientas_registro")).filter((x) => !x.borrado_at);
+  const regs = (await regsAgenda(ctx)).filter((x) => !x.borrado_at);
   const f = fichaDeCita(regs, s(a.firstName), s(a.lastName), a.phone);
   const ln = (await todas(ctx, "beta_citas_ticket")).find((x) => s(x.appointment_id) === s(a.id));
   const forms = (Array.isArray(a.forms) ? a.forms as Row[] : []).flatMap((fm) => (Array.isArray(fm.values) ? fm.values as Row[] : []).filter((v) => s(v.value)).map((v) => ({ campo: s(v.name), valor: s(v.value) })));
@@ -352,10 +397,10 @@ extend("ag_wa", "any", async (p, ctx, ses) => {
   // TK181: «Reconfirmar» vuelve a mandar el mismo mensaje a una cita ya CONFIRMADA (no a completadas/no llegó).
   const reconf = p.reconfirmar === true && et === "CONFIRMADA";
   if (etiquetaCerrada(et) && !reconf) return { error: "Esta cita ya está " + et.toLowerCase() };
-  const regs = (await todas(ctx, "clientas_registro")).filter((x) => !x.borrado_at);
+  const regs = (await regsAgenda(ctx)).filter((x) => !x.borrado_at);
   const ficha = fichaDeCita(regs, s(a.firstName), s(a.lastName), a.phone);
   const ced = ficha ? normCedula(ficha.cedula) : "";
-  const tksAll = (await todas(ctx, "tickets")).filter((t) => !t.borrado_at);
+  const tksAll = (await ticketsAgenda(ctx)).filter((t) => !t.borrado_at);
   const nueva = !visitasPrevias(tksAll, s(a.firstName), s(a.lastName), fechaCita(a) || hoyEc(ctx), ced);
   const tel = digitosWa(a.phone) || telefonoDeFuentes([a, ficha]);
   const plantillas = await plantillasWa(ctx);
