@@ -1597,7 +1597,18 @@ export async function handle(action: string, p: R, ctx: Ctx): Promise<unknown> {
   }
   try {
     const out = await dispatch(action, clampPersonal(action, p, ses0, matriz), { ...ctx, db, ses: ses0 });
-    const red = redactar(action, out, ses0, matriz);
+    // bootstrap: cada sub-lectura ya pasó por handle() / redactar(subAcción). Se vuelve a redactar `d` con
+    // el nombre de ESA acción (cl_list, tk_historial, pq_lista…) y el contenedor no se trata como lista de tickets.
+    let payload = out;
+    if (action === "bootstrap" && out && typeof out === "object" && Array.isArray((out as R).r)) {
+      const boot = { ...(out as R) };
+      boot.r = ((out as R).r as R[]).map((x) => {
+        if (!x || typeof x !== "object" || x.d == null || !x.a) return x;
+        return { ...x, d: redactar(String(x.a), x.d, ses0, matriz) };
+      });
+      payload = boot;
+    }
+    const red = redactar(action, payload, ses0, matriz);
     return ses0 ? redactarFlags(red, ses0.rol, ovUsuario) : red;
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

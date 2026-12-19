@@ -12,8 +12,11 @@ extend("ping", "any", async (_p: Row, ctx: Ctx) => {
 
 /* DEV-100 (Emilia 12/12/2026, «todo tiene que estar ya»): al abrir la app, UNA sola llamada trae todo lo que la app precarga.
    Cada lectura corre por handle() con el MISMO token, exactamente como si se pidiera sola: mismos permisos por rol y por
-   usuario, staff solo lo suyo, sin sumas de dinero ni comisiones para staff. Solo lecturas de esta lista (nada que guarde),
-   nunca en «Ver como». Todas comparten la memoria del pedido, así sesión y tablas comunes se leen una sola vez. */
+   usuario, staff solo lo suyo, sin sumas de dinero ni comisiones para staff. Cada sub-respuesta ya sale redactada con el
+   nombre de SU acción (cl_list no se recorta por tickets=propio). El handle() exterior vuelve a redactar el contenedor
+   «bootstrap»: permisos.ts filtra cada `d` con su sub-acción, nunca como si fuera una lista de tickets.
+   Solo lecturas de esta lista (nada que guarde), nunca en «Ver como». Todas comparten la memoria del pedido, así sesión
+   y tablas comunes se leen una sola vez. */
 export const BOOTSTRAP_LECTURAS = new Set([
   "tk_historial", "tk_ediciones_pendientes", "tk_preasociadas", "migo_borradores_lista", "mb_facturas_borrador", "getSolicitudes", "notif_mias",
   "staff_home", "cl_list", "mcprod_list", "prod_list", "rcp_lista", "cmpb_lista", "cns_meta", "gcb_lista", "pq_lista", "cj_resumen", "pg_lista",

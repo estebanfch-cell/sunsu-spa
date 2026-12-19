@@ -415,26 +415,55 @@ export function redactar(action: string, data: unknown, ses: SesLite | null, mat
   return out;
 }
 
+/** Acciones de clientas: el personal ve a todas (clientes=todos), sin recortar por la última cosmetóloga. */
+function accClientes(action: string): boolean {
+  return action.startsWith("cl_") || action.startsWith("clientes_") || action === "cliente_detalle" || action === "buscarCliente";
+}
+
+/** Lista de clientas (cl_list / clientes_resumen): trae visitas + key. Un ticket trae so_num / facial / tkRow. */
+function esListaClientas(arr: unknown[]): boolean {
+  if (!arr.length) return false;
+  return arr.every((x) => {
+    if (!x || typeof x !== "object") return false;
+    const o = x as Row;
+    return "visitas" in o && "key" in o && ("cosmetologa" in o || "cosm" in o) && !("so_num" in o) && !("tkRow" in o) && !("facial" in o);
+  });
+}
+
 function filtrar(v: unknown, ses: SesLite, f: { ticketsPropio: boolean; rolPropio: boolean; comPropio: boolean; action: string }): unknown {
   if (Array.isArray(v)) {
     let arr = v.map((x) => filtrar(x, ses, f));
     // Las sesiones de un paquete (pq_*) no son tickets: se ven todas para saber cuántas quedan (TK55).
     // cl_* / clientes_*: el personal ve a todas las clientas y todo el historial (sin teléfono/correo/sector).
-    const accClientes = f.action.startsWith("cl_") || f.action.startsWith("clientes_") || f.action === "cliente_detalle" || f.action === "buscarCliente";
-    if (f.ticketsPropio && !f.action.startsWith("pq_") && !accClientes && arr.length && arr.every((x) => x && typeof x === "object" && ("cosmetologa" in (x as Row) || "cosm" in (x as Row)))) {
+    // El arreglo `clientes` lleva la última cosmetóloga de cada ficha: tickets=propio no lo recorta.
+    if (f.ticketsPropio && !f.action.startsWith("pq_") && !accClientes(f.action) && arr.length && !esListaClientas(arr) && arr.every((x) => x && typeof x === "object" && ("cosmetologa" in (x as Row) || "cosm" in (x as Row)))) {
       arr = arr.filter((x) => esPropio((x as Row).cosmetologa ?? (x as Row).cosm, ses));
     }
     return arr;
   }
   if (!v || typeof v !== "object") return v;
+  const row = v as Row;
+  // bootstrap envuelve lecturas ya redactadas: cada `d` se filtra con el nombre de SU sub-acción, no con "bootstrap".
+  if (f.action === "bootstrap" && typeof row.a === "string" && row.a && "d" in row) {
+    const o: Row = {};
+    for (const [k, val] of Object.entries(row)) {
+      o[k] = k === "d" ? filtrar(val, ses, { ...f, action: row.a }) : filtrar(val, ses, f);
+    }
+    return o;
+  }
   const o: Row = {};
-  for (const [k, val] of Object.entries(v as Row)) {
+  for (const [k, val] of Object.entries(row)) {
     if ((k === "empleadas" || k === "cosmetologas") && Array.isArray(val) && (f.rolPropio || f.comPropio)) {
       o[k] = val.filter((x) => x && typeof x === "object" && esPropio((x as Row).nombre ?? (x as Row).name ?? (x as Row).empleada, ses));
       continue;
     }
     if (k === "tickets" && Array.isArray(val) && f.ticketsPropio) {
       o[k] = val.filter((x) => x && typeof x === "object" && esPropio((x as Row).cosm ?? (x as Row).cosmetologa, ses));
+      continue;
+    }
+    // Nunca recortar la lista de clientas por tickets=propio (también si el contenedor se llama bootstrap).
+    if (k === "clientes" && Array.isArray(val)) {
+      o[k] = val.map((x) => filtrar(x, ses, { ...f, ticketsPropio: false }));
       continue;
     }
     o[k] = filtrar(val, ses, f);

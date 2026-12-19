@@ -17,6 +17,14 @@
   /* Lecturas que el servidor acepta dentro de «bootstrap» (misma lista que BOOTSTRAP_LECTURAS en tk109_api.ts). */
   var BOOT = /^(tk_historial|tk_ediciones_pendientes|tk_preasociadas|migo_borradores_lista|mb_facturas_borrador|getSolicitudes|notif_mias|staff_home|cl_list|mcprod_list|prod_list|rcp_lista|cmpb_lista|cns_meta|gcb_lista|pq_lista|cj_resumen|pg_lista|getDashboard|aprobaciones_pendientes|voucher_alertas|cf_list|getProveedoresTabla|lugares_list|ag_meta|ag_citas|tk_catalogo|getInventario|getCatalogo|whoami|asis_calendario|personal_personas)$/;
   var RX_SIN_REDIBUJO = /notif|aviso|solicitudes|reloj|ping|pendientes|alertas|voucher/i;
+  /* 19/12/2026: bootstrap recortaba cl_list a las clientas de la última cosmetóloga. Al actualizar la PWA se tira esa copia. */
+  var DATOS_GEN = "cllist-todas-20261219";
+  function genDatos() {
+    try { return window.localStorage ? String(localStorage.getItem("sunsu.datos.gen") || "") : DATOS_GEN; } catch (e) { return DATOS_GEN; }
+  }
+  function marcarGenDatos() {
+    try { if (window.localStorage) localStorage.setItem("sunsu.datos.gen", DATOS_GEN); } catch (e) {}
+  }
   function cuenta() { try { return typeof window.sunsuCuentaCache === "function" ? String(window.sunsuCuentaCache() || "") : ""; } catch (e) { return ""; } }
   function clon(d) {
     if (d == null || typeof d !== "object") return d;
@@ -68,13 +76,20 @@
     if (!cu) return Promise.resolve();
     if (cuentaHid === cu && hidP) return hidP;
     cuentaHid = cu; mem.clear(); usadas.clear(); rutaKeys.clear();
+    var tirarCl = genDatos() !== DATOS_GEN;
     var p = tx("readonly", function (s) { var r = rango(cu + "|"); return r && s.getAll ? s.getAll(r) : null; }).then(function (rows) {
       if (cuentaHid !== cu) return;
       (rows || []).forEach(function (x) {
         if (!x || !x.k) return;
         if (x.k === cu + "|__usadas") { (x.l || []).forEach(function (u) { usadas.set(u.k, u); }); return; }
+        if (tirarCl && x.k.indexOf(cu + "|cl_list|") === 0) return;
         if (!mem.has(x.k)) mem.set(x.k, { t: x.t || 0, d: x.d, j: "" });
       });
+      if (cuentaHid !== cu) return;
+      if (tirarCl) {
+        olvidar("cl_list");
+        marcarGenDatos();
+      }
     });
     hidP = Promise.race([p, new Promise(function (r) { setTimeout(r, 1500); })]);
     return hidP;
