@@ -251,7 +251,8 @@ describe("consignación y agenda: lecturas en paralelo y columnas livianas", () 
     assert.match(src, /TK_AGENDA/);
     const contacto = file("supabase/functions/api/clientes_contacto_api.ts");
     const fill = contacto.slice(contacto.indexOf("export async function rellenarContactosDeFuentes"));
-    assert.match(fill, /cols: \["key", "cedula"/);
+    assert.match(fill, /COLS_BETA_CONTACTO/);
     assert.doesNotMatch(fill.slice(0, 800), /fuentesContacto/);
+    assert.doesNotMatch(contacto, /cols: \[[^\]]*["']email["']/);
   });
 });

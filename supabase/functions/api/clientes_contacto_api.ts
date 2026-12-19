@@ -29,12 +29,29 @@ function nombreDe(r: Row): string {
   return s(r.nombre) || [s(r.nombres), s(r.apellido)].filter(Boolean).join(" ") || s((r.datos as Row | undefined)?.nombre) || "";
 }
 
+/** Columnas reales de beta_clientes (0049 + código). El email vive en datos, no hay columna email. */
+const COLS_BETA_CONTACTO = ["key", "cedula", "nombre", "telefono", "datos", "borrado"];
+/** Columnas reales de clientas_registro (0001 + 0023). El correo, si está, vive en orig. */
+const COLS_REG_CONTACTO = ["cedula", "nombre", "apellido", "telefono", "orig", "borrado_at"];
+
+function jsonDe(v: unknown): Row {
+  return (v && typeof v === "object" ? v as Row : {}) as Row;
+}
+
+/** Email de la ficha o del registro: datos.email / orig.email|correo. Nunca pide columna email. */
+function emailDeFila(r: Row, datos?: Row): string {
+  const d = datos || jsonDe(r.datos);
+  const o = jsonDe(r.orig);
+  return s(d.email) || s(d.correo) || s(r.correo) || s(o.email) || s(o.correo)
+    || s(o.Email) || s(o.EMAIL) || s(o.CORREO) || s(r.email);
+}
+
 function destinosDeTablas(clientes: Row[], registro: Row[]): ClienteDestino[] {
   const ya = new Set<string>();
   const out: ClienteDestino[] = [];
   for (const r of clientes) {
     if (r.borrado === true) continue;
-    const d = (r.datos && typeof r.datos === "object" ? r.datos as Row : {}) as Row;
+    const d = jsonDe(r.datos);
     const key = s(r.key);
     if (!key || ya.has(key)) continue;
     ya.add(key);
@@ -43,7 +60,7 @@ function destinosDeTablas(clientes: Row[], registro: Row[]): ClienteDestino[] {
       cedula: s(r.cedula) || s(d.cedula) || (key.startsWith("c:") ? key.slice(2) : ""),
       nombre: nombreDe({ ...d, ...r }),
       telefono: s(d.telefono) || s(r.telefono),
-      email: s(d.email) || s(r.email),
+      email: emailDeFila(r, d),
     });
   }
   for (const r of registro) {
@@ -56,7 +73,7 @@ function destinosDeTablas(clientes: Row[], registro: Row[]): ClienteDestino[] {
       cedula: s(r.cedula),
       nombre: [s(r.nombre), s(r.apellido)].filter(Boolean).join(" "),
       telefono: s(r.telefono),
-      email: s(r.email),
+      email: emailDeFila(r),
     });
   }
   return out;
@@ -154,8 +171,8 @@ export async function rellenarContactosDeFuentes(ctx: Ctx, actor: string, extras
   if (!extras.length) return null;
   try {
     const [cli, regs] = await Promise.all([
-      consultar(ctx.db, "beta_clientes", { cols: ["key", "cedula", "nombre", "telefono", "email", "datos", "borrado"] }).then((x) => x.rows).catch(() => todas(ctx, "beta_clientes")),
-      consultar(ctx.db, "clientas_registro", { cols: ["cedula", "nombre", "apellido", "telefono", "email", "borrado_at"] }).then((x) => x.rows).catch(() => todas(ctx, "clientas_registro")),
+      consultar(ctx.db, "beta_clientes", { cols: COLS_BETA_CONTACTO }).then((x) => x.rows).catch(() => todas(ctx, "beta_clientes")),
+      consultar(ctx.db, "clientas_registro", { cols: COLS_REG_CONTACTO }).then((x) => x.rows).catch(() => todas(ctx, "clientas_registro")),
     ]);
     const destinos = destinosDeTablas(cli, regs);
     // Agenda: solo las citas que ya vienen en memoria. Migo / clientas antiguas se rellenan en el cron, no en cada listado.
