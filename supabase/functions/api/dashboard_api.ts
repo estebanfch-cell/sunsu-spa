@@ -519,10 +519,13 @@ export async function calcularDashboard(db: Db, now: Date, p: Row): Promise<Row>
       c.tickets = n(c.tickets) + 1; c.val = n(c.val) + sinIva;
       topCli.set(h.clientaKey, c);
     }
-    const cn = h.cosm || "Sin asignar";
-    const cc = porCosm.get(cn) || { nombre: cn, tickets: 0, faciales: 0, val: 0 };
-    cc.tickets = n(cc.tickets) + 1; if (h.facial) cc.faciales = n(cc.faciales) + 1 + (h.masFaciales || []).length; cc.val = n(cc.val) + sinIva;
-    porCosm.set(cn, cc);
+    // Facturas históricas de Migo no tienen cosmetóloga: no entran a Venta por cosmetóloga.
+    if (h.fuente !== "migo" && normNombre(h.cosm) !== "migo") {
+      const cn = h.cosm || "Sin asignar";
+      const cc = porCosm.get(cn) || { nombre: cn, tickets: 0, faciales: 0, val: 0 };
+      cc.tickets = n(cc.tickets) + 1; if (h.facial) cc.faciales = n(cc.faciales) + 1 + (h.masFaciales || []).length; cc.val = n(cc.val) + sinIva;
+      porCosm.set(cn, cc);
+    }
   }
 
   // Historia: por día (Hoy = últimos 30 días; rango largo o Año = por mes).
