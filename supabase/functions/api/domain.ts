@@ -820,15 +820,15 @@ export const TRAMOS_PAQUETE: TramoPaquete[] = [
   { desde: 21, hasta: 30, modo: "pct", valor: 0.11 },
   { desde: 31, hasta: 100000, modo: "pct", valor: 0.14 },
 ];
-/** Emilia t970u: a partir del ciclo 26-nov-2026 → 25-dic-2026 (rol de diciembre) los cortes pasan a 12-15-20, con los mismos %. */
+/** A partir del ciclo 26-nov-2026 → 25-dic-2026 (rol de diciembre) el primer corte vuelve a 10; 11–27 al 8%, 28–47 al 11% y 48+ al 14%. */
 export const CICLO_TRAMOS_121520_DESDE = "2026-11-26";
 export const TRAMOS_PAQUETE_121520: TramoPaquete[] = [
-  { desde: 1, hasta: 12, modo: "pct", valor: 0.05 },
-  { desde: 13, hasta: 27, modo: "pct", valor: 0.08 },
+  { desde: 1, hasta: 10, modo: "pct", valor: 0.05 },
+  { desde: 11, hasta: 27, modo: "pct", valor: 0.08 },
   { desde: 28, hasta: 47, modo: "pct", valor: 0.11 },
   { desde: 48, hasta: 100000, modo: "pct", valor: 0.14 },
 ];
-/** Tramos de fábrica del ciclo: 10-10-10 hasta el que abre el 2026-10-26; 12-15-20 desde el 2026-11-26. */
+/** Tramos de fábrica del ciclo: 10-10-10 hasta el que abre el 2026-10-26; 10 / 11–27 / 28–47 / 48+ desde el 2026-11-26. */
 export function tramosPorCiclo(ciclo: string): TramoPaquete[] {
   const c = s(ciclo).slice(0, 10);
   const base = c >= CICLO_TRAMOS_121520_DESDE ? TRAMOS_PAQUETE_121520 : TRAMOS_PAQUETE;

@@ -38,18 +38,18 @@ describe("DEV-77 · comisión proporcional de la mejora de paquete", () => {
     assert.equal(MEJORA_PROPORCIONAL_DESDE, "2026-12-07");
   });
 
-  it("Diana: Andrea con 10 paquetes (tramo 5%) gana 5% × $78.55 = $3.93 por la mejora y NO sube el conteo", () => {
-    const sin = calc(ventas(10));
-    const con = calc([...ventas(10), MEJORA_DIANA]);
+  it("Diana: Andrea con 9 paquetes (tramo 5%) gana 5% × $78.55 = $3.93 por la mejora y NO sube el conteo", () => {
+    const sin = calc(ventas(9));
+    const con = calc([...ventas(9), MEJORA_DIANA]);
     assert.equal(con.paquetes, sin.paquetes, "la mejora no es un paquete vendido");
     assert.equal(con.nMejoras, 1);
     assert.equal(con.comMejoras, 3.93);
     assert.equal(Math.round((con.comPaquetes - sin.comPaquetes) * 100) / 100, 3.93);
   });
 
-  it("con 12 paquetes ya vendidos la mejora cae en el tramo del siguiente paquete (13 → 8%): $6.28", () => {
-    const con = calc([...ventas(12), MEJORA_DIANA]);
-    assert.equal(con.paquetes, 12);
+  it("con 10 paquetes ya vendidos la mejora cae en el tramo del siguiente paquete (11 → 8%): $6.28", () => {
+    const con = calc([...ventas(10), MEJORA_DIANA]);
+    assert.equal(con.paquetes, 10);
     assert.equal(con.comMejoras, 6.28);
   });
 
@@ -59,35 +59,35 @@ describe("DEV-77 · comisión proporcional de la mejora de paquete", () => {
   });
 
   it("vender el paquete completo SÍ cuenta (la mejora no): la diferencia paga mucho menos que un paquete nuevo", () => {
-    const completo = calc([...ventas(10), tk("2026-12-07", { pack3: "SUNSU-44 x3 Facial Reset 3x1", netoPack: 223.04 })]);
-    const mejora = calc([...ventas(10), MEJORA_DIANA]);
-    assert.equal(completo.paquetes, 11);
+    const completo = calc([...ventas(9), tk("2026-12-07", { pack3: "SUNSU-44 x3 Facial Reset 3x1", netoPack: 223.04 })]);
+    const mejora = calc([...ventas(9), MEJORA_DIANA]);
+    assert.equal(completo.paquetes, 10);
     assert.ok(completo.comPaquetes - mejora.comPaquetes > 7);
   });
 
   it("una mejora anterior al 2026-12-07 sigue pagando $0 (no se toca lo cerrado)", () => {
     const vieja = tk("2026-12-06", { mejoras: [{ neto: 34.88 }] });
-    assert.equal(calc([...ventas(10), vieja]).nMejoras, 0);
-    assert.equal(calc([...ventas(10), vieja]).comMejoras, 0);
+    assert.equal(calc([...ventas(9), vieja]).nMejoras, 0);
+    assert.equal(calc([...ventas(9), vieja]).comMejoras, 0);
   });
 
   it("ticket subido tarde paga el 50% de la mejora y lo que no se pagó queda en «tarde»", () => {
     const tarde = { ...MEJORA_DIANA, factor: 0.5 };
-    const p = calc([...ventas(10), tarde]);
+    const p = calc([...ventas(9), tarde]);
     assert.equal(p.comMejoras, 1.97);
     assert.ok(p.tardePaquetes >= 1.96);
   });
 
   it("una mejora con comisión excluida o de una admin no paga", () => {
-    assert.equal(calc([...ventas(10), { ...MEJORA_DIANA, exclPaquete: true }]).comMejoras, 0);
+    assert.equal(calc([...ventas(9), { ...MEJORA_DIANA, exclPaquete: true }]).comMejoras, 0);
     const admin = calcularCiclo([{ ...MEJORA_DIANA, cosm: "EFCH" }], MARKS, CFG_DEF, CICLO, null, [{ nombre: "EFCH" }], TRAMOS_PAQUETE_121520);
     assert.equal(admin.personas.find((p) => p.cosm === "EFCH")?.comMejoras ?? 0, 0);
   });
 
   it("la posición del tramo sale de los paquetes ya vendidos ese día (misma fuente para Comisiones, hoy y ticket)", () => {
-    const m = mejorasDePersona([...ventas(12), MEJORA_DIANA], "Andrea Robles", CICLO, "2026-12-25");
+    const m = mejorasDePersona([...ventas(10), MEJORA_DIANA], "Andrea Robles", CICLO, "2026-12-25");
     assert.equal(m.length, 1);
-    assert.equal(m[0].pos, 13);
+    assert.equal(m[0].pos, 11);
     assert.equal(comisionMejoraLinea(m[0], MARKS[0], CICLO, TRAMOS_PAQUETE_121520), 6.28);
     assert.equal(paquetesDeTicket(MEJORA_DIANA).length, 0, "la mejora no crea ni cuenta un paquete");
   });

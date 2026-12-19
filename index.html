@@ -6034,7 +6034,7 @@ async function renderConfiguracion() {
       <div class="list" id="cfg-prod">${productos || `<p class="note">Sin productos en el catálogo. Agrega el SKU.</p>`}</div>
       ${ix && ix.edita() ? ix.mas("com_producto") : ""}</div>
     <div class="card" id="cfg-tramos"><div class="card-title">Tramos de paquete</div>
-      <p class="note">Ciclo 26-oct-2026 → 25-nov-2026: 1–10 al 5%, 11–20 al 8%, 21–30 al 11% y 31+ al 14%. Desde el ciclo 26-nov-2026 → 25-dic-2026 (rol de diciembre): 1–12 al 5%, 13–27 al 8%, 28–47 al 11% y 48+ al 14%. El % se aplica al subtotal real sin IVA, después de descuentos o ajustes. x3 y x6 cuentan como 1. Guardar un tramo copia el resto de esa vigencia.</p>
+      <p class="note">Ciclo 26-oct-2026 → 25-nov-2026: 1–10 al 5%, 11–20 al 8%, 21–30 al 11% y 31+ al 14%. Desde el ciclo 26-nov-2026 → 25-dic-2026 (rol de diciembre): 1–10 al 5%, 11–27 al 8%, 28–47 al 11% y 48+ al 14%. El % se aplica al subtotal real sin IVA, después de descuentos o ajustes. x3 y x6 cuentan como 1. Guardar un tramo copia el resto de esa vigencia.</p>
       <div class="list" id="cfg-tramo">${tramos}</div>${ix && ix.edita() ? ix.mas("com_tramo") : ""}</div>
     ${htmlCfgWhatsApp()}</div>`;
 }
@@ -9915,7 +9915,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-18-MIGOPDF"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-19-PAQ10"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
