@@ -2,7 +2,7 @@
 // Admin edita en línea y guarda; los demás arman el cambio y lo piden (Solicitudes). Lector de código de
 // barras (USB/Bluetooth = teclado + Enter) en «Agregar producto».
 (function () {
-  var K = { d: null, cat: null, dirty: false, L: null, desc: null, promo: "", exclC: false, exclN: "" };
+  var K = { d: null, cat: null, dirty: false, L: null, desc: null, promo: "", exclC: false, exclN: "", edResueltas: {}, edicionAviso: null, edicionEnCurso: "" };
   function e(v) { return typeof esc === "function" ? esc(v) : String(v == null ? "" : v); }
   function r2(v) { return Math.round((Number(v) || 0) * 100) / 100; }
   function $m(v) { return "$" + r2(v).toFixed(2); }
@@ -150,6 +150,8 @@
       ".mctk-estados .mctk-pills{display:flex;flex-direction:column;align-items:stretch;gap:6px;position:absolute;right:0;top:calc(100% + 4px);z-index:40;min-width:200px;max-width:min(280px,90vw);padding:8px;border:1px solid var(--cream-d);border-radius:12px;background:var(--white,#fff);box-shadow:0 8px 24px rgba(0,0,0,.12)}.mctk-estados .mctk-pill{text-align:center}",
       ".mctk-det{border:1.5px solid var(--cream-d);border-radius:12px;padding:0;margin-top:12px;background:var(--white,#fff)}.mctk-det>summary{list-style:none;cursor:pointer;padding:10px 12px;font-weight:700;color:var(--navy-d);font-size:.88rem;display:flex;align-items:center;justify-content:space-between}.mctk-det>summary::-webkit-details-marker{display:none}.mctk-det>summary:after{content:'▾';color:var(--gray);font-weight:400}.mctk-det[open]>summary{border-bottom:1px solid var(--cream-d)}.mctk-det .mctk-grid{margin:0;padding:8px 12px 10px}.mctk-det .mctk-f{grid-template-columns:minmax(90px,34%) 1fr;gap:6px}",
       ".mctk-load{margin:0 0 8px;font-size:.76rem;color:var(--gray)}",
+      ".mctk-edicion-aviso{border:2px solid #2e9e4f;background:#f3faf6;color:#1b5e32;font-weight:800;padding:12px 14px;margin:0 0 10px;border-radius:12px;font-size:.95rem;line-height:1.35}",
+      ".mctk-edicion-aviso.mal{border-color:#D92D20;background:#FEF3F2;color:#B42318}",
       ".mctk-lcard>b{display:block}.mctk-ln{padding:9px 26px 9px 12px}",
       ".mctk-foot{flex-direction:column;align-items:stretch}#mctk-tot{flex:0 0 auto!important;margin-left:auto;width:max-content;max-width:100%}.mctk-tot{margin-left:auto;max-width:100%!important;width:max-content;font-size:.8rem!important;color:var(--gray);gap:2px 12px!important}.mctk-tot b{font-weight:600;color:var(--navy-d)}.mctk-tot .big{font-size:1rem!important;color:var(--navy-d)}.mctk-tot .mctk-saldo{color:#C98A00;font-weight:800;font-size:.95rem}.mctk-tot .mctk-hide-m{display:none}",
       "#mctk-addlink{display:inline-flex;margin:8px 0 4px;font-weight:700}}",
@@ -330,9 +332,68 @@
       '<button class="btn ghost small" type="button" id="mctk-print">Imprimir</button><button class="btn ghost small" type="button" id="mctk-excl">Excluir comisión</button>' + (d.admin && window.MCMultas ? '<button class="btn ghost small" type="button" id="mctk-multa">⚠️ Aplicar multa</button>' : "") + (d.puedeCancelar ? '<button class="btn ghost small mctk-cancel" type="button" id="mctk-cancelar">🗑️ Eliminar ticket</button>' : "") + (!d.puedeCancelar && d.puedePedir && !(t && t.cancelado) && !(d.edicion && d.edicion.id) ? '<button class="btn ghost small mctk-cancel" type="button" id="mctk-solcancel">🗑️ Eliminar ticket</button>' : "") + "</div>";
   }
   /* DEV-95: abrir un ticket desde el historial de una clienta manda la clienta (el servidor autoriza la lectura de tickets ajenos). */
-  function tkGet(clave, cliente) {
+  function tkGet(clave, cliente, fresco) {
     var c = cliente || ""; try { c = c || sessionStorage.getItem("mctk.cliente") || ""; } catch (x) {}
-    return api("tk_get", c ? { clave: clave, cliente: c } : { clave: clave });
+    var body = c ? { clave: clave, cliente: c } : { clave: clave };
+    // mc-datos.js: body.fresco / force / sin_cache saltan leerOPedir y piden el dato vivo.
+    if (fresco) body.fresco = true;
+    return api("tk_get", body);
+  }
+  function cuerpoTkGet(clave) {
+    var c = ""; try { c = sessionStorage.getItem("mctk.cliente") || ""; } catch (x) {}
+    return c ? { clave: clave, cliente: c } : { clave: clave };
+  }
+  function idEdicion(ed) { return ed && ed.id != null && ed.id !== "" ? String(ed.id) : ""; }
+  function edicionResuelta(ed) {
+    var id = idEdicion(ed);
+    return !!(id && K.edResueltas && K.edResueltas[id]);
+  }
+  function filtrarEdicionResuelta(d) {
+    if (d && d.edicion && edicionResuelta(d.edicion)) d.edicion = null;
+    return d;
+  }
+  function marcarEdicionResuelta(id) {
+    id = String(id || "");
+    if (!id) return;
+    K.edResueltas = K.edResueltas || {};
+    K.edResueltas[id] = true;
+    if (K.d && K.d.edicion && String(K.d.edicion.id) === id) K.d.edicion = null;
+  }
+  function invalidarCacheTkGet(clave) {
+    var D = window.SunsuDatos; if (!D || !clave) return;
+    try {
+      var bodies = [{ clave: clave }], c = "";
+      try { c = sessionStorage.getItem("mctk.cliente") || ""; } catch (x) {}
+      if (c) bodies.push({ clave: clave, cliente: c });
+      if (D._mem && typeof D._clave === "function" && typeof window.sunsuCuentaCache === "function") {
+        var cu = String(window.sunsuCuentaCache() || "");
+        bodies.forEach(function (b) { try { D._mem.delete(D._clave(cu, "tk_get", b)); } catch (e1) {} });
+      }
+    } catch (e) {}
+  }
+  function tkGetFresco(clave) {
+    invalidarCacheTkGet(clave);
+    return Promise.resolve(tkGet(clave, "", true)).then(function (d) {
+      filtrarEdicionResuelta(d);
+      try {
+        if (d && d.ok && window.SunsuDatos && typeof window.SunsuDatos.poner === "function") {
+          window.SunsuDatos.poner("tk_get", cuerpoTkGet(clave), d);
+        }
+      } catch (eP) {}
+      return d;
+    });
+  }
+  function avisoEdicionHtml() {
+    var a = K.edicionAviso, d = K.d || {};
+    if (!a || !a.texto || (a.clave && d.clave && a.clave !== d.clave)) return "";
+    return '<div class="mccf-card mctk-edicion-aviso' + (a.mal ? " mal" : "") + '" id="mctk-edicion-aviso" role="status">' + e(a.texto) + "</div>";
+  }
+  function textoAvisoEdicion(aprobar, tipo) {
+    if (aprobar) return tipo === "anular" ? "✓ Ticket eliminado (queda Cancelado)" : "✓ Cambios aprobados y aplicados";
+    return "✕ Propuesta rechazada";
+  }
+  function solicitudYaCerrada(r) {
+    return !!(r && r.error && /ya est[aá] cerrada|ya estaba cerrada|already closed/i.test(String(r.error)));
   }
   function volverTk() {
     var vv = ""; try { vv = sessionStorage.getItem("mctk.volver") || ""; sessionStorage.removeItem("mctk.volver"); sessionStorage.removeItem("mctk.cliente"); } catch (x) {}
@@ -421,9 +482,9 @@
     if (window._tkVista && window._tkVista[k] && window._tkVista[k].ok) {
       try { d = JSON.parse(JSON.stringify(window._tkVista[k])); } catch (x) { d = window._tkVista[k]; }
       if (d && !(d.lineas && d.lineas.length)) { var c0 = lineasCacheDe(k); if (c0) d.lineas = c0; }
-      return d;
+      return filtrarEdicionResuelta(d);
     }
-    try { raw = sessionStorage.getItem("sunsu.tk." + k); if (raw) { d = JSON.parse(raw); if (d && d.ok) { if (!(d.lineas && d.lineas.length)) { var c1 = lineasCacheDe(k); if (c1) d.lineas = c1; } return d; } } } catch (x) {}
+    try { raw = sessionStorage.getItem("sunsu.tk." + k); if (raw) { d = JSON.parse(raw); if (d && d.ok) { if (!(d.lineas && d.lineas.length)) { var c1 = lineasCacheDe(k); if (c1) d.lineas = c1; } return filtrarEdicionResuelta(d); } } } catch (x) {}
     if (window._tkPrevHist && window._tkPrevHist[k]) { try { return JSON.parse(JSON.stringify(window._tkPrevHist[k])); } catch (x) { return window._tkPrevHist[k]; } }
     t = filaDeLista(k);
     return t ? sintetizar(t, k) : null;
@@ -468,6 +529,7 @@
   }
   function guardarVista(d) {
     if (!d || !d.ok || !d.clave) return;
+    filtrarEdicionResuelta(d);
     window._tkVista = window._tkVista || {};
     window._tkVista[d.clave] = d;
     if (d.lineas && d.lineas.length) cacheLineasClave(d.clave, d.lineas);
@@ -955,7 +1017,7 @@
   // el ticket real no cambia hasta aprobar y después sigue bloqueado (lockdown) para el personal.
   function edicionHtml() {
     var d = K.d || {}, ed = d.edicion;
-    if (!(ed && ed.id)) return "";
+    if (!(ed && ed.id) || edicionResuelta(ed)) return "";
     var anular = ed.tipo === "anular", legacy = ed.tipo === "legacy" || ed.legacy;
     var titulo = anular ? "🚫 SOLICITUD PARA ELIMINAR TICKET" : legacy ? "Solicitud de edición (anterior)" : "✏️ Propuesta de edición · revisa los cambios";
     var h = '<div class="mccf-card mctk-edicion mctk-sol' + (anular ? " mctk-sol-anular" : "") + '" id="mctk-edicion">';
@@ -964,8 +1026,11 @@
     if (ed.motivo) h += '<div class="mctk-sol-mot"><b>Motivo:</b> ' + e(ed.motivo) + "</div>";
     if (typeof window._tkPintarDiffEdicion === "function") h += window._tkPintarDiffEdicion(ed);
     if (d.admin) {
+      var enCurso = !!K.edicionEnCurso, dis = enCurso ? " disabled" : "";
+      var txtOk = enCurso && K.edicionEnCurso === "aprobar" ? "Aprobando…" : (anular ? "Aprobar y eliminar" : "Aprobar y aplicar");
+      var txtNo = enCurso && K.edicionEnCurso === "rechazar" ? "Rechazando…" : "Rechazar";
       h += '<p class="mctk-sol-lock">🔒 ' + (anular ? "Al aprobar, el ticket se elimina (queda Cancelado: sale de totales y comisiones)." : legacy ? "Esta solicitud no trae los cambios: al aprobar se cierra y tú editas el ticket a mano." : "Al aprobar se aplican exactamente estos cambios y el ticket sigue bloqueado.") + "</p>";
-      h += '<div class="acts"><button type="button" class="btn small" id="mctk-edicion-ok">' + (anular ? "Aprobar y eliminar" : "Aprobar y aplicar") + '</button><button type="button" class="btn ghost small" id="mctk-edicion-no">Rechazar</button></div>';
+      h += '<div class="acts"><button type="button" class="btn small" id="mctk-edicion-ok"' + dis + ">" + txtOk + '</button><button type="button" class="btn ghost small" id="mctk-edicion-no"' + dis + ">" + txtNo + "</button></div>";
     } else {
       h += '<p class="mccf-sub">🔒 Esperando que un admin apruebe. El ticket todavía no cambia.</p>';
     }
@@ -1002,7 +1067,7 @@
     var facPdf = (d.documentos || []).filter(function (x) { return x.tipo === "factura" && x.url; })[0];
     var reag = rg.si ? (rg.cita ? "Sí · " + fechaIso(rg.cita) : "Sí") : "No";
     return '<div id="mctk-root" class="mctk2">' + (d.falta ? '<p class="err">' + e(d.falta) + "</p>" : "") +
-      accionesHtml() + edicionHtml() +
+      accionesHtml() + avisoEdicionHtml() + edicionHtml() +
       (t.cancelado ? '<div class="mctk-canc"><b>🚫 Ticket cancelado</b>' + (t.cancelado.por ? " por " + e(t.cancelado.por) : "") + (t.cancelado.ts ? " · " + e(String(t.cancelado.ts).slice(0, 16).replace("T", " ")) : "") + (t.cancelado.motivo ? "<br>Motivo: " + e(t.cancelado.motivo) : "") + "<br><small>No suma en totales, comisiones ni dashboard. El stock de productos volvió a su bodega.</small></div>" : "") +
       flagsHtml() + faltaHtml() + sugeridasHtml() + voucherThumbsHtml() +
       (d.previaHist ? "" : (d.hidratando && !(K.L && K.L.length) ? '<p class="mctk-load" id="mctk-load"></p>' : "")) +
@@ -1169,6 +1234,7 @@
     });
   }
   function cargarEstado(d) {
+    filtrarEdicionResuelta(d);
     if (d && Array.isArray(d.documentos)) d.documentos = docsUnicos(d.documentos);
     K.d = d; K.dirty = false; K.dirtyL = false; K.datos = {}; K.open = {}; K.costos = null; K._costosPend = null;
     K.L = (d.lineas || []).filter(function (l) { return l && l.tipo !== "diferencia" && String(l.sku || "").toUpperCase() !== "DIF" && !/^Diferencia sin explicar$/i.test(String(l.nombre || "")); }).map(function (l) { return { tipo: l.tipo, sku: l.sku, nombre: l.nombre, cantidad: Number(l.cantidad), precio_unit: Number(l.precio_unit), descuento_tipo: l.descuento_tipo || null, descuento_valor: Number(l.descuento_valor) || 0, excluir_comision: !!l.excluir_comision, estimado: !!l.estimado, canje: !!l.canje, cortesia: !!l.cortesia, consumoInterno: !!l.consumoInterno, paqueteSesion: l.paqueteSesion || "", valorNominal: Number(l.valorNominal) || 0, mejoraPaquete: !!l.mejoraPaquete || /diferencia por mejora/i.test(l.nombre || l.promo || ""), total_linea: Number(l.total_linea) || 0, promo: l.promo || "", comision: l.comision, comisionNota: l.comisionNota || "", pend: !!l.pend }; });
@@ -1877,24 +1943,71 @@
     });
     function resolverEdicion(aprobar, btn) {
       var ed = K.d && K.d.edicion;
-      if (!ed || !ed.id) return;
-      if (btn && btn.disabled) return;
+      if (!ed || !ed.id || edicionResuelta(ed)) return;
+      if (K.edicionEnCurso) return;
+      var okb = main.querySelector("#mctk-edicion-ok");
+      var nob = main.querySelector("#mctk-edicion-no");
+      if ((okb && okb.disabled) || (nob && nob.disabled) || (btn && btn.disabled)) return;
       var comentario = aprobar ? "" : (prompt("Motivo del rechazo (opcional)") || "");
       if (!aprobar && comentario == null) return;
-      var txt = btn ? btn.textContent : "";
-      if (btn) { btn.disabled = true; btn.textContent = aprobar ? "Aprobando…" : "Rechazando…"; }
+      var txtOk = okb ? okb.textContent : "";
+      var txtNo = nob ? nob.textContent : "";
+      var idSol = String(ed.id), tipoEd = ed.tipo, claveTk = K.d.clave;
+      K.edicionEnCurso = aprobar ? "aprobar" : "rechazar";
+      if (okb) { okb.disabled = true; if (aprobar) okb.textContent = "Aprobando…"; }
+      if (nob) { nob.disabled = true; if (!aprobar) nob.textContent = "Rechazando…"; }
+      function host() { return document.getElementById("main") || main; }
+      function restaurarBotones() {
+        K.edicionEnCurso = "";
+        var ok2 = main.querySelector("#mctk-edicion-ok") || (host() && host().querySelector("#mctk-edicion-ok"));
+        var no2 = main.querySelector("#mctk-edicion-no") || (host() && host().querySelector("#mctk-edicion-no"));
+        if (ok2) { ok2.disabled = false; ok2.textContent = txtOk; }
+        if (no2) { no2.disabled = false; no2.textContent = txtNo; }
+      }
+      function pintarCierre(avisoTxt, mal) {
+        marcarEdicionResuelta(idSol);
+        if (K.d) K.d.edicion = null;
+        K.edicionAviso = { clave: claveTk, texto: avisoTxt, mal: !!mal };
+        try { if (K.d) { cargarEstado(K.d); guardarVista(K.d); } } catch (e0) {}
+        try { repintar(host()); } catch (e1) {}
+      }
+      function refrescarCierre(avisoCerrada) {
+        return tkGetFresco(claveTk).then(function (d) {
+          if (d && d.ok) {
+            filtrarEdicionResuelta(d);
+            if (d.edicion && String(d.edicion.id) === idSol) d.edicion = null;
+            if (avisoCerrada && !(d.edicion && d.edicion.id)) {
+              K.edicionAviso = { clave: claveTk, texto: avisoCerrada, mal: false };
+            }
+            cargarEstado(d);
+            guardarVista(d);
+            repintar(host());
+          }
+          K.edicionEnCurso = "";
+        }).catch(function () { K.edicionEnCurso = ""; });
+      }
       Promise.resolve(api("solicitud_resolver", { id: ed.id, aprobar: aprobar, comentario: comentario }))
         .then(function (r) {
-          if (r && r.error) {
-            if (btn) { btn.disabled = false; btn.textContent = txt; }
-            toast2(r.error, true); return;
+          var yaCerrada = solicitudYaCerrada(r);
+          if ((!r || r.error) && !yaCerrada) {
+            restaurarBotones();
+            toast2((r && r.error) || "No se pudo resolver", true); return;
           }
-          toast2(aprobar ? (ed.tipo === "anular" ? "Ticket eliminado (queda Cancelado)" : "✓ Cambios aplicados · ticket bloqueado") : "Solicitud rechazada: el ticket queda igual");
-          if (r && r.ticket) { K.d = r.ticket; if (K.d) K.d.edicion = null; try { cargarEstado(K.d); repintar(main); } catch (e0) {} }
-          return tkGet(K.d.clave).then(function (d) { if (d && d.ok) { cargarEstado(d); repintar(main); } });
+          if (yaCerrada) {
+            pintarCierre("Esta solicitud ya estaba cerrada");
+            return refrescarCierre("Esta solicitud ya estaba cerrada");
+          }
+          if (!(r && r.ok)) {
+            restaurarBotones();
+            toast2("No se pudo resolver", true); return;
+          }
+          toast2(aprobar ? (tipoEd === "anular" ? "Ticket eliminado (queda Cancelado)" : "✓ Cambios aplicados · ticket bloqueado") : "Solicitud rechazada: el ticket queda igual");
+          if (r.ticket) { K.d = r.ticket; if (K.d) K.d.edicion = null; }
+          pintarCierre(textoAvisoEdicion(aprobar, tipoEd));
+          return refrescarCierre();
         })
         .catch(function (e) {
-          if (btn) { btn.disabled = false; btn.textContent = txt; }
+          restaurarBotones();
           toast2((e && e.message) || "No se pudo resolver", true);
         });
     }
