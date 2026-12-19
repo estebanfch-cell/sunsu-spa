@@ -1,7 +1,7 @@
 // DEV-31c (Emilia t910u/t911u) · Roles (admin) rediseñado: el PRE-ROL de cada empleada siempre existe y se recalcula solo.
 //  - rol_pre_auto: crea el borrador del mes si no existe y lo recalcula con lo último (marcas, comisiones, anticipos, multas…).
 //    Si ya está aprobado devuelve ese rol tal cual. Las empleadas no ven nada hasta que se aprueba (rol_get/roles_lista lo exigen).
-//  - rol_pre_leer: lee el último snapshot guardado, sin recalcular (para abrir el Rol al instante).
+//  - rol_pre_leer: lee el último snapshot guardado; si el borrador del mes está viejo, lo recalcula al abrir.
 //  - El pre-rol se mantiene precalculado: programarRefrescoPreRol corre en fondo al guardar un ticket o una marca.
 //  - rol_pre_todos: lo mismo para todas las empleadas activas (PDF de Contabilidad de todas).
 //    Con recargar:false y periodo, solo lee los roles ya guardados (borradores y aprobados)
@@ -17,6 +17,7 @@ import { aplicarAjustes, armarEntrada, periodoDe, vista } from "./roles_crear_ap
 import { empleadasDelRol } from "./rol_config_api.ts";
 import { firmaDeRol, vistaFirma } from "./rol_descuentos_api.ts";
 import { mismaPersonaRol } from "./roles_api.ts";
+import { consultar } from "./query.ts";
 
 function esTest(ses: Ses): boolean { return !!ses.prueba; }
 
@@ -66,10 +67,14 @@ export async function asegurarPreRol(ctx: Ctx, ses: Ses, nombre: string): Promis
       await ctx.db.write(actorOf(ses), "beta_roles", "update", { id: existing.id }, {
         snapshot: snap, estado: "borrador", motivo_rechazo: null, updated_at: ctx.now.toISOString(), cedula: snap.cedula, cargo: snap.cargo,
       });
-      saved = { ...existing, snapshot: snap, estado: "borrador", motivo_rechazo: null };
+      saved = { ...existing, snapshot: snap, estado: "borrador", motivo_rechazo: null, updated_at: ctx.now.toISOString() };
       if (!antes || round2(n(antes.totalRecibir)) !== round2(n(snap.totalRecibir))) {
         await logRol(ctx, ses, s(existing.id), "recalculo_auto", antes, saved, "pre-rol actualizado");
       }
+    } else {
+      // Recalcular sin cambio de cifras igual marca la hora: si no, un borrador «fresco» seguiría viéndose viejo.
+      await ctx.db.write(actorOf(ses), "beta_roles", "update", { id: existing.id }, { updated_at: ctx.now.toISOString() }).catch(() => null);
+      saved = { ...existing, updated_at: ctx.now.toISOString() };
     }
     return { ...vista(saved, snap, true), ...extra, firmado: false, nuevo: false };
   }
@@ -130,6 +135,11 @@ export function esAdminNombreRol(nombre: unknown): boolean {
   return false;
 }
 
+function logRefrescoPreRol(quien: string, err: unknown): void {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  console.error(JSON.stringify({ prerol_refresco: quien, error: msg.slice(0, 400) }));
+}
+
 /** Recalcula pre-roles en segundo plano (no bloquea tickets ni marcas). */
 export function programarRefrescoPreRol(ctx: Ctx, ses: Ses, nombres?: string[]): void {
   try {
@@ -143,10 +153,17 @@ export function programarRefrescoPreRol(ctx: Ctx, ses: Ses, nombres?: string[]):
         ? nombres.filter((n) => n && !esAdminNombreRol(n))
         : (await empleadasDelRol(ctx)).map((e) => e.nombre).filter((n) => !esAdminNombreRol(n));
       for (const n of lista) {
-        await asegurarPreRol(ctx, ses, n).catch(() => null);
+        try {
+          const r = await asegurarPreRol(ctx, ses, n);
+          if (r && r.error && !/administradoras|inactiva|No encuentro a esa persona/i.test(String(r.error))) {
+            logRefrescoPreRol(n, r.error);
+          }
+        } catch (e) {
+          logRefrescoPreRol(n, e);
+        }
       }
-    } catch {
-      /* el ticket o la marca ya quedaron; el pre-rol se actualizará al abrir Roles o en el siguiente ciclo */
+    } catch (e) {
+      logRefrescoPreRol("lote", e);
     }
   };
   try {
@@ -154,6 +171,47 @@ export function programarRefrescoPreRol(ctx: Ctx, ses: Ses, nombres?: string[]):
     if (er && typeof er.waitUntil === "function") { er.waitUntil(run()); return; }
   } catch { /* */ }
   void run();
+}
+
+/** Un borrador se considera viejo si lleva más de 6 h sin recalcular. */
+export const PRE_ROL_STALE_MS = 6 * 60 * 60 * 1000;
+
+function isoDe(v: unknown): string {
+  const t = Date.parse(s(v));
+  return Number.isFinite(t) ? new Date(t).toISOString() : s(v);
+}
+
+async function hayCambioFuentePreRol(ctx: Ctx, nombre: string, desdeIso: string): Promise<boolean> {
+  const desde = isoDe(desdeIso);
+  if (!desde) return true;
+  const despues = (v: unknown) => {
+    const t = Date.parse(s(v));
+    return Number.isFinite(t) && t > Date.parse(desde);
+  };
+  try {
+    const marcas = (await consultar(ctx.db, "asistencia_marcajes", { cols: ["nombre", "ts"], filtros: [{ col: "ts", op: "gte", val: desde }] })).rows;
+    if (marcas.some((r) => mismaEmpleadaRol(s(r.nombre), nombre) && despues(r.ts))) return true;
+  } catch { /* tabla opcional en pruebas */ }
+  try {
+    const tks = (await consultar(ctx.db, "tickets", { filtros: [{ col: "timestamp", op: "gte", val: desde }] })).rows;
+    if (tks.some((r) => {
+      const quien = s(r.atendido_por) || s(r.cosmetologa) || s(r.cosm) || s(r.personal);
+      return mismaEmpleadaRol(quien, nombre) && (despues(r.timestamp) || despues(r.updated_at) || despues(r.fecha));
+    })) return true;
+  } catch { /* */ }
+  try {
+    const desc = await ctx.db.all("beta_rol_descuentos");
+    if (desc.some((r) => mismaEmpleadaRol(s(r.persona), nombre) && (despues(r.updated_at) || despues(r.created_at) || s(r.fecha) > desde.slice(0, 10)))) return true;
+  } catch { /* */ }
+  return false;
+}
+
+export async function preRolBorradorStale(ctx: Ctx, row: Row, nombre: string): Promise<boolean> {
+  if (s(row.estado) !== "borrador") return false;
+  const upd = s(row.updated_at || row.created_at);
+  const t = Date.parse(upd);
+  if (!Number.isFinite(t) || ctx.now.getTime() - t >= PRE_ROL_STALE_MS) return true;
+  return hayCambioFuentePreRol(ctx, nombre, upd);
 }
 
 /**
@@ -190,6 +248,20 @@ extend("rol_pre_leer", "any", async (p, ctx, ses) => {
     && (s(r.origin || "beta") === "test") === (origin === "test")
   );
   if (!row) return { ok: true, vacio: true, persona: nombre, periodo, etiqueta: etiquetaPeriodo(periodo) };
+  // Borrador del mes en curso: si está viejo o hubo marcas/tickets/anticipos después, se recalcula al abrir.
+  // Un rol aprobado o publicado no se toca.
+  if (periodo === actual && s(row.estado) === "borrador" && await preRolBorradorStale(ctx, row, nombre)) {
+    try {
+      const fresco = await asegurarPreRol(ctx, ses, nombre);
+      if (!fresco.error) {
+        const firmaF = vistaFirma(await firmaDeRol(ctx, s(fresco.id || row.id)), true);
+        return { ...fresco, firma: firmaF, deCache: false, vacio: false };
+      }
+      logRefrescoPreRol(nombre, fresco.error);
+    } catch (e) {
+      logRefrescoPreRol(nombre, e);
+    }
+  }
   const snap = (row.snapshot && typeof row.snapshot === "object") ? row.snapshot as Row : {};
   const firma = vistaFirma(await firmaDeRol(ctx, s(row.id)), true);
   return { ...vista(row, snap, true), firma, deCache: true, vacio: false };

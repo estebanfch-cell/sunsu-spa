@@ -7,7 +7,7 @@ import { acceso, esAdmin, esPropio, matrizDe } from "./permisos.ts";
 import {
   diasDeVacacion, saldoVacaciones, validarSolicitudVacacion,
   calcularDia, calcularNomina, configDesde, estadoReloj, evaluarUbicacion, instanteEcuador, validarSecuencia, hmToMin,
-  debeCerrarAutomaticamente, turnosSinSalida,
+  debeCerrarAutomaticamente, turnosSinSalida, marcaDuplicadaReciente,
   type JibbleIn, type MarcajeIn, type NominaHoras, type PermisoIn,
 } from "./asistencia.ts";
 import { enPrueba } from "./db.ts";
@@ -30,6 +30,18 @@ async function marcajesDesde(ctx: Ctx, ymd: string): Promise<Row[]> {
 }
 /** Ventana de las salidas automáticas: una entrada sin salida de hace más de 14 días ya se cerró en corridas anteriores (el cron corre a diario). */
 const VENTANA_CIERRE_DIAS = 14;
+
+/** Marcajes de una persona desde un día (Ecuador), sin bajar la tabla entera. */
+async function marcajesDePersonaDesde(ctx: Ctx, nombre: string, ymd: string): Promise<Row[]> {
+  return (await marcajesDesde(ctx, ymd)).filter((r) => mismo(s(r.nombre), nombre));
+}
+
+function respuestaMarcaExistente(saved: Row, nombre: string, tipo: string, dia: unknown, fotoAviso: string[]) {
+  return {
+    ok: true, id: saved.id, marcaje: { id: saved.id, nombre, tipo, ts: saved.ts }, dia,
+    duplicada: true, sinFoto: fotoAviso.length ? true : undefined,
+  };
+}
 
 /** Solo admin y super_admin aprueban. gerente ve solo lo suyo, como el resto. */
 function puedeAprobar(rol: string): boolean {
@@ -316,9 +328,11 @@ extend("asis_marcar", "any", async (p, ctx, ses) => {
   const fecha = ymdDeTs(ts);
   // Si quedó una entrada de un día anterior sin salida, se cierra sola (a la hora del horario) antes de marcar la de hoy.
   await aplicarCierresAutomaticos(ctx, ses, nombre).catch(() => []);
-  const todos = await ctx.db.all("asistencia_marcajes");
-  const mios = marcajesDe(todos, nombre).filter((m) => ymdDeTs(m.ts) === fecha);
-  const seq = validarSecuencia(mios, tipo);
+  const cargarMios = async () => marcajesDe(await marcajesDePersonaDesde(ctx, nombre, fecha), nombre).filter((m) => ymdDeTs(m.ts) === fecha);
+  const diaDe = async () => calcularDia(fecha, marcajesDe(await marcajesDePersonaDesde(ctx, nombre, fecha), nombre), cfg, await feriadosDe(ctx), permisosDe(await ctx.db.all("permisos"), nombre));
+  const ya = marcaDuplicadaReciente(await cargarMios(), tipo, ts);
+  if (ya) return respuestaMarcaExistente(ya as unknown as Row, nombre, tipo, await diaDe(), []);
+  const seq = validarSecuencia(await cargarMios(), tipo);
   if (seq) return { error: seq };
   const lat = p.lat == null || p.lat === "" ? null : n(p.lat);
   const lng = p.lng == null || p.lng === "" ? null : n(p.lng);
@@ -343,12 +357,27 @@ extend("asis_marcar", "any", async (p, ctx, ses) => {
     if ("error" in subida) fotoAviso.push(subida.error);
     else fotoPath = subida.path;
   }
+  // La selfie tarda en red: otro toque o un reintento pudo guardar la misma marca mientras tanto.
+  const yaTrasFoto = marcaDuplicadaReciente(await cargarMios(), tipo, ts);
+  if (yaTrasFoto) return respuestaMarcaExistente(yaTrasFoto as unknown as Row, nombre, tipo, await diaDe(), fotoAviso);
+  const seq2 = validarSecuencia(await cargarMios(), tipo);
+  if (seq2) return { error: seq2 };
   const saved = await ctx.db.write(actorOf(ses), "asistencia_marcajes", "insert", {}, {
     usuario_id: ses.uid, nombre, tipo, ts, lat, lng, precision_m: accuracy,
     dentro_radio: true, foto: fotoPath, origen: s(p.origen) === "recepcion" ? "recepcion" : "telefono", anulado: false,
     origin: enPrueba(ctx.db) ? "test" : undefined,
   });
-  const dia = calcularDia(fecha, marcajesDe(await ctx.db.all("asistencia_marcajes"), nombre), cfg, await feriadosDe(ctx), permisosDe(await ctx.db.all("permisos"), nombre));
+  const despues = await cargarMios();
+  const gemelas = despues.filter((m) => !m.anulado && m.tipo === tipo && Math.abs(new Date(m.ts).getTime() - new Date(ts).getTime()) <= 60_000)
+    .slice().sort((a, b) => a.ts.localeCompare(b.ts) || s(a.id).localeCompare(s(b.id)));
+  if (gemelas.length > 1 && saved?.id && s(gemelas[0].id) !== s(saved.id)) {
+    await ctx.db.write(actorOf(ses), "asistencia_marcajes", "update", { id: saved.id }, {
+      anulado: true, motivo_manual: "Marca duplicada (reintento o doble toque)",
+    }).catch(() => null);
+    await auditar(ctx, ses, "marca_duplicada", { nombre, marcaje_id: s(saved.id), motivo: "Se conservó la primera marca del mismo tipo en 60 s", despues: { tipo, ts, conservada: gemelas[0].id } }).catch(() => null);
+    return respuestaMarcaExistente(gemelas[0] as unknown as Row, nombre, tipo, await diaDe(), fotoAviso);
+  }
+  const dia = await diaDe();
   if (fotoAviso.length) await auditar(ctx, ses, "selfie_omitida", { nombre, marcaje_id: s(saved?.id), motivo: "Marca guardada sin foto: " + fotoAviso.join(" · "), despues: { tipo, ts } }).catch(() => null);
   try {
     const { programarRefrescoPreRol } = await import("./rol_admin_api.ts");
@@ -1012,6 +1041,7 @@ async function aplicarCierresAutomaticos(ctx: Ctx, ses: Ses, soloNombre?: string
       } catch { /* usa hora de config (18:00 si no hay horario) */ }
       const dec = debeCerrarAutomaticamente({ entradaTs: s(lastE.ts), horaSalida: hasta, ahoraIso: ahora });
       if (!dec.aplicar) continue;
+      if (new Date(dec.tsSalida).getTime() > new Date(ahora).getTime()) continue;
       // DEV-100: nunca dos salidas automáticas iguales (misma persona, mismo instante): si ya está, no se repite.
       const tSal = new Date(dec.tsSalida).getTime();
       if (vivos.some((r) => s(r.tipo) === "salida" && new Date(s(r.ts)).getTime() === tSal)) continue;

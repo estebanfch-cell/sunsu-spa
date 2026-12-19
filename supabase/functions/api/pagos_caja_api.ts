@@ -12,7 +12,7 @@ import { claveDe } from "./ticket_beta.ts";
 import { consultar } from "./query.ts";
 import { ventanaPgLista } from "./lote.ts";
 import { leerSerie } from "./series.ts";
-import { CATEGORIAS_GASTO, ENTRAN, desdeApertura, desdeUltimoCuadre, efectivoMigoPorRegistrar, refMigo, ETQ_CAJA, ETQ_METODO, METODOS, MOV_PERSONAL, SALEN, estadoCobro, filasPagoLegado, metodosPago, montoDe, montoMigoDelTicket, pagosDe, pagosLegadoSinDuplicar, saldoDe } from "./pagos_caja.ts";
+import { CATEGORIAS_GASTO, ENTRAN, desdeApertura, desdeUltimoCuadre, efectivoMigoPorReconciliar, efectivoMigoPorRegistrar, refMigo, ETQ_CAJA, ETQ_METODO, METODOS, MOV_PERSONAL, SALEN, estadoCobro, filasPagoLegado, metodosPago, montoDe, montoMigoDelTicket, pagosDe, pagosLegadoSinDuplicar, saldoDe } from "./pagos_caja.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
 async function hay(ctx: Ctx): Promise<boolean> { try { await ctx.db.all("beta_caja_movimientos"); return true; } catch { return false; } }
@@ -51,9 +51,30 @@ async function syncEfectivoMigo(ctx: Ctx, movs: Row[]): Promise<Row[]> {
       for (const f of [pm.factura, d.factura]) { const r = refMigo(f); if (r && /efect/i.test(s(pm.forma))) yaEnCaja.add(r); }
     }
   }
-  const nuevos = efectivoMigoPorRegistrar(facturas, movs, desde, yaEnCaja);
-  if (!nuevos.length) return movs;
-  const out = movs.slice();
+  let out = movs.slice();
+  for (const a of efectivoMigoPorReconciliar(facturas, out, desde)) {
+    try {
+      if (a.accion === "anular") {
+        await ctx.db.write("sistema", "beta_caja_movimientos", "update", { id: a.id }, {
+          anulado: true, anulado_por: "Sistema (factura Migo)", anulado_motivo: a.motivo, anulado_at: ctx.now.toISOString(),
+        });
+        out = out.map((m) => s(m.id) === a.id ? { ...m, anulado: true, anulado_por: "Sistema (factura Migo)", anulado_motivo: a.motivo } : m);
+        await logAccion(ctx.db, "sistema", "CAJA EFECTIVO MIGO ANULAR", "$" + n(a.entrada).toFixed(2) + " · " + a.ref + " · " + a.motivo);
+      } else if (a.accion === "ajustar") {
+        await ctx.db.write("sistema", "beta_caja_movimientos", "update", { id: a.id }, { entrada: a.entrada, detalle: a.detalle });
+        out = out.map((m) => s(m.id) === a.id ? { ...m, entrada: a.entrada, detalle: a.detalle } : m);
+        await logAccion(ctx.db, "sistema", "CAJA EFECTIVO MIGO AJUSTE", "$" + n(a.entradaAntes).toFixed(2) + " → $" + n(a.entrada).toFixed(2) + " · " + a.ref);
+      } else {
+        await ctx.db.write("sistema", "beta_caja_movimientos", "update", { id: a.id }, {
+          anulado: false, anulado_por: null, anulado_motivo: null, anulado_at: null, entrada: a.entrada, detalle: a.detalle,
+        });
+        out = out.map((m) => s(m.id) === a.id ? { ...m, anulado: false, anulado_por: null, anulado_motivo: null, entrada: a.entrada, detalle: a.detalle } : m);
+        await logAccion(ctx.db, "sistema", "CAJA EFECTIVO MIGO RESTAURAR", "$" + n(a.entrada).toFixed(2) + " · " + a.ref);
+      }
+    } catch { /* otro dispositivo concilió a la vez */ }
+  }
+  const nuevos = efectivoMigoPorRegistrar(facturas, out, desde, yaEnCaja);
+  if (!nuevos.length) return out;
   for (const x of nuevos) {
     const t = Math.min(ctx.now.getTime(), Date.parse(s(x.fecha) + "T17:00:00Z"));
     const row: Row = { id: crypto.randomUUID(), fecha: new Date(Number.isFinite(t) ? t : ctx.now.getTime()).toISOString(), tipo: "efectivo_ticket", entrada: n(x.entrada), salida: 0, detalle: s(x.detalle), quien: "Migo", ref: s(x.ref), registrado_por: "Sistema (factura Migo)" };

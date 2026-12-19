@@ -586,6 +586,8 @@ export function turnosSinSalida<T extends { tipo: string; ts: string; anulado?: 
  * (cron o la siguiente marca) si la entrada es de un día anterior.
  * La salida registrada es la hora de fin del horario de ese día, nunca más tarde de las 21:00.
  * Si no hay horario se usa `horaSalida` (p. ej. la de asistencia_config, 18:00).
+ * Nunca genera una salida en el futuro ni al día siguiente: si la entrada fue después
+ * del horario, se cierra a las 21:00 del mismo día (o a la hora de entrada si ya eran las 21:00).
  */
 export function debeCerrarAutomaticamente(opts: {
   entradaTs: string;
@@ -598,13 +600,35 @@ export function debeCerrarAutomaticamente(opts: {
   let hora = opts.horaSalida || "18:00";
   if (hmToMin(hora) > hmToMin(CIERRE_AUTO_HORA)) hora = CIERRE_AUTO_HORA;
   let tsSalida = instanteEcuador(ymd, hora);
-  if (new Date(tsSalida).getTime() <= new Date(opts.entradaTs).getTime()) {
-    const [y, m, d] = ymd.split("-").map(Number);
-    const nx = new Date(Date.UTC(y, m - 1, d + 1));
-    const y2 = `${nx.getUTCFullYear()}-${pad(nx.getUTCMonth() + 1)}-${pad(nx.getUTCDate())}`;
-    tsSalida = instanteEcuador(y2, hora);
+  const entradaMs = new Date(opts.entradaTs).getTime();
+  const ahoraMs = new Date(opts.ahoraIso).getTime();
+  // Entrada tarde (después de la hora de salida): no empujar la salida al día siguiente.
+  if (new Date(tsSalida).getTime() <= entradaMs) {
+    const tope = instanteEcuador(ymd, CIERRE_AUTO_HORA);
+    tsSalida = new Date(tope).getTime() > entradaMs ? tope : opts.entradaTs;
   }
   const ahora = ecuadorParts(new Date(opts.ahoraIso));
-  const aplicar = ahora.ymd > ymd || (ahora.ymd === ymd && ahora.hh >= 21);
+  const horaYaPaso = ahora.ymd > ymd || (ahora.ymd === ymd && ahora.hh >= 21);
+  const salidaMs = new Date(tsSalida).getTime();
+  const aplicar = horaYaPaso && Number.isFinite(salidaMs) && Number.isFinite(ahoraMs)
+    && salidaMs <= ahoraMs && salidaMs >= entradaMs;
   return { aplicar, tsSalida, ymd };
+}
+
+/** Ventana para tratar dos marcas iguales (misma persona y tipo) como un reintento o un doble toque. */
+export const VENTANA_MARCA_DUP_MS = 60_000;
+
+export function marcaDuplicadaReciente<T extends { tipo: string; ts: string; anulado?: boolean }>(
+  marcajes: T[], tipo: string, ahoraIso: string, ventanaMs = VENTANA_MARCA_DUP_MS,
+): T | null {
+  const ahora = new Date(ahoraIso).getTime();
+  if (!Number.isFinite(ahora)) return null;
+  const vivos = marcajes.filter((m) => m.anulado !== true && String(m.tipo) === tipo);
+  let hit: T | null = null;
+  for (const m of vivos) {
+    const t = new Date(m.ts).getTime();
+    if (!Number.isFinite(t) || Math.abs(ahora - t) > ventanaMs) continue;
+    if (!hit || t < new Date(hit.ts).getTime()) hit = m;
+  }
+  return hit;
 }

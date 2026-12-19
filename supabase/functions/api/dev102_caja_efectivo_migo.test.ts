@@ -4,7 +4,7 @@ import { MemoryDb } from "./db.ts";
 import { handle } from "./handlers.ts";
 import "./tickets_beta_api.ts";
 import "./pagos_caja_api.ts";
-import { efectivoDeFactura, efectivoMigoPorRegistrar, refMigo } from "./pagos_caja.ts";
+import { efectivoDeFactura, efectivoMigoPorReconciliar, efectivoMigoPorRegistrar, MOTIVO_MIGO_SIN_EFECTIVO, refMigo } from "./pagos_caja.ts";
 import type { Row } from "./domain.ts";
 
 // DEV-102 (Emilia t1192u): el efectivo de los tickets cobrados con factura Migo entra solo a la caja chica.
@@ -37,6 +37,13 @@ describe("DEV-102 · efectivo Migo → caja chica", () => {
     assert.equal(efectivoDeFactura({ forma: "", formas_pago: [], pendiente_pago: true, total: 448.5 }), 0); // DEV-99: emitida sin cobro
     const f = [{ factura: "1", fecha: "2026-12-01", forma: "efectivo", total: 5 }, { factura: "2", fecha: "2026-12-01", forma: "efectivo", total: 7 }];
     assert.deepEqual(efectivoMigoPorRegistrar(f, [{ ref: "MIGO:1", anulado: true }], "2026-11-13", new Set(["MIGO:2"])), []);
+    const rec = efectivoMigoPorReconciliar(
+      [{ factura: "001-001-000003201", fecha: "2026-12-16", cliente: "ANA", total: 178.5, forma: "tarjeta", formas_pago: [{ forma: "tarjeta", valor: 178.5 }] }],
+      [{ id: "m1", ref: "MIGO:000003201", entrada: 178.5, anulado: false }],
+      "2026-12-15",
+    );
+    assert.equal(rec.length, 1);
+    assert.equal(rec[0].accion, "anular");
   });
 
   it("la caja suma solo el efectivo Migo desde la apertura, una sola vez, y deja la entrega", async () => {
@@ -91,5 +98,56 @@ describe("DEV-102 · efectivo Migo → caja chica", () => {
     );
     const r2 = await h("cj_resumen", "rec", {});
     assert.equal(r2.saldo, 52.9);
+  });
+
+  it("si Migo corrige la factura a tarjeta, el MIGO:* se anula y la caja vuelve al saldo real", async () => {
+    const { db, h } = semilla("2026-12-16T22:00:00Z");
+    await h("cj_iniciar", "adm", { desdeHoja: true });
+    await h("cj_cuadre", "adm", { contado: 32.9, nota: "Saldo inicial 15/12/2026 acordado con Emi – reinicio de caja" });
+    db.tables.get("beta_migo_facturas_vivo")!.push(
+      { factura: "001-001-000003201", fecha: "2026-12-16", cliente: "ANA", total: 178.5, forma: "efectivo", formas_pago: [{ forma: "efectivo", valor: 178.5 }] },
+    );
+    assert.equal((await h("cj_resumen", "adm", {})).saldo, 211.4);
+    const vivo = db.tables.get("beta_migo_facturas_vivo")!.find((f) => String(f.factura).endsWith("3201"))!;
+    vivo.forma = "tarjeta";
+    vivo.formas_pago = [{ forma: "tarjeta", valor: 178.5 }];
+    const r = await h("cj_resumen", "adm", {});
+    assert.equal(r.saldo, 32.9);
+    const mov = db.tables.get("beta_caja_movimientos")!.find((m) => m.ref === "MIGO:000003201")!;
+    assert.equal(mov.anulado, true);
+    assert.equal(mov.anulado_motivo, MOTIVO_MIGO_SIN_EFECTIVO);
+    assert.equal(db.tables.get("beta_caja_movimientos")!.filter((m) => m.ref === "MIGO:000003201").length, 1);
+    assert.ok((db.tables.get("log_acciones") || []).some((l) => String(l.accion).includes("MIGO ANULAR")));
+  });
+
+  it("si Migo cambia el monto de efectivo, el MIGO:* se ajusta sin borrar el historial", async () => {
+    const { db, h } = semilla("2026-12-16T22:00:00Z");
+    await h("cj_iniciar", "adm", { desdeHoja: true });
+    await h("cj_cuadre", "adm", { contado: 32.9, nota: "reinicio" });
+    db.tables.get("beta_migo_facturas_vivo")!.push(
+      { factura: "001-001-000003202", fecha: "2026-12-16", cliente: "BEA", total: 80, forma: "mixto", formas_pago: [{ forma: "efectivo", valor: 80 }] },
+    );
+    assert.equal((await h("cj_resumen", "adm", {})).saldo, 112.9);
+    const vivo = db.tables.get("beta_migo_facturas_vivo")!.find((f) => String(f.factura).endsWith("3202"))!;
+    vivo.formas_pago = [{ forma: "tarjeta", valor: 50 }, { forma: "efectivo", valor: 30 }];
+    assert.equal((await h("cj_resumen", "adm", {})).saldo, 62.9);
+    const movs = db.tables.get("beta_caja_movimientos")!.filter((m) => m.ref === "MIGO:000003202");
+    assert.equal(movs.length, 1);
+    assert.equal(movs[0].entrada, 30);
+    assert.equal(movs[0].anulado === true, false);
+  });
+
+  it("un MIGO anulado a mano no se restaura aunque la factura vuelva a tener efectivo", async () => {
+    const { db, h } = semilla();
+    await h("cj_iniciar", "adm", { desdeHoja: true });
+    await h("cj_resumen", "adm", {});
+    const m = db.tables.get("beta_caja_movimientos")!.find((x) => x.ref === "MIGO:000003131")!;
+    assert.equal((await h("cj_anular", "adm", { id: m.id, motivo: "factura anulada en Migo" })).ok, true);
+    const vivo = db.tables.get("beta_migo_facturas_vivo")!.find((f) => String(f.factura).endsWith("3131"))!;
+    vivo.formas_pago = [{ forma: "efectivo", valor: 80 }];
+    await h("cj_resumen", "adm", {});
+    const otra = db.tables.get("beta_caja_movimientos")!.find((x) => x.ref === "MIGO:000003131")!;
+    assert.equal(otra.anulado, true);
+    assert.equal(otra.anulado_motivo, "factura anulada en Migo");
   });
 });
