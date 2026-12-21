@@ -46,6 +46,7 @@ import "./barras_api.ts";
 import "./pagos_caja_api.ts";
 import "./gift_beta_api.ts";
 import "./clientes_dup_api.ts";
+import "./clientes_crear_api.ts";
 import "./compras_beta_api.ts";
 import "./recepciones_api.ts";
 import "./consignacion_beta_api.ts";

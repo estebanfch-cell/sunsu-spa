@@ -215,8 +215,8 @@ describe("banner de actualización obligatorio", () => {
     assert.match(upd, /id=\\"sunsu-nueva-ver-btn\\">Actualizar/);
     assert.match(upd, /t\.n >= 2/);
     assert.match(upd, /sunsu\.upd\.try/);
-    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-19-COMFIX"/);
-    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-19-COMFIX"/);
+    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-21-CLCREAR"/);
+    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-21-CLCREAR"/);
     assert.match(html, /mc-datos\.js\?v=20261219fastapi/);
     assert.match(html, /beta-screens\.js\?v=20261219comfix/);
   });
