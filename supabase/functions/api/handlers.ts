@@ -1764,6 +1764,23 @@ async function registroPublico(p: R, ctx: Ctx): Promise<R> {
     await ctx.db.write(actor, "clientas_registro", "update", { sheet_row: ex.sheet_row }, { ...campos, timestamp: ec.isoWall, cedula: ced, apruebo_consentimiento_individual: consentimientoTxt });
     return { ok: true, fila: ex.sheet_row, actualizada: true };
   }
+  // 21/12/2026 (Emilia: «hay full duplicados»): cédula nueva, pero ya hay una ficha de la MISMA persona (nombre
+  // compatible) con su mismo celular o correo, p. ej. fichas antiguas con cédula de relleno «xxxxxN». No se crea otra.
+  if (!ex) {
+    try {
+      const { registroExistentePorContacto, cedulaDeRelleno } = await import("./clientes_crear_api.ts");
+      const ya = await registroExistentePorContacto(ctx, { nombre: (nombre + " " + apellido).trim(), telefono: s(p.telefono), email: s(p.email || p.correo) });
+      if (ya) {
+        const f = ya.fila;
+        if (cedulaDeRelleno(f.cedula) && !f.timestamp) {
+          // Misma fila antigua: se completa con el formulario y su cédula real (conserva su código).
+          await ctx.db.write(actor, "clientas_registro", "update", { sheet_row: f.sheet_row }, { ...campos, timestamp: ec.isoWall, cedula: ced, apruebo_consentimiento_individual: consentimientoTxt });
+          return { ok: true, fila: f.sheet_row, actualizada: true };
+        }
+        return { existe: true, nombre: s(f.nombre) || nombre };
+      }
+    } catch { /* si la revisión falla, sigue el registro normal */ }
+  }
   const sheet_row = await nextSheet(ctx.db, "clientas_registro");
   const savedCli = await ctx.db.write(actor, "clientas_registro", "insert", {}, {
     sheet_row, timestamp: ec.isoWall, cedula: ced, ...campos,

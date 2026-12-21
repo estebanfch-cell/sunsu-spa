@@ -240,6 +240,7 @@
     var filtros = K.soloLectura ? "" : ('<div class="ss-filt mccl-filt"><button type="button" class="ss-filt-btn mccl-filt-btn' + (nF ? " on" : "") + '" id="mccl-filt-btn" aria-haspopup="true" aria-expanded="false">Filtros' + (nF ? '<span class="ss-badge" id="mccl-filt-n">' + nF + "</span>" : '<span class="ss-badge" id="mccl-filt-n" hidden></span>') + " ▾</button>" +
       '<div class="ss-filt-menu mccl-filt-menu" id="mccl-filt-menu">' + menu + "</div></div>");
     var micro = '<div class="ss-micro"><p class="mccf-sub" id="mccl-n">' + c.n + " clienta" + (c.n === 1 ? "" : "s") + (c.n > K.max ? " · mostrando " + K.max : "") + "</p>" +
+      (K.soloLectura ? "" : '<button class="btn small" type="button" id="mccl-nuevo">+ Nuevo cliente</button> ') +
       (K.admin ? '<button class="btn ghost small" type="button" data-go="#/m/clientes/docs">Docs sin asignar</button> <button class="btn ghost small" type="button" data-go="#/m/clientes/duplicados">Duplicados</button>' : "") + "</div>";
     return '<div id="mccl-root"><div class="ss-bar mccf-bar"><input type="search" id="mccl-q" placeholder="' + qph + '" value="' + e(K.q) + '" autocomplete="off">' + filtros + "</div>" +
       micro +
@@ -319,6 +320,7 @@
     var body = main.querySelector("#mccl-body"); if (body) body.onclick = ir;
     var cards = main.querySelector("#mccl-cards"); if (cards) { cards.onclick = ir; cards.onkeydown = function (ev) { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ir(ev); } }; }
     var m = main.querySelector("#mccl-mas"); if (m) m.onclick = function () { K.max += 500; repintarLista(main); };
+    var nv = main.querySelector("#mccl-nuevo"); if (nv) nv.onclick = function () { abrirNuevo(); };
     if (typeof bindDataGo === "function") bindDataGo(main);
     if (!K.q) q.focus();
   }
@@ -822,6 +824,75 @@
     if (!d || d.error) return false;
     K.L = d.clientes || []; K.admin = !!d.admin; K.puedeDescargar = !!d.puedeDescargar; K.cosms = d.cosmetologas || []; K.secs = d.sectores || []; if (!K.admin) { K.f.cosm = ""; K.f.sector = ""; } K.t = Date.now();
     return true;
+  }
+
+  // ---------- ➕ Nuevo cliente (Emilia 21/12/2026): alta rápida desde Clientes, con aviso si ya existe ----------
+  function cerrarNuevo() { var b = document.getElementById("mccl-nuevo-bg"); if (b) b.remove(); }
+  function abrirNuevo() {
+    cerrarNuevo();
+    var bg = document.createElement("div");
+    bg.id = "mccl-nuevo-bg";
+    bg.setAttribute("style", "position:fixed;inset:0;background:rgba(20,30,50,.55);display:flex;align-items:center;justify-content:center;z-index:10000;padding:12px");
+    var campo = function (id, lbl, tipo, ph) {
+      return '<label style="display:block;margin:0 0 9px"><span style="display:block;font-size:.72rem;font-weight:700;color:var(--navy-d,#3D5A7A);margin-bottom:3px">' + lbl + '</span>' +
+        '<input id="' + id + '" type="' + (tipo || "text") + '" placeholder="' + (ph || "") + '" autocomplete="off" style="width:100%;box-sizing:border-box;padding:9px 10px;border:1.5px solid var(--cream-d,#EDE6D8);border-radius:9px;font:inherit;font-size:.86rem"></label>';
+    };
+    bg.innerHTML = '<div role="dialog" aria-modal="true" aria-labelledby="mccl-nuevo-t" style="background:#fff;border-radius:14px;width:min(460px,100%);max-height:92vh;overflow:auto;padding:16px 16px 14px;box-shadow:0 10px 30px rgba(0,0,0,.2)">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><b id="mccl-nuevo-t" style="font-size:1rem;color:var(--navy-d,#3D5A7A)">➕ Nuevo cliente</b>' +
+      '<button type="button" class="btn ghost small" data-nc-cerrar aria-label="Cerrar">✕</button></div>' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 10px">' + campo("nc-nombres", "Nombres *", "text", "María José") + campo("nc-apellido", "Apellidos *", "text", "Torres") + "</div>" +
+      campo("nc-cedula", "Cédula / Pasaporte (opcional)", "text", "") +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 10px">' + campo("nc-telefono", "Teléfono", "tel", "0991234567") + campo("nc-email", "Email", "email", "") + "</div>" +
+      '<div id="nc-aviso"></div>' +
+      '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px"><button type="button" class="btn ghost small" data-nc-cerrar>Cancelar</button>' +
+      '<button type="button" class="btn small" id="nc-crear">Crear cliente</button></div></div>';
+    document.body.appendChild(bg);
+    var val = function (id) { var x = bg.querySelector("#" + id); return x ? String(x.value || "").trim() : ""; };
+    var aviso = bg.querySelector("#nc-aviso");
+    var irA = function (key) { cerrarNuevo(); K.L = null; K.t = 0; if (typeof go === "function") go("#/m/clientes/c/" + encodeURIComponent(key)); };
+    bg.onclick = function (ev) {
+      if (ev.target === bg || ev.target.closest("[data-nc-cerrar]")) { cerrarNuevo(); return; }
+      var ab = ev.target.closest("[data-nc-abrir]");
+      if (ab) { irA(ab.getAttribute("data-nc-abrir")); return; }
+      if (ev.target.closest("[data-nc-forzar]")) { enviar(true); }
+    };
+    async function enviar(forzar) {
+      var datos = { nombres: val("nc-nombres"), apellido: val("nc-apellido"), cedula: val("nc-cedula"), telefono: val("nc-telefono"), email: val("nc-email"), forzar: !!forzar };
+      if (!datos.nombres || !datos.apellido) { aviso.innerHTML = '<p class="err" style="color:#B86B6B;font-size:.8rem">Escribe nombres y apellidos.</p>'; return; }
+      var btn = bg.querySelector("#nc-crear"); if (btn) btn.disabled = true;
+      bg.querySelectorAll("[data-nc-forzar]").forEach(function (x) { x.disabled = true; });
+      var r;
+      try { r = await api("cl_crear", datos); } catch (x) { r = { error: "Sin conexión" }; }
+      if (btn) btn.disabled = false;
+      if (r && r.ok && r.clave) {
+        toast2("✓ Cliente creado" + (r.codigo ? " · " + r.codigo : ""));
+        irA(r.clave);
+        return;
+      }
+      if (r && r.posibleDuplicado) {
+        var L = r.coincidencias || [];
+        aviso.innerHTML = '<div style="background:#fff6e0;border:1px solid #f0d28a;border-radius:10px;padding:10px;margin:4px 0 8px;font-size:.8rem">' +
+          '<b style="color:#8a5a00">⚠️ Puede que esta clienta ya esté registrada</b>' +
+          L.map(function (c) {
+            return '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;border-top:1px solid #f0d28a;padding:6px 0;margin-top:6px"><div><b>' + e(c.nombre) + "</b>" +
+              (c.codigo ? ' <span class="mccl-cod">' + e(c.codigo) + "</span>" : "") +
+              '<div style="color:var(--gray);font-size:.74rem">' + [c.cedula ? "CI " + e(c.cedula) : "sin cédula", c.telefono ? "📱 " + e(c.telefono) : "", e((c.motivos || []).join(", "))].filter(Boolean).join(" · ") + "</div></div>" +
+              '<button type="button" class="btn ghost small" data-nc-abrir="' + e(c.key) + '">Abrir ficha existente</button></div>';
+          }).join("") +
+          '<div style="text-align:right;margin-top:6px"><button type="button" class="btn small" data-nc-forzar>Crear de todos modos</button></div></div>';
+        return;
+      }
+      if (r && r.duplicadoCedula && r.existente) {
+        var c = r.existente;
+        aviso.innerHTML = '<div style="background:#fdecea;border:1px solid #e4b4a8;border-radius:10px;padding:10px;margin:4px 0 8px;font-size:.8rem"><b style="color:#b2452a">' + e(r.error) + "</b>" +
+          '<div style="text-align:right;margin-top:6px"><button type="button" class="btn ghost small" data-nc-abrir="' + e(c.key) + '">Abrir ficha existente</button></div></div>';
+        return;
+      }
+      aviso.innerHTML = '<p class="err" style="color:#B86B6B;font-size:.8rem">' + e(msgErr(r, "No se pudo crear el cliente")) + "</p>";
+    }
+    bg.querySelector("#nc-crear").onclick = function () { enviar(false); };
+    bg.onkeydown = function (ev) { if (ev.key === "Escape") cerrarNuevo(); if (ev.key === "Enter" && ev.target && ev.target.tagName === "INPUT") { ev.preventDefault(); enviar(false); } };
+    var n = bg.querySelector("#nc-nombres"); if (n) n.focus();
   }
   window.MCClientes = {
     render: function (route) { return route.sub === "duplicados" && window.MCClientesDup ? window.MCClientesDup.render() : route.sub === "c" && route.id ? renderFicha(String(route.id)) : route.sub === "docs" ? renderSinAsignar() : renderLista(); },

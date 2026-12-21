@@ -395,8 +395,8 @@ describe("TK154 fotitos de la lista en lote y con caché", () => {
 
 describe("TK154 versión", () => {
   it("caché y motor en TK154", () => {
-assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-19-COMFIX"/);
-    assert.match(file("index.html"), /window\.SUNSU_CACHE = "sunsu-2026-12-19-COMFIX"/);
+assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-21-CLCREAR"/);
+    assert.match(file("index.html"), /window\.SUNSU_CACHE = "sunsu-2026-12-21-CLCREAR"/);
     assert.match(file("supabase/functions/api/sunsu_version.ts"), /sunsu-engine-2026-11-19-TK157/);
   });
 });

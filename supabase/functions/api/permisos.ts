@@ -129,6 +129,7 @@ const ACCION_MODULO: Record<string, Modulo> = {
   horarios_importar: "asistencia", push_clave: "asistencia", push_suscribir: "asistencia",
   getPermisos: "asistencia", savePermiso: "asistencia", updatePermiso: "asistencia",
   getRegistroClientes: "clientes", saveRegistroCliente: "clientes", registrarCliente: "clientes",
+  cl_crear: "clientes",
   cli_list: "clientes", cli_save: "clientes",
   prov_list: "proveedores", prov_save: "proveedores",
   guardarCotizacion: "cotizaciones_cliente", getCotizaciones: "cotizaciones_cliente", getCotizacion: "cotizaciones_cliente",
