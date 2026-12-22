@@ -9,6 +9,7 @@
 //   Bodega Oficina <- CASA (más los envases "en bodega" de cabina_inventario)
 
 import { IVA, PCT_COMISION_PRODUCTO, n, productQtys, round2, s, invCorto, skuCode, type Row } from "./domain.ts";
+import { parseVentaGift } from "./gift_beta.ts";
 
 export const BOD_VENTA = "11111111-1111-4111-8111-111111111111";
 export const BOD_CABINA = "22222222-2222-4222-8222-222222222222";
@@ -649,7 +650,8 @@ export function lineasTicket(t: Row, pvpDe: (codigo: string) => number): LineaTi
   for (const c of [...sunsu(t.compra_pack_3), ...sunsu(t.compra_pack_6)]) out.push({ codigo: c, qty: 1, lista: pvpDe(c), tipo: "paquete" });
   // TK195: NUNCA usar SUNSU-34 ($34.50, gift de $30 inactiva) como PVP de una venta de gift card.
   // El valor real sale de la factura Migo o, si es la línea cobrada, de lo cobrado en el ticket.
-  if (/^\s*SI\b/i.test(s(t.venta_gift))) out.push({ codigo: "GIFT", qty: 1, lista: 0, tipo: "gift" });
+  // DEV-137: cantidad = gift cards vendidas en el ticket («SI, 26-225, 26-226» → 2).
+  if (/^\s*SI\b/i.test(s(t.venta_gift))) out.push({ codigo: "GIFT", qty: Math.max(1, parseVentaGift(t.venta_gift).codigos.length), lista: 0, tipo: "gift" });
   return out;
 }
 

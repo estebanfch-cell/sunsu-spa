@@ -72,8 +72,8 @@ describe("Dashboard Día usa la fecha Ecuador de hoy", () => {
     assert.match(datos, /function dashCopiaObsoleta\(/);
     assert.match(datos, /getDashboardHoy/);
     assert.match(datos, /ymdEc/);
-    assert.match(file("sw.js"), /sunsu-2026-12-21-CLCREAR/);
-    assert.match(file("index.html"), /sunsu-2026-12-21-CLCREAR/);
+    assert.match(file("sw.js"), /sunsu-2026-12-21-GCMULTI/);
+    assert.match(file("index.html"), /sunsu-2026-12-21-GCMULTI/);
   });
 
   it("una copia de ayer no se pinta: hoy siempre devuelve la fecha Ecuador de hoy", () => {

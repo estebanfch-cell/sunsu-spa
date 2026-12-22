@@ -60,7 +60,9 @@ function qtyCajaEn(productos: Row): { total: number; keys: string[] } {
 export function qtyCajaGiftEsperada(p: Row, enviada: number): number | null {
   const fisicas = cajasFisicasDeSlots(p.paq2gcSlots3, p.paq2gcSlots6);
   if (traeMarcaCaja(p)) {
-    const caja = cajaVentaMarcada(p) ? 1 : 0;
+    // DEV-137: X gift cards vendidas con caja → X cajas (1 si no viene cantidad).
+    const cantGc = Math.floor(n(p.gc_cantidad));
+    const caja = cajaVentaMarcada(p) ? (cantGc > 1 ? Math.min(50, cantGc) : 1) : 0;
     if (fisicas === 0 && caja === 0) return null;
     const esperada = fisicas + caja;
     if (enviada === esperada) return esperada;
