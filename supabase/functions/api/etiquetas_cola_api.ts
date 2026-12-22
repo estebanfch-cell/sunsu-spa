@@ -6,6 +6,7 @@ import { extend } from "./handlers.ts";
 import { esVisor } from "./permisos.ts";
 import { s, type Row } from "./domain.ts";
 import { consultar } from "./query.ts";
+import { recortarNombreEtiqueta } from "./etiquetas.ts";
 
 const MAX_ETIQUETAS = 300;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -25,7 +26,7 @@ extend("etiqueta_imprimir", "any", async (p, ctx, ses) => {
   const cantidad = Math.round(Number(String(p.cantidad ?? "").replace(",", ".")));
   if (!(cantidad >= 1)) return { error: "La cantidad tiene que ser 1 o más" };
   const n = Math.min(MAX_ETIQUETAS, cantidad);
-  const nombre = s(p.nombre).replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, 120);
+  const nombre = recortarNombreEtiqueta(s(p.nombre).replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, 120));
   const orden = s(p.orden).replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, 40);
   const consig = p.consig === true || p.consig === 1 || p.consig === "1" || p.consig === "true";
   const id = await ctx.db.rpc("dymo_print_encolar", { p_codigo: codigo, p_nombre: nombre, p_consig: consig, p_orden: orden, p_cantidad: n });

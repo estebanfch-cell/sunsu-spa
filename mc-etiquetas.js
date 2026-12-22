@@ -9,6 +9,71 @@
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
   }
+
+  /** Máximo 2 líneas en el ancho útil de 42 mm (Arial Bold 6.5 pt). Si no cabe, corta con … . */
+  var ETIQ_NOM_ANCHO = 4961, ETIQ_NOM_DEF = 226, ETIQ_NOM_MAP = null;
+  function mapaAnchoNombre() {
+    if (ETIQ_NOM_MAP) return ETIQ_NOM_MAP;
+    var pares = [
+      ["'", 64], [" ,./I\\ijlÍí", 75], ["|", 76], ["!()-:;[]`ft¡·", 90], ["•", 95],
+      ["*r{}", 105], ["°", 108], ['"', 128], ["z", 135],
+      ["#$0123456789J_aceksvxyáé–", 151], ["+<=>^~×", 158],
+      ["?FLTZbdghnopqu¿óúüñ", 165], ["EPSVXYÉ", 181], ["&ABCDHKNRUÁÚÜÑ", 196],
+      ["GOQwÓ", 211], ["M", 226], ["%m", 241], ["W", 256], ["@", 264], ["—…", 271]
+    ];
+    var m = Object.create(null);
+    pares.forEach(function (p) { for (var i = 0; i < p[0].length; i++) m[p[0].charAt(i)] = p[1]; });
+    ETIQ_NOM_MAP = m;
+    return m;
+  }
+  function anchoNombreEtiqueta(texto) {
+    var m = mapaAnchoNombre(), n = 0, i;
+    for (i = 0; i < texto.length; i++) n += m[texto.charAt(i)] || ETIQ_NOM_DEF;
+    return n;
+  }
+  function recortarNombreEtiqueta(nombre) {
+    var raw = String(nombre == null ? "" : nombre).replace(/\s+/g, " ").trim();
+    if (!raw) return "";
+    var words = raw.split(" ").filter(Boolean), lines = [], cur = "";
+    function cabe(t) { return anchoNombreEtiqueta(t) <= ETIQ_NOM_ANCHO; }
+    function partirPalabra(word) {
+      var buf = "", i, ch;
+      for (i = 0; i < word.length; i++) {
+        ch = word.charAt(i);
+        if (buf && !cabe(buf + ch)) { lines.push(buf); buf = ch; }
+        else buf += ch;
+      }
+      return buf;
+    }
+    words.forEach(function (word) {
+      if (!cur) { cur = cabe(word) ? word : partirPalabra(word); return; }
+      var trial = cur + " " + word;
+      if (cabe(trial)) cur = trial;
+      else { lines.push(cur); cur = cabe(word) ? word : partirPalabra(word); }
+    });
+    if (cur) lines.push(cur);
+    if (lines.length <= 2) return raw;
+    var kept = lines.slice(0, 1), resto = lines.slice(1).join(" "), ell = "…", last = "", i, word, trial, buf, ch;
+    var wr = resto.split(" ").filter(Boolean);
+    for (i = 0; i < wr.length; i++) {
+      word = wr[i];
+      trial = last ? last + " " + word : word;
+      if (cabe(trial + ell)) last = trial;
+      else {
+        if (!last) {
+          buf = "";
+          for (var j = 0; j < word.length; j++) {
+            ch = word.charAt(j);
+            if (cabe(buf + ch + ell)) buf += ch;
+            else break;
+          }
+          last = buf;
+        }
+        break;
+      }
+    }
+    return kept.concat([last + ell]).filter(Boolean).join(" ");
+  }
   function toast2(msg, bad) {
     if (typeof toast === "function") toast(msg, bad ? "var(--red, #c0392b)" : "var(--green)");
   }
@@ -38,10 +103,10 @@
       ".l:last-child{page-break-after:auto;break-after:auto}" +
       ".star{position:absolute;top:0.15mm;right:0.4mm;font:700 7pt Arial,sans-serif;line-height:1}" +
       ".meta{text-align:center;font-weight:700;font-size:6pt;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
-      ".nm{text-align:center;font-weight:700;font-size:6.5pt;line-height:1.1;white-space:normal}" +
+      ".nm{text-align:center;font-weight:700;font-size:6.5pt;line-height:1.1;white-space:normal;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;max-height:calc(6.5pt * 1.1 * 2);flex:0 0 auto}" +
       ".l.con .meta,.l.con .nm{padding:0 2.4mm;box-sizing:border-box}" +
-      ".bars{flex:1;min-height:6mm;margin:0.15mm 0 0}.bars svg{width:100%;height:100%;display:block}" +
-      ".cod{text-align:center;font:700 11pt ui-monospace,Menlo,Consolas,monospace;letter-spacing:.03em;line-height:1}";
+      ".bars{flex:1 0 6mm;min-height:6mm;margin:0.15mm 0 0;flex-shrink:0}.bars svg{width:100%;height:100%;display:block}" +
+      ".cod{text-align:center;font:700 11pt ui-monospace,Menlo,Consolas,monospace;letter-spacing:.03em;line-height:1;flex-shrink:0}";
   }
   function una(o) {
     var n = o.n || 1, i = o.i || 1, partes = [];
@@ -51,7 +116,7 @@
     return "<div class='l" + (o.consig ? " con" : "") + "'>" +
       (o.consig ? "<div class='star'>\u2605</div>" : "") +
       (meta ? "<div class='meta'>" + esc(meta) + "</div>" : "") +
-      "<div class='nm'>" + esc(o.nombre || "") + "</div>" +
+      "<div class='nm'>" + esc(recortarNombreEtiqueta(o.nombre || "")) + "</div>" +
       "<div class='bars'>" + (o.svg || "") + "</div>" +
       "<div class='cod'>" + esc(o.codigo) + "</div></div>";
   }

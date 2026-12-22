@@ -53,3 +53,109 @@ export const ETIQUETA_DYMO = {
   alto: "19mm",
   pulgadas: "2 × 3/4 in",
 };
+
+
+/** El nombre en la etiqueta DYMO 51×19 mm: a lo sumo 2 líneas. Si no cabe, se corta con … .
+ *  El código de barras y el texto SUNSU-XX-### no se tapan (son lo más importante).
+ *  Medida: Arial Bold 6.5 pt en los 42 mm útiles del rollo (1.5–43.5 mm), en décimas de píxel a 300 dpi.
+ *  Es un poco más justa que el puente (Arial 6 pt en el mismo ancho), para no pasarnos en el papel. */
+export const ETIQUETA_NOMBRE_MAX_LINEAS = 2;
+export const ETIQUETA_NOMBRE_ANCHO = 4961;
+const PARES_ANCHO: [string, number][] = [
+  ["'", 64],
+  [" ,./I\\ijlÍí", 75],
+  ["|", 76],
+  ["!()-:;[]`ft¡·", 90],
+  ["•", 95],
+  ["*r{}", 105],
+  ["°", 108],
+  ['"', 128],
+  ["z", 135],
+  ["#$0123456789J_aceksvxyáé–", 151],
+  ["+<=>^~×", 158],
+  ["?FLTZbdghnopqu¿óúüñ", 165],
+  ["EPSVXYÉ", 181],
+  ["&ABCDHKNRUÁÚÜÑ", 196],
+  ["GOQwÓ", 211],
+  ["M", 226],
+  ["%m", 241],
+  ["W", 256],
+  ["@", 264],
+  ["—…", 271],
+];
+const ANCHO_NOMBRE = new Map<string, number>();
+for (const [chs, w] of PARES_ANCHO) for (const ch of chs) ANCHO_NOMBRE.set(ch, w);
+const ANCHO_DEF = 226;
+
+export function anchoNombreEtiqueta(texto: string): number {
+  let n = 0;
+  for (const ch of texto) n += ANCHO_NOMBRE.get(ch) ?? ANCHO_DEF;
+  return n;
+}
+
+function partirNombre(texto: string, tope = ETIQUETA_NOMBRE_ANCHO): string[] {
+  const words = texto.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let cur = "";
+  const cabe = (t: string) => anchoNombreEtiqueta(t) <= tope;
+  const partirPalabra = (word: string) => {
+    let buf = "";
+    for (const ch of word) {
+      if (buf && !cabe(buf + ch)) {
+        lines.push(buf);
+        buf = ch;
+      } else buf += ch;
+    }
+    return buf;
+  };
+  for (const word of words) {
+    if (!cur) {
+      cur = cabe(word) ? word : partirPalabra(word);
+      continue;
+    }
+    const trial = cur + " " + word;
+    if (cabe(trial)) cur = trial;
+    else {
+      lines.push(cur);
+      cur = cabe(word) ? word : partirPalabra(word);
+    }
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+/** Parte el nombre en líneas del ancho de la etiqueta, sin recortar. */
+export function lineasNombreEtiqueta(nombre: unknown): string[] {
+  const raw = s(nombre).replace(/\s+/g, " ").trim();
+  return raw ? partirNombre(raw) : [];
+}
+
+/** Nombre listo para imprimir: máximo 2 líneas, con … si no cabe. */
+export function recortarNombreEtiqueta(nombre: unknown, maxLineas = ETIQUETA_NOMBRE_MAX_LINEAS): string {
+  const raw = s(nombre).replace(/\s+/g, " ").trim();
+  if (!raw) return "";
+  const max = Math.max(1, maxLineas);
+  const lines = partirNombre(raw);
+  if (lines.length <= max) return raw;
+  const kept = lines.slice(0, max - 1);
+  const resto = lines.slice(max - 1).join(" ");
+  const ell = "…";
+  let last = "";
+  const cabe = (t: string) => anchoNombreEtiqueta(t) <= ETIQUETA_NOMBRE_ANCHO;
+  for (const word of resto.split(/\s+/).filter(Boolean)) {
+    const trial = last ? last + " " + word : word;
+    if (cabe(trial + ell)) last = trial;
+    else {
+      if (!last) {
+        let buf = "";
+        for (const ch of word) {
+          if (cabe(buf + ch + ell)) buf += ch;
+          else break;
+        }
+        last = buf;
+      }
+      break;
+    }
+  }
+  return [...kept, last + ell].filter(Boolean).join(" ");
+}

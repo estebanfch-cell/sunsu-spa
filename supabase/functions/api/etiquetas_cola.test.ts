@@ -5,6 +5,7 @@ import { MemoryDb } from "./db.ts";
 import { handle } from "./handlers.ts";
 import "./etiquetas_cola_api.ts";
 import { codigoEtiqueta } from "./etiquetas_cola_api.ts";
+import { lineasNombreEtiqueta, recortarNombreEtiqueta } from "./etiquetas.ts";
 import { gateAccion } from "./permisos.ts";
 
 const ID = "6f1d0c52-2f0b-4a53-9a58-0a1b2c3d4e5f";
@@ -72,4 +73,47 @@ test("mc-etiquetas.js usa la cola y no la ventana de impresión", () => {
   assert.match(js, /La impresora de recepción no respondió/);
   assert.doesNotMatch(js, /DYMO Connect/);
   assert.doesNotMatch(js, /window\.open|window\.print/);
+  assert.match(js, /-webkit-line-clamp:2/);
+  assert.match(js, /recortarNombreEtiqueta/);
+  assert.match(js, /flex-shrink:0/);
+});
+
+
+const VK013 = "HARUHARU wonder Black Rice Moisture Airyfit Daily Sunscreen SPF50+/PA++++";
+const VK007 = "[ANUA] Heartleaf Quercetinol Pore Deep Cleansing Foam 150ml";
+const VK014 = "HARUHARU wonder Centella 5% Niacinamide Radiance Gel Cream (90g)";
+
+test("el nombre de la etiqueta cabe en 2 líneas y si no, se corta con …", () => {
+  assert.equal(recortarNombreEtiqueta("Crema"), "Crema");
+  assert.equal(recortarNombreEtiqueta("  Aceite   Limpiador - Eyenlip "), "Aceite Limpiador - Eyenlip");
+  assert.ok(lineasNombreEtiqueta(VK007).length <= 2);
+  assert.equal(recortarNombreEtiqueta(VK007), VK007);
+
+  assert.ok(lineasNombreEtiqueta(VK013).length > 2, "VK-013 se pasaba de 2 líneas y tapaba el código de barras");
+  const c13 = recortarNombreEtiqueta(VK013);
+  assert.ok(c13.endsWith("…"));
+  assert.ok(lineasNombreEtiqueta(c13).length <= 2);
+  assert.ok(!c13.includes("SPF50+/PA++++"));
+  assert.ok(c13.startsWith("HARUHARU wonder Black Rice"));
+
+  assert.ok(lineasNombreEtiqueta(VK014).length > 2);
+  const c14 = recortarNombreEtiqueta(VK014);
+  assert.ok(c14.endsWith("…"));
+  assert.ok(lineasNombreEtiqueta(c14).length <= 2);
+  assert.ok(!c14.includes("(90g)"));
+});
+
+test("etiqueta_imprimir envía el nombre recortado a 2 líneas", async () => {
+  const { db, calls } = mk();
+  const r = await h(db, "etiqueta_imprimir", {
+    token: "cos", codigo: "VK-013", nombre: VK013, consig: false, orden: "Conteo 04-dic", cantidad: 1,
+  });
+  assert.equal(r.ok, true);
+  const envio = calls.find((c) => c.name === "dymo_print_encolar");
+  assert.ok(envio);
+  const nom = String(envio!.args.p_nombre);
+  assert.ok(nom.endsWith("…"));
+  assert.ok(lineasNombreEtiqueta(nom).length <= 2);
+  assert.ok(!nom.includes("SPF50+/PA++++"));
+  assert.equal(envio!.args.p_codigo, "SUNSU-VK-013");
 });
