@@ -1490,12 +1490,11 @@
               x = await pdfPaquete(); if (x && x.doc) docs.push(x);
               else toast2("No encontré el paquete de la clienta", true);
             } else if (sel[i] === "giftcard") {
-              var g = ((K.d && K.d.giftcards) || []).filter(function (y) { return y.uso === "vendida"; })[0];
-              if (g && typeof _gcdPDF === "function") {
-                await new Promise(function (res) {
-                  try { _gcdPDF(function (blob, nom) { if (blob) docs.push({ blob: blob, nom: nom || "gift-card.pdf" }); res(); }); }
-                  catch (eGc) { res(); }
-                });
+              // DEV-137: todas las gift cards vendidas del ticket (no solo la primera).
+              var gs = ((K.d && K.d.giftcards) || []).filter(function (y) { return y.uso === "vendida"; });
+              for (var gi = 0; gi < gs.length; gi++) {
+                var pdfG = await pdfGiftDelTicket(gs[gi]);
+                if (pdfG) docs.push(pdfG);
               }
             }
           }
@@ -1504,6 +1503,28 @@
       });
     }
     toast2("No se pudo preparar el WhatsApp", true);
+  }
+  /** DEV-137: PDF de UNA gift card del ticket, armado fuera de pantalla con sus datos (sirve aunque no esté abierto el generador). */
+  async function pdfGiftDelTicket(g) {
+    if (!g || typeof _gcdPDF !== "function") return null;
+    var v = g;
+    try { var r = await api("gcb_get", { id: g.codigo }); if (r && r.item) v = Object.assign({}, g, r.item); } catch (e0) {}
+    var propio = false, w = null;
+    if (!document.getElementById("gcd-canvas")) {
+      propio = true;
+      w = document.createElement("div"); w.style.cssText = "position:fixed;left:-99999px;top:0;width:10px;height:10px;overflow:hidden";
+      var hid = function (id, val) { return '<input type="hidden" id="' + id + '" value="' + e(val || "") + '">'; };
+      w.innerHTML = '<div>' + hid("gcd-para", v.para) + hid("gcd-de", v.de || v.comprador) + hid("gcd-facial", v.facial || v.servicio || "Facial Premium") + hid("gcd-msg", v.mensaje) + hid("gcd-cod", v.codigo) + hid("gcd-val", v.valido || v.validoTxt) + '<canvas id="gcd-canvas" width="1348" height="896"></canvas></div>';
+      document.body.appendChild(w);
+    }
+    try {
+      if (typeof dibujarGiftCard === "function") { try { dibujarGiftCard(); } catch (e1) {} }
+      await new Promise(function (res) { setTimeout(res, 250); });
+      return await new Promise(function (res) {
+        try { _gcdPDF(function (blob, nom) { res(blob ? { blob: blob, nom: nom || ("gift-card-" + v.codigo + ".pdf") } : null); }); }
+        catch (eGc) { res(null); }
+      });
+    } finally { if (propio && w) w.remove(); }
   }
   function abrirGiftCard(cod) {
     var g = (K.d.giftcards || []).find(function (x) { return x.codigo === cod; }) || { codigo: cod };

@@ -34,6 +34,38 @@ export function extraerCodigosGc(texto: unknown): string[] {
 /** DEV-97: ¿el sufijo es numérico (-1 … -99)? */
 export const sufijoNumerico = (sufijo: unknown): boolean => /^\d{1,2}$/.test(s(sufijo));
 
+/**
+ * DEV-137: venta_gift / colS con varias gift cards: «SI, 26-225, 26-226, nota».
+ * Los códigos son los tramos (separados por coma) que SON un código completo; el resto es la nota.
+ * Así una nota nunca se confunde con un código ni un segundo código con la nota.
+ */
+export type VentaGiftTexto = { tipo: "" | "SI" | "CORTESIA"; codigos: string[]; nota: string };
+export function parseVentaGift(texto: unknown): VentaGiftTexto {
+  const t = s(texto).trim();
+  const m = /^(SI|CORTESIA)\b/i.exec(t);
+  if (!m) return { tipo: "", codigos: [], nota: "" };
+  const tipo = m[1].toUpperCase() as "SI" | "CORTESIA";
+  const partes = t.slice(m[0].length).replace(/^\s*,?\s*/, "").split(",");
+  const codigos: string[] = [];
+  const nota: string[] = [];
+  let enNota = false;
+  for (const raw of partes) {
+    const x = raw.trim();
+    if (!enNota && x && RE_CODIGO_GC_FULL.test(x)) {
+      const c = parseCodigoGc(x)!.codigo;
+      if (!codigos.includes(c)) codigos.push(c);
+      continue;
+    }
+    enNota = true;
+    if (x || nota.length) nota.push(x);
+  }
+  return { tipo, codigos, nota: nota.join(", ").replace(/,\s*$/, "").trim() };
+}
+/** Arma «SI, c1, c2, …, nota» (o CORTESIA). */
+export function armarVentaGift(tipo: "SI" | "CORTESIA", codigos: string[], nota: string): string {
+  return [tipo, ...codigos.map((c) => s(c).trim()).filter(Boolean), ...(s(nota).trim() ? [s(nota).trim()] : [])].join(", ");
+}
+
 /** DEV-97: el texto (columna venta_gift / gift_card, notas…) nombra EXACTAMENTE este código.
  *  «26-206-1» no está en «SI, 26-206-10»; «26-206» no está en «SI, 26-206-B». Si el código no es un YY-NNN, cae a texto. */
 export function textoTieneCodigoGc(texto: unknown, codigo: unknown): boolean {

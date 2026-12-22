@@ -1,5 +1,6 @@
 /** TK206 + TK220: no crear un segundo ticket idéntico o casi idéntico si el primero acaba de entrar (doble toque / reintento). */
 import { esCancelado, facialSku, n, normCedula, normNombre, productQtys, s, skuCode, type Row } from "./domain.ts";
+import { parseVentaGift } from "./gift_beta.ts";
 
 /** Ventana para devolver el ticket ya creado. 15 min cierra el hueco de 2 min 9 s de TK-SO-1978. */
 export const VENTANA_TICKET_DUP_MS = 15 * 60 * 1000;
@@ -24,7 +25,13 @@ function prodsClave(p: Row): string {
   return productQtys(p).filter((x) => x.qty > 0).sort((a, b) => a.sku.localeCompare(b.sku)).map((x) => x.sku + ":" + x.qty).join(",");
 }
 
-/** Huella de un alta: misma clienta, mismo facial, mismo canje, mismos extras/productos y total. */
+/** DEV-137: códigos de gift card vendidos, ordenados. Dos ventas de gift cards distintas nunca son el mismo ticket. */
+export function codigosGiftHuella(p: Row): string {
+  const a = parseVentaGift(p.colS).codigos, b = parseVentaGift(p.venta_gift).codigos;
+  return [...new Set([...a, ...b])].sort().join(",");
+}
+
+/** Huella de un alta: misma clienta, mismo facial, mismo canje, mismos extras/productos, mismas gift cards vendidas y total. */
 export function huellaAltaTicket(p: Row): string {
   return [
     normCedula(p.cedula ?? p.id_3),
@@ -33,6 +40,7 @@ export function huellaAltaTicket(p: Row): string {
     s(p.colQ ?? p.paquete).replace(/\s+/g, " ").trim().toUpperCase(),
     s(p.extras ?? p.servicios_adicionales).replace(/\s+/g, " ").trim().toUpperCase(),
     prodsClave(p),
+    codigosGiftHuella(p),
   ].join("|");
 }
 
@@ -83,6 +91,7 @@ function filaComoAlta(r: Row): Row {
     cedula: r.id_3 ?? r.cedula, facial: r.facial_hecho ?? r.facial, estimado: r.estimado,
     colQ: r.paquete ?? r.colQ, extras: r.servicios_adicionales ?? r.extras,
     productos: r.productos ?? productQtys(r),
+    venta_gift: r.venta_gift ?? r.colS,
     nombre: r.nombre, apellido: r.apellido,
     pack3: r.compra_pack_3, pack6: r.compra_pack_6,
     compra_pack_3: r.compra_pack_3, compra_pack_6: r.compra_pack_6,

@@ -28,7 +28,7 @@ import { cedVariantes, consultar, type Filtro } from "./query.ts";
 import { comisionUnidad, preciosDe, tipoDe, utilidadProducto } from "./productos.ts";
 import { aplicarSnapsATicket, cargarPreciosOc, snapsPorClave } from "./costos_reales.ts";
 import { claveDe } from "./ticket_beta.ts";
-import { extraerCodigosGc, fechaVenta as fechaVentaGift, giftReactivable, leerNotas, normCod as normCodGc, parseCodigoGc, proponerCodigoFisico, siguientesGift, sufijoNumerico, validoPorDefecto, vendidaGift as vendidaGc, type CompradorGc } from "./gift_beta.ts";
+import { armarVentaGift, extraerCodigosGc, fechaVenta as fechaVentaGift, parseVentaGift, giftReactivable, leerNotas, normCod as normCodGc, parseCodigoGc, proponerCodigoFisico, siguientesGift, sufijoNumerico, validoPorDefecto, vendidaGift as vendidaGc, type CompradorGc } from "./gift_beta.ts";
 import { corregirCajasGiftPayload } from "./caja_gift_ticket.ts";
 import { buscarPaquetesEn } from "./paq_buscar.ts";
 import { lineasRecepDe, periodoLabel as periodoRecepLabel, recepcionDeCiclo } from "./comision_recepcion.ts";
@@ -1012,7 +1012,14 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
   if (idem) {
     try {
       const prev = (await consultar(ctx.db, "tickets", { filtros: [{ col: "orig->>idem", op: "eq", val: idem }], limite: 1 })).rows[0];
-      if (prev && !prev.borrado_at) return respuestaTicketRepetido(prev);
+      if (prev && !prev.borrado_at) {
+        // DEV-137: solo el reenvío exacto (misma llave idem) libera una gift nueva que quedó sin ticket.
+        const rep = respuestaTicketRepetido(prev);
+        let lib: string[] = [];
+        try { lib = await liberarGiftsDeReintento(ctx, ses, p, prev); } catch { lib = []; }
+        if (lib.length) rep.gc_liberadas = lib;
+        return rep;
+      }
     } catch { /* sin índice o vista de prueba: sigue el alta normal */ }
   }
   // Staff Enviar (Agenda o Nuevo ticket) crea el ticket. Si hay factura Migo,
@@ -1063,14 +1070,15 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
       const dup = ticketRecienCreado(rec, p, ctx.now);
       if (dup) {
         const num = s(dup.so_num) || s(dup.beta_num);
-        let liberadas: string[] = [];
-        try { liberadas = await liberarGiftsDeReintento(ctx, ses, p, dup); } catch { liberadas = []; }
+        // DEV-137 (26-224 / TK-SO-2305): un ticket parecido NO es un reenvío exacto: no se libera ninguna gift card
+        // recién registrada (la app avisa que NO se creó y ofrece «Crear de todos modos»).
+        const liberadas: string[] = [];
         const codsDup = codigosVentaGift(dup.venta_gift);
         return {
           ok: true, duplicado: true, ticket: num, so_num: s(dup.so_num), beta_num: s(dup.beta_num),
           gc_venta: codsDup.length ? codsDup.map((c) => ({ codigo: c, accion: "vinculada" })) : undefined,
           gc_liberadas: liberadas.length ? liberadas : undefined,
-          mensaje: "Este ticket ya se envió hace un momento (" + num + "). No se creó otro.",
+          mensaje: "No se creó el ticket: ya hay uno igual de esta clienta hace un momento (" + num + "). Si es una venta nueva, toca «Crear de todos modos».",
         };
       }
       if (!p.confirmar_duplicado) {
@@ -1197,6 +1205,9 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
   (base.orig as R).creado_por = s(ses && (ses as { name?: string; nombre?: string }).name) || s(ses && (ses as { name?: string; nombre?: string }).nombre) || s(p.cosmetologa) || actor;
   if (ses && (ses as { uid?: string }).uid) (base.orig as R).creado_por_uid = s((ses as { uid?: string }).uid);
   base.so_num = soNum;
+  const errMulti = await asignarGiftsMultiples(ctx, p);
+  if (errMulti) return { error: errMulti };
+  if (Array.isArray(p.gc_codigos_finales)) base.venta_gift = s(p.colS);
   const errGc = await validarVentaGift(ctx, p);
   if (errGc) return { error: errGc };
   // validarVentaGift ya dejó en cada slot el código final (el pedido, o -B si era de otra persona).
@@ -2358,7 +2369,8 @@ function notasYValorConv(p: R): { notas: string; valor: string; orig: R } {
 export function codigosVentaGift(colS: unknown): string[] {
   const t = s(colS).trim();
   if (!/^SI\b/i.test(t)) return [];
-  return extraerCodigosGc(t);
+  // DEV-137: varias gift cards en un ticket («SI, 26-225, 26-226, nota»): códigos = tramos que son código; el resto, nota.
+  return parseVentaGift(t).codigos;
 }
 function mismoComprador(g: R, cedula: string, nombre: string, apellido: string): boolean {
   const c1 = normCedula(s(g.cedula_comprador)), c2 = normCedula(cedula);
@@ -2459,7 +2471,7 @@ export async function registrarVentaGiftTicket(ctx: Ctx, ses: Ses, p: R, ticket:
   if (!cods.length || ctx.db.prueba) return out;
   const actor = actorOf(ses), ec = ecuadorParts(ctx.now);
   const catsVenta = await ctx.db.all("catalogo").catch(() => [] as R[]);
-  const notaVenta = s(p.gc_nota) || (p.gcVenta && typeof p.gcVenta === "object" ? s((p.gcVenta as R).nota) : "") || s(p.colS).replace(/^[^,]+,\s*[^,]+,?\s*/i, "").trim();
+  const notaVenta = s(p.gc_nota) || (p.gcVenta && typeof p.gcVenta === "object" ? s((p.gcVenta as R).nota) : "") || parseVentaGift(p.colS).nota;
   const facialVenta = s(p.gc_facial) || (p.gcVenta && typeof p.gcVenta === "object" ? s((p.gcVenta as R).facial) : "");
   const servVenta = servicioDesignadoGift({ notas: [facialVenta, notaVenta].filter(Boolean).join(". "), valor: "", sku: "SUNSU-35" } as R, { facial: facialVenta }, catsVenta);
   const venta: R = { dia: ec.d, mes: ec.m, ano: ec.y, cedula_comprador: s(p.cedula), nombre_comprador: s(p.nombre), apellido_comprador: s(p.apellido), sku: "SUNSU-35" };
@@ -2502,6 +2514,48 @@ export async function registrarVentaGiftTicket(ctx: Ctx, ses: Ses, p: R, ticket:
     } catch (e) { out.errores.push(c + ": " + (e instanceof Error ? e.message : String(e))); }
   }
   return out;
+}
+
+/**
+ * DEV-137: cantidad X de gift cards vendidas en UN ticket (venta del ticket, no conversión de paquete).
+ * Digitales: el servidor asigna los X códigos siguientes al guardar (si los previstos siguen libres, se quedan).
+ * Físicas: los X códigos impresos que escribió el personal. Reescribe colS «SI, c1, c2, …, nota».
+ * Devuelve un error claro si faltan códigos físicos o alguno está repetido.
+ */
+export const MAX_GIFTS_POR_TICKET = 50;
+export async function asignarGiftsMultiples(ctx: Ctx, p: R): Promise<string | null> {
+  const cant = Math.floor(n(p.gc_cantidad));
+  if (!(cant > 1)) return null;
+  if (cant > MAX_GIFTS_POR_TICKET) return "Máximo " + MAX_GIFTS_POR_TICKET + " gift cards por ticket";
+  const v = parseVentaGift(p.colS);
+  if (!v.tipo) return null;
+  const pedidos = (Array.isArray(p.gc_codigos) ? p.gc_codigos as unknown[] : v.codigos).map((c) => normCodGc(c)).filter((c) => !!parseCodigoGc(c));
+  const fisica = /fisic/i.test(s(p.gc_tipo));
+  let finales: string[] = [];
+  if (fisica) {
+    const vistos = new Set<string>();
+    for (const c of pedidos) {
+      if (vistos.has(c)) return "El código " + c + " está repetido en este ticket";
+      vistos.add(c);
+    }
+    if (pedidos.length !== cant) return "Escribe los " + cant + " códigos de las gift cards físicas (hay " + pedidos.length + ")";
+    finales = pedidos;
+  } else if (ctx.db.prueba) {
+    finales = pedidos.slice(0, cant);
+    while (finales.length < cant) finales.push("TEST-" + (finales.length + 1));
+  } else {
+    const rows = await ctx.db.all("gift_cards");
+    const libres = new Set(siguientesGift(rows, String(ecuadorParts(ctx.now).y).slice(-2), cant + pedidos.length + 5).map((x) => normCodGc(x.codigo)));
+    for (const c of pedidos) if (finales.length < cant && libres.has(c) && !finales.includes(c)) finales.push(c);
+    if (finales.length < cant) {
+      const yy = String(ecuadorParts(ctx.now).y).slice(-2);
+      for (const x of siguientesGift(rows, yy, cant - finales.length, {}, finales)) if (!finales.includes(normCodGc(x.codigo))) finales.push(normCodGc(x.codigo));
+    }
+  }
+  const nota = s(p.gc_nota).trim() || v.nota;
+  p.colS = armarVentaGift(v.tipo, finales, nota);
+  p.gc_codigos_finales = finales;
+  return null;
 }
 
 reg("registrarGC", "any", async (p, ctx, ses) => {
@@ -3398,6 +3452,15 @@ reg("guardarGCDigital", "any", async (p, ctx, ses) => {
     const row = (await ctx.db.all("gift_cards")).find((r) => s(r.origin) === "test" && s(r.codigo_gc) === s(p.codigo));
     if (row) await ctx.db.write(actorOf(ses), "gift_cards", "update", { sheet_row: row.sheet_row }, { orig: { ...((row.orig || {}) as R), digital: { mensaje: s(p.mensaje), ts: ecuadorParts(ctx.now).isoWall, por: ses.name } } });
     return { ok: true, prueba: true };
+  }
+  // DEV-137: no se emite/guarda la tarjeta digital de una gift card que no está vendida (disponible o eliminada).
+  {
+    const k = s(p.codigo).trim().toUpperCase();
+    const filas = (await ctx.db.all("gift_cards")).filter((r) => s(r.codigo_gc).trim().toUpperCase() === k);
+    const viva = filas.find((r) => !r.borrado_at);
+    if (!k || !viva || !vendidaGc(viva)) {
+      return { error: "La gift card " + s(p.codigo).trim() + " no está vendida" + (filas.length && !viva ? " (está eliminada)" : " (está disponible)") + ". Regístrala primero en un ticket; no se generó el PDF.", gc_no_vendida: true };
+    }
   }
   const store = await kvGet(ctx.db, "SUNSU_GC_DIGITALES");
   const gc = { mensaje: s(p.mensaje), ts: ecuadorParts(ctx.now).isoWall, por: ses.name, imagen: s(p.imagen).startsWith("http") ? s(p.imagen) : "", codigo: s(p.codigo), para: s(p.para), de: s(p.de), facial: s(p.facial), valido: s(p.valido), usuario: s(p.usuario) || ses.name };

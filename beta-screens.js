@@ -458,7 +458,7 @@ window.PROVS=PROVS; window.EXTRAS=EXTRAS; window.PAQ3=PAQ3; window.PAQ6=PAQ6;
 
 // ══════ STATE ══════
 let CU=null, pinInput='', selUID=null;
-function newT(){return{lineDesc:{},fotosAntes:[],fotosDespues:[],esSunsu:false,tipoIdentificacion:'cedula',cedula:'',nombre:'',apellido:'',factura:'',fechaRet:'',estado:'',recom:'',notas:'',facial:null,cobro:null,canjeOtro:false,notaCanje:'',codigoGC:'',gcAplica:0,gcSaldo:0,_gcUsado:0,_gcDif:0,_gcFacial:'',_gcEtiqueta:'',justificacionDescuento:'',justificacionMotivo:'',justificacionOtra:'',gcPagoLinea:null,usoPaq:'',pack3:null,pack6:null,paq2gc:false,paq2gcNota:'',paq2gcSlots:[],paq2gcSlots3:[],paq2gcSlots6:[],paq2gcN:0,extras:{},extrasCourtesy:{},extrasCourtesyReason:{},otroExtra:'',productos:{},gcVenta:{activo:false,tipo:'digital',valor:65,caja:false,codigo:'',nota:'',cortesia:false},descuento:{tipo:null,pct:0,custom:0,customMode:'valor',customPct:0,customTarget:'Total'}};}
+function newT(){return{lineDesc:{},fotosAntes:[],fotosDespues:[],esSunsu:false,tipoIdentificacion:'cedula',cedula:'',nombre:'',apellido:'',factura:'',fechaRet:'',estado:'',recom:'',notas:'',facial:null,cobro:null,canjeOtro:false,notaCanje:'',codigoGC:'',gcAplica:0,gcSaldo:0,_gcUsado:0,_gcDif:0,_gcFacial:'',_gcEtiqueta:'',justificacionDescuento:'',justificacionMotivo:'',justificacionOtra:'',gcPagoLinea:null,usoPaq:'',pack3:null,pack6:null,paq2gc:false,paq2gcNota:'',paq2gcSlots:[],paq2gcSlots3:[],paq2gcSlots6:[],paq2gcN:0,extras:{},extrasCourtesy:{},extrasCourtesyReason:{},otroExtra:'',productos:{},gcVenta:{activo:false,tipo:'digital',valor:65,caja:false,codigo:'',nota:'',cortesia:false,cantidad:1,codigos:[]},descuento:{tipo:null,pct:0,custom:0,customMode:'valor',customPct:0,customTarget:'Total'}};}
 let T=newT();
 let GC={tipo:'digital',valor:65,caja:false,nota:'',codigo:'',nombre:'',apellido:'',cedula:''};
 
@@ -1565,13 +1565,18 @@ function renderTicket(c){
       '<div style="flex:1;min-width:0"><label>Total (con IVA)</label><input id="gcv-tot" type="number" inputmode="decimal" step="0.01" min="0" placeholder="Ej: 150" value="'+(T.gcVenta&&T.gcVenta.valor?T.gcVenta.valor:'')+'" oninput="onGcValorIva(this.value)"></div>'+
     '</div><div id="gcv-iva">'+_gcDesgloseHtml(T.gcVenta&&T.gcVenta.valor)+'</div></div>'+
     (_gcCort?'<div style="background:var(--green-l);border:1.5px solid var(--green);border-radius:9px;padding:9px 12px;margin-bottom:10px;font-size:0.78rem;color:var(--green);font-weight:600">🎁 Gift Card de cortesía — $0.00 para el cliente</div>':'')+
-    '<div class="field"><label>Código GC</label>'+
+    '<div class="field"><label>Cantidad de gift cards</label>'+
+      '<input type="number" id="gc-cant-inp" inputmode="numeric" min="1" max="50" step="1" value="'+_gcCant()+'" onchange="setGCCantidad(this.value)" style="width:110px;padding:9px 11px;border:1.5px solid var(--cream-d);border-radius:9px;font-size:0.84rem;font-family:inherit;outline:none">'+
+      '<div style="font-size:0.65rem;color:var(--gray);margin-top:4px">Si compran varias a la vez (2, 5, 10…), pon la cantidad: se generan los códigos seguidos en este mismo ticket.</div>'+
+    '</div>'+
+    '<div class="field"><label>'+(_gcCant()>1?(_gcFis?'Códigos GC físicos ('+_gcCant()+')':'Códigos GC ('+_gcCant()+')'):'Código GC')+'</label>'+
       '<div style="display:flex;gap:7px;align-items:center">'+
         '<input type="text" id="gc-codigo-inp" placeholder="Ej: 26-071..." value="'+(T.gcVenta&&T.gcVenta.codigo||'')+'" oninput="if(T.gcVenta){T.gcVenta.codigo=this.value;T.gcVenta.gcFila=null;updatePreview();}" style="flex:1;padding:9px 11px;border:1.5px solid var(--cream-d);border-radius:9px;font-size:0.84rem;font-family:inherit;outline:none">'+
         '<button onclick="generarCodigoGC()" id="gc-gen-btn" style="padding:9px 12px;background:var(--pink);color:white;border:none;border-radius:9px;font-size:0.75rem;font-weight:700;cursor:pointer;flex-shrink:0;white-space:nowrap">🎲 Generar</button>'+
       '</div>'+
       '<div id="gc-codigo-badge" style="display:'+(T.gcVenta&&T.gcVenta.codigo&&T.gcVenta.gcFila?'block':'none')+';font-size:0.65rem;color:var(--green);margin-top:4px">✅ Código '+(T.gcVenta&&T.gcVenta.codigo||'')+' reservado</div>'+
       '<div id="gc-sig-hint" class="gc-sig-hint" style="display:none"></div>'+
+      (_gcCant()>1?_gcMultiHtml():'')+
     '</div>'+
     '<div class="field"><label>Descripción / Nota</label>'+
       '<textarea placeholder="Ej: regalo cumpleaños, incluye topping PDRN..." oninput="if(T.gcVenta)T.gcVenta.nota=this.value">'+(T.gcVenta&&T.gcVenta.nota||'')+'</textarea>'+
@@ -2656,7 +2661,75 @@ function _gcSigPintar(id){
     },60);
   }).observe(document.documentElement,{childList:true,subtree:true});
 })();
+// ══════ DEV-137: cantidad X de gift cards en un mismo ticket (venta; la conversión de paquete sigue 1 por 1) ══════
+function _gcCant(){ var c=Math.floor(Number(T.gcVenta&&T.gcVenta.cantidad)||1); return Math.max(1,Math.min(50,c)); }
+function _gcEsCod(c){ return /^\d{2}-\d{3,}(?:-(?:[A-Za-z]+|\d{1,2}))?$/.test(String(c||'').trim()); }
+/** Códigos de la venta: el primero es T.gcVenta.codigo; con cantidad > 1 siguen T.gcVenta.codigos[1..]. */
+function _gcCodigosVenta(){
+  var g=T.gcVenta; if(!g) return [];
+  var n=_gcCant(), out=[String(g.codigo||'').trim()];
+  var cs=Array.isArray(g.codigos)?g.codigos:[];
+  for(var i=1;i<n;i++) out.push(String(cs[i]||'').trim());
+  return out;
+}
+function _gcMultiHtml(){
+  var g=T.gcVenta||{}, n=_gcCant(), fis=g.tipo==='fisica', cs=_gcCodigosVenta(), h='<div id="gc-multi" style="margin-top:7px">';
+  if(fis){
+    for(var i=1;i<n;i++){
+      h+='<input type="text" class="gc-cod-extra" data-i="'+i+'" placeholder="Código físico '+(i+1)+' de '+n+'" value="'+String(cs[i]||'').replace(/"/g,'&quot;')+'" oninput="setGCCodigoExtra('+i+',this.value)" style="width:100%;box-sizing:border-box;margin-top:5px;padding:9px 11px;border:1.5px solid var(--cream-d);border-radius:9px;font-size:0.84rem;font-family:inherit;outline:none">';
+    }
+    h+='<div style="font-size:0.65rem;color:var(--gray);margin-top:4px">Escribe el código impreso de cada tarjeta física.</div>';
+  } else {
+    var ok=cs.filter(function(c){return c;});
+    h+='<div id="gc-multi-lista" style="font-size:0.74rem;color:var(--pink-d);font-weight:600">'+(ok.length>1?'Códigos: '+ok.join(', '):'Toca 🎲 Generar para ver los '+n+' códigos seguidos')+'</div>';
+  }
+  var v=Number(g.valor)||65;
+  if(!g.cortesia) h+='<div style="font-size:0.7rem;color:#555;margin-top:3px">'+n+' × $'+v.toFixed(2)+' = $'+(n*v).toFixed(2)+' con IVA'+(g.caja?' + '+n+' cajas':'')+'</div>';
+  return h+'</div>';
+}
+function setGCCantidad(v){
+  if(!T.gcVenta) T.gcVenta={activo:true,tipo:'digital',valor:65,codigo:'',nota:'',cortesia:false};
+  var n=Math.floor(Number(v)||1); n=Math.max(1,Math.min(50,n));
+  T.gcVenta.cantidad=n;
+  if(n>1) T.gcVenta.activo=true;
+  if(T.gcVenta.tipo!=='fisica'&&T.gcVenta.codigo){ generarCodigoGC(); return; }
+  _syncCajaGiftQty();
+  if(typeof renderTicket==='function') renderTicket(document.getElementById('content')); else updatePreview();
+}
+function setGCCodigoExtra(i,v){
+  if(!T.gcVenta) return;
+  if(!Array.isArray(T.gcVenta.codigos)) T.gcVenta.codigos=[];
+  T.gcVenta.codigos[i]=String(v||'').trim();
+  updatePreview();
+}
+function _gcGenerarMulti(n){
+  var btn=document.getElementById('gc-gen-btn');
+  var usedFilas=_allReservedFilas(-1,-1,true), usedCodigos=_allReservedCodigos(-1,-1,true);
+  fetch(APPS_SCRIPT_URL+'?action=getCodigosGC&n='+n+'&excludeFilas='+encodeURIComponent(usedFilas.join(','))+'&excludeCodigos='+encodeURIComponent(usedCodigos.join(',')))
+    .then(function(r){return r.json();})
+    .then(function(d){
+      if(btn){btn.disabled=false;btn.textContent='🎲 Generar';}
+      var cs=(d&&d.codigos)||[];
+      if(!d||d.error||cs.length<n){toast('❌ '+((d&&d.error)||'No se pudieron generar los '+n+' códigos'),'#B86B6B');return;}
+      if(!T.gcVenta) T.gcVenta={activo:true,tipo:'digital',valor:65,codigo:'',nota:'',cortesia:false};
+      T.gcVenta.codigos=cs.slice(0,n).map(function(x){return typeof x==='object'&&x?String(x.codigo||''):String(x||'');});
+      T.gcVenta.codigo=T.gcVenta.codigos[0];
+      T.gcVenta.gcFila=(cs[0]&&typeof cs[0]==='object')?(cs[0].fila||null):null;
+      T.gcVenta.activo=true;
+      var inp=document.getElementById('gc-codigo-inp'); if(inp) inp.value=T.gcVenta.codigo;
+      var badge=document.getElementById('gc-codigo-badge'); if(badge){badge.style.display='block';badge.textContent='✅ '+n+' códigos reservados';}
+      var lst=document.getElementById('gc-multi-lista'); if(lst) lst.textContent='Códigos: '+T.gcVenta.codigos.join(', ');
+      toast('✅ Códigos '+T.gcVenta.codigos[0]+' a '+T.gcVenta.codigos[n-1]+' generados','var(--green)');
+      updatePreview();
+    })
+    .catch(function(){ if(btn){btn.disabled=false;btn.textContent='🎲 Generar';} toast('❌ No se pudieron generar los códigos','#B86B6B'); });
+}
 function generarCodigoGC(){
+  if(_gcCant()>1 && !(T.gcVenta&&T.gcVenta.tipo==='fisica')){
+    var b0=document.getElementById('gc-gen-btn'); if(b0){b0.disabled=true;b0.textContent='⏳...';}
+    _gcGenerarMulti(_gcCant());
+    return;
+  }
   var btn=document.getElementById('gc-gen-btn');
   if(btn){btn.disabled=true;btn.textContent='⏳...';}
   // Exclude all filas already reserved in this ticket
@@ -2764,7 +2837,7 @@ function _cajasPaq2gc(){
 }
 function _syncCajaGiftQty(){
   if(typeof _setCajaGift!=='function') return;
-  _setCajaGift(((T.gcVenta&&T.gcVenta.caja)?1:0)+_cajasPaq2gc());
+  _setCajaGift(((T.gcVenta&&T.gcVenta.caja)?(typeof _gcCant==="function"?_gcCant():1):0)+_cajasPaq2gc());
 }
 function toggleCajaGift(){
   if(!T.gcVenta) T.gcVenta={activo:true,tipo:'digital',valor:65,codigo:'',nota:'',cortesia:false,caja:false};
@@ -3391,7 +3464,7 @@ function updatePreview(){
   // Gift Card venta
   const gcV=T.gcVenta;
   const gcEsCort=gcV&&gcV.cortesia;
-  const gcVTotal=(gcV&&gcV.activo&&(gcV.codigo||gcV.deFactura)&&!gcEsCort)?(gcV.valor||65):0;
+  const gcVTotal=(gcV&&gcV.activo&&(gcV.codigo||gcV.deFactura)&&!gcEsCort)?(gcV.valor||65)*_gcCant():0;
 
   // Descuento por línea (antes del descuento del ticket)
   const _LD=_ldAplicar();
@@ -3465,7 +3538,7 @@ function updatePreview(){
   });});
   if(gcV&&gcV.activo&&(gcV.codigo||gcV.deFactura)){
     if(gcEsCort) _fila(1,gcV.codigo,'Gift Card',0,'cortesía');
-    else if(gcVTotal>0) _fila(1,gcV.codigo||'SUNSU-35','Gift Card '+(gcV.tipo==='fisica'?'física':'digital'),gcVTotal);
+    else if(gcVTotal>0) _fila(_gcCant(),_gcCant()>1?_gcCodigosVenta().filter(function(c){return c;}).join(', '):(gcV.codigo||'SUNSU-35'),'Gift Card '+(gcV.tipo==='fisica'?'física':'digital'),gcV.valor||65);
   }
   // Mismo formato que el detalle del ticket (aprobado): Código | Descripción | Cant. | Precio unit. (sin IVA) | Total
   // t491u: por línea Subtotal (sin IVA) · IVA · Total (con IVA); en el iPhone van en una franja compacta bajo la línea.
@@ -3881,6 +3954,13 @@ function enviarTicket(){
     if(_idet&&_idet.error){ toast(_idet.error,'#B86B6B'); if(typeof _identHint==='function') _identHint(); return; }
     if(_idet&&_idet.valor){ T.cedula=_idet.valor; if(cedEl) cedEl.value=_idet.valor; if(_idet.tipo&&_idet.tipo!=='cedula'&&_idet.tipo!==(T.tipoIdentificacion||'cedula')&&_idet.tipo==='ruc'){ T.tipoIdentificacion='ruc'; if(_tipoEl) _tipoEl.value='ruc'; } }
   }
+  // DEV-137: con cantidad > 1, todos los códigos deben estar.
+  if(T.gcVenta&&T.gcVenta.activo&&_gcCant()>1){
+    var _csM=_gcCodigosVenta(), _faltaM=_csM.filter(function(c){return !c;}).length;
+    if(_faltaM){ toast(T.gcVenta.tipo==='fisica'?('Escribe los '+_gcCant()+' códigos de las gift cards físicas'):('Toca 🎲 Generar para obtener los '+_gcCant()+' códigos'),'#B86B6B'); return; }
+    var _repM=_csM.filter(function(c,i){return _csM.indexOf(c)!==i;});
+    if(_repM.length){ toast('El código '+_repM[0]+' está repetido en este ticket','#B86B6B'); return; }
+  }
   const tieneAlgo=T.facial||T.pack3||T.pack6||Object.values(T.extras).some(v=>v)||Object.values(T.productos).some(q=>q>0)||(T.gcVenta&&T.gcVenta.activo&&(T.gcVenta.codigo||T.gcVenta.deFactura));
   if(!tieneAlgo){toast('Agrega al menos un servicio o producto','#B86B6B');return;}
   if(T.facial&&!T.cobro){toast('Indica cómo se cobra el facial','#B86B6B');return;}
@@ -3950,10 +4030,11 @@ function enviarTicket(){
 
   // Col S: Venta Gift Card (desde accordion del ticket)
   const gcV=T.gcVenta;
+  const _gcCodsCol=(gcV&&_gcCant()>1)?_gcCodigosVenta().filter(function(c){return c;}):[gcV&&gcV.codigo];
   const colS=(gcV&&gcV.activo&&gcV.codigo)
     ?(gcV.cortesia
-      ?'CORTESIA, '+gcV.codigo+(gcV.nota?', '+gcV.nota:'')
-      :'SI, '+gcV.codigo+(gcV.nota?', '+gcV.nota:''))
+      ?'CORTESIA, '+_gcCodsCol.join(', ')+(gcV.nota?', '+gcV.nota:'')
+      :'SI, '+_gcCodsCol.join(', ')+(gcV.nota?', '+gcV.nota:''))
     :'';
 
   // Col U/V: Paquetes
@@ -3994,7 +4075,7 @@ function enviarTicket(){
   // GC vendida: agregar su valor al estimado (igual que en updatePreview)
   const _gcVenta=T.gcVenta;
   const _gcVTotal=(_gcVenta&&_gcVenta.activo&&(_gcVenta.codigo||_gcVenta.deFactura)&&!_gcVenta.cortesia)
-    ?(_gcVenta.valor||65):0;
+    ?(_gcVenta.valor||65)*_gcCant():0;
   const _totBruto=_estF+_estPack+_estProd+_gcVTotal;
   // Apply discount
   let _dscMonto=0, _dscLabel='';
@@ -4086,6 +4167,9 @@ function enviarTicket(){
     paq2gcSlots3:   (T.paq2gcSlots3||[]).filter(function(s){return s&&s.codigo;}),
     paq2gcSlots6:   (T.paq2gcSlots6||[]).filter(function(s){return s&&s.codigo;}),
     gcCaja:         !!(T.gcVenta && T.gcVenta.caja),
+    gc_cantidad:    (T.gcVenta && T.gcVenta.activo) ? _gcCant() : 1,
+    gc_tipo:        (T.gcVenta && T.gcVenta.tipo) || 'digital',
+    gc_codigos:     (T.gcVenta && T.gcVenta.activo && _gcCant()>1) ? _gcCodigosVenta().filter(function(c){return c;}) : undefined,
     cobrado:        cobrado,
     cobTipo:        compTxt,
     colQ:           colQ,
@@ -4238,20 +4322,10 @@ function enviarTicket(){
     clearTimeout(_lentoT);
     if(d&&d.error){ window._envEnviando=false; toast('❌ '+d.error,'#B86B6B'); if(btn){btn.disabled=false;btn.textContent='✓ Enviar Ticket';} return; }
     if(d&&d.duplicado){
-      window._envEnviando=false; toast('✅ '+(d.mensaje||('Este ticket ya se envió ('+(d.ticket||d.so_num||'')+')')),'#6A9E7A');
-      // 28/11: si ese ticket vendió una gift card digital, igual se abre su tarjeta para armarla y enviarla.
-      var _dupGc=(d.gc_venta||[]).map(function(x){return x&&x.codigo;}).filter(Boolean);
-      var _dupDe=((payload.nombre||'')+' '+(payload.apellido||'')).trim();
-      var _dupTipo=(_gcV&&_gcV.tipo)||'digital';
-      if(typeof _ticketNuevoEnBlanco==='function') _ticketNuevoEnBlanco(); else T=newT();
+      // DEV-137 (26-224): un «duplicado» NO guardó este ticket. Antes salía ✅ y se perdía la venta.
+      window._envEnviando=false;
       if(btn){btn.disabled=false;btn.textContent='✓ Enviar Ticket';}
-      if(_dupGc.length&&_dupTipo!=='fisica'&&typeof procesarColaGCD==='function'){
-        window._gcdPostCola=null;
-        window._gcdCola=_dupGc.map(function(c){return {codigo:c, de:_dupDe, tipo:_dupTipo};});
-        procesarColaGCD();
-        return;
-      }
-      if(typeof renderTicket==='function') renderTicket(document.getElementById('content'));
+      _avisoTicketNoCreado(d, payload, btn);
       return;
     }
     if(d&&d.pendiente_aprobar){
@@ -4320,7 +4394,11 @@ function enviarTicket(){
     // ── COLA de Gift Cards Digitales: venta directa + conversiones de paquete ──
     // Digitales → se arman de una; físicas → se pregunta; varias → botón ➡️ Siguiente
     window._gcdCola=[];
-    if(_gcVendida) window._gcdCola.push({codigo:_gcV.codigo, de:_cliNom, tipo:_gcV.tipo||'digital'});
+    if(_gcVendida){
+      var _codsCola=(_gcV&&_gcCant()>1)?_gcCodigosVenta().filter(function(c){return c;}):[_gcV.codigo];
+      if(_gcCant()>1&&d&&Array.isArray(d.gc_venta)&&d.gc_venta.length>=_gcCant()) _codsCola=d.gc_venta.map(function(x){return x&&x.codigo;}).filter(Boolean);
+      _codsCola.forEach(function(c){ window._gcdCola.push({codigo:c, de:_cliNom, tipo:_gcV.tipo||'digital'}); });
+    }
     // Códigos finales del servidor (si hubo sufijo -B, la cola no arma la tarjeta con el número viejo).
     var _slotsFin=(d&&d.gc_slots&&d.gc_slots.length)?d.gc_slots:(_slotsGC||[]);
     _slotsFin.forEach(function(s){ window._gcdCola.push({codigo:s.codigo, de:_cliNom, tipo:s.tipo||'digital'}); });
@@ -4386,6 +4464,51 @@ function avisoGrande(msg, color){
 }
 
 // ══════ COLA DE GIFT CARDS DIGITALES (venta + conversiones de paquete) ══════
+// DEV-137: el servidor respondió duplicado → este ticket NO se guardó. Aviso claro y opción de crearlo igual.
+function _avisoTicketNoCreado(d, payload, btn){
+  var prev=document.getElementById('aviso-no-creado'); if(prev) prev.remove();
+  var num=(d&&(d.so_num||d.ticket||d.beta_num))||'';
+  var ov=document.createElement('div');
+  ov.id='aviso-no-creado';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(26,39,68,0.45);z-index:999998;display:flex;align-items:center;justify-content:center;padding:24px';
+  ov.innerHTML='<div style="background:white;border-radius:18px;padding:24px 20px;max-width:380px;width:100%;text-align:center;box-shadow:0 18px 50px rgba(0,0,0,0.3);border-top:6px solid #B86B6B">'
+    +'<div style="font-size:1.05rem;font-weight:800;color:#B86B6B;margin-bottom:8px">⚠️ No se creó el ticket</div>'
+    +'<div style="font-size:0.86rem;color:var(--navy);line-height:1.5;margin-bottom:16px">Ya hay un ticket igual de esta clienta hace un momento'+(num?' ('+num+')':'')+'. Este ticket NO quedó guardado.<br><br>Si es una venta nueva (por ejemplo, otra gift card), toca «Crear de todos modos».</div>'
+    +'<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">'
+    +'<button id="anc-no" style="padding:11px 16px;background:white;color:var(--navy);border:1.5px solid var(--navy);border-radius:11px;font-size:0.8rem;font-weight:700;cursor:pointer">Volver al ticket</button>'
+    +'<button id="anc-si" style="padding:11px 16px;background:var(--pink);color:white;border:none;border-radius:11px;font-size:0.8rem;font-weight:700;cursor:pointer">Crear de todos modos</button>'
+    +'</div></div>';
+  document.body.appendChild(ov);
+  ov.querySelector('#anc-no').onclick=function(){ ov.remove(); toast('No se creó el ticket. Revisa los datos y vuelve a enviar si hace falta.','#C9A227'); };
+  ov.querySelector('#anc-si').onclick=function(){
+    ov.remove();
+    var b2=Object.assign({}, payload||{}, {forzar_duplicado:true});
+    if(btn){btn.disabled=true;btn.textContent='⏳ Enviando...';}
+    window._envEnviando=true;
+    fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(b2)})
+      .then(function(r){return r.json();})
+      .then(function(d2){
+        window._envEnviando=false;
+        if(!d2||d2.error||!d2.ok){ toast('❌ '+((d2&&d2.error)||'No se pudo crear el ticket'),'#B86B6B'); if(btn){btn.disabled=false;btn.textContent='✓ Enviar Ticket';} return; }
+        var g=T.gcVenta, cods=(g&&g.activo&&g.codigo)?(_gcCant()>1?_gcCodigosVenta().filter(function(c){return c;}):[g.codigo]):[];
+        if(Array.isArray(d2.gc_venta)&&d2.gc_venta.length) cods=d2.gc_venta.map(function(x){return x&&x.codigo;}).filter(Boolean).concat(cods.filter(function(c){return !(d2.gc_venta||[]).some(function(x){return x&&x.codigo===c;});}));
+        var de=((payload&&payload.nombre)||'')+' '+((payload&&payload.apellido)||'');
+        var tipo=(g&&g.tipo)||'digital';
+        toast('✅ '+((d2.ticket||d2.beta_num||d2.so_num)||'Ticket')+' registrado','#6A9E7A');
+        if(typeof _ticketNuevoEnBlanco==='function') _ticketNuevoEnBlanco(); else T=newT();
+        if(btn){btn.disabled=false;btn.textContent='✓ Enviar Ticket';}
+        if(cods.length&&typeof procesarColaGCD==='function'){
+          window._gcdPostCola=null;
+          window._gcdCola=cods.map(function(c){return {codigo:c, de:de.trim(), tipo:tipo};});
+          procesarColaGCD();
+          return;
+        }
+        if(typeof renderTicket==='function') renderTicket(document.getElementById('content'));
+      })
+      .catch(function(e){ window._envEnviando=false; toast('❌ Error: '+((e&&e.message)||e),'#B86B6B'); if(btn){btn.disabled=false;btn.textContent='✓ Enviar Ticket';} });
+  };
+}
+
 function procesarColaGCD(){
   var cola=window._gcdCola||[];
   if(!cola.length){
@@ -4926,7 +5049,28 @@ function _gcdGuardarRegistro(){
   }).catch(function(){});
 }
 
+// DEV-137: no emitir el PDF/WhatsApp de una gift card que no está vendida (disponible) o está eliminada.
+function _gcdVerificarVendida(cod){
+  cod=String(cod||'').trim();
+  if(!cod) return Promise.resolve({ok:false, msg:'Escribe el código de la gift card'});
+  if(typeof api!=='function') return Promise.resolve({ok:true});
+  return Promise.resolve(api('gcb_get',{id:cod})).then(function(r){
+    if(!r||r.error){
+      if(r&&/no encontrada/i.test(String(r.error))) return {ok:false, msg:'La gift card '+cod+' no existe. No se generó el PDF.'};
+      return {ok:true}; // sin permiso o sin conexión: no bloquear
+    }
+    var e=r.item&&r.item.estado;
+    if(e==='disponible'||e==='eliminada') return {ok:false, msg:'La gift card '+cod+' no está vendida ('+(e==='eliminada'?'eliminada':'disponible')+'). Regístrala primero en un ticket. No se generó el PDF.'};
+    return {ok:true};
+  }).catch(function(){ return {ok:true}; });
+}
 function descargarGiftCard(){
+  _gcdVerificarVendida(_gcdVal('gcd-cod')).then(function(v){
+    if(!v.ok){ toast('❌ '+v.msg,'#B86B6B'); return; }
+    _descargarGiftCardOk();
+  });
+}
+function _descargarGiftCardOk(){
   _gcdGuardarRegistro();
   _gcdPDF(function(blob,nombre){
     if(blob){
@@ -5118,6 +5262,12 @@ function _entregarPDF(doc, nombre){
 
 
 function compartirGiftCard(){
+  _gcdVerificarVendida(_gcdVal('gcd-cod')).then(function(v){
+    if(!v.ok){ toast('❌ '+v.msg,'#B86B6B'); return; }
+    _compartirGiftCardOk();
+  });
+}
+function _compartirGiftCardOk(){
   _gcdGuardarRegistro();
   // El mensaje ya viaja DENTRO del PDF (página 3) — se envía solo el archivo, sin texto
   _gcdPDF(function(blob,nombre){

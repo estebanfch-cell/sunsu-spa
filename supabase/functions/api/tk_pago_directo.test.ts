@@ -16,7 +16,7 @@ const root = new URL("../../../", import.meta.url);
 const file = (p: string) => readFileSync(new URL(p, root), "utf8");
 const CLAVE = "TK-SO-2244";
 const NOTAS = "Paquete convertido en gift cards. Gift vendida y dos cajas.";
-const CACHE = "sunsu-2026-12-21-CLCREAR";
+const CACHE = "sunsu-2026-12-21-GCMULTI";
 
 function semilla() {
   const db = new MemoryDb();
