@@ -761,6 +761,10 @@ extend("tk_guardar", "any", async (p, ctx, ses) => {
   const out = await reflags(ctx, ses, p, await guardarTodo(ctx, ses, r, p));
   if (out && !out.error) {
     try {
+      const { cerrarSolicitudesDeRegistro } = await import("./avisos_auto.ts");
+      await cerrarSolicitudesDeRegistro(ctx, actorOf(ses), "ticket_detalle", s(out.clave || p.clave), "auto: ticket editado directamente por admin");
+    } catch { /* el ticket ya quedó */ }
+    try {
       const { programarRefrescoPreRol } = await import("./rol_admin_api.ts");
       const cosm = s((r as { atendido_por?: unknown }).atendido_por) || s(p.atendido_por) || s(p.cosmetologa);
       programarRefrescoPreRol(ctx, ses, cosm ? [cosm] : undefined);

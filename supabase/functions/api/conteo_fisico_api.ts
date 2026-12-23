@@ -447,6 +447,8 @@ function itemDeFila(x: Row, data: Awaited<ReturnType<typeof cargarDatosAvisos>>)
   const tipo = s(x.tipo);
   const accionable = esAvisoAccionable(x);
   if (accionable && !avisoSigueVigente(x, data)) return null;
+  // Los avisos informativos (p. ej. conteo_aprobado, solicitud_aprobada) ya leídos desaparecen de la campana.
+  if (!accionable && s(x.leida_at)) return null;
   const sol = data.solicitudes.find((r) => s(r.id) === s(x.ref_id) || s(r.id) === s(x.id).replace(/^sol:/, ""));
   const pendiente = accionable && avisoSigueVigente(x, data);
   return {
