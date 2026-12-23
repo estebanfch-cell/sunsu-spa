@@ -9,7 +9,7 @@ import {
   compraParaComision, desglosePaquetesTramo, listaExtrasPagados, marcaDePersona, PCT_COMISION_PRODUCTO, toCosmMark,
   cotCalcular, ecuadorParts, esCanje, esCanjeSinCobro, esInterno, estadoTicket, facialSku, hashPin, hmUtc, isAdmin, n, newSalt,
   nombreEsAdmin, normCedula, normNombre, normalizarTramos, packSesiones, puedeCotizar, prodCol, productQtys, repartirPagos, rolCalcular, round2,
-  s, skuCode, validarBitacora, validarPromo, ymdUtc, codigoPaquete, colTicket, telefonoEc, type Row, type TicketIn, esCancelado, FACIALES_2, FACIALES_3, facialesDeTicket, paquetesDeTicket, pagaComisionFacial, personaEsRecepcionista, comisionPaquetesTramo, notaPaqueteComision, pctTramoDe, siguienteCodigoPaq, tarifaFacial, detectarIdentificacion, factorTk, aplicarAprendiz, factorAprendizDe, etiquetaAprendizDe, esPagoDirectoMarca } from "./domain.ts";
+  s, skuCode, validarBitacora, validarPromo, ymdUtc, codigoPaquete, colTicket, telefonoEc, type Row, type TicketIn, esCancelado, FACIALES_2, FACIALES_3, facialesDeTicket, paquetesDeTicket, pagaComisionFacial, personaEsRecepcionista, comisionPaquetesTramo, comisionaPaquetes, notaPaqueteComision, pctTramoDe, siguienteCodigoPaq, tarifaFacial, detectarIdentificacion, factorTk, aplicarAprendiz, factorAprendizDe, etiquetaAprendizDe, esPagoDirectoMarca } from "./domain.ts";
 import { ETIQUETA_TARDE, factorComisionTicket } from "./fecha_atencion.ts";
 import { patchSlotsGC } from "./paquete_venta.ts";
 import { backfillSO, backfillSQ, filasSerie, leerSerie, tomarNumero } from "./series.ts";
@@ -516,7 +516,7 @@ async function cicloDeSinMemo(ctx: Ctx, fecha?: string) {
     );
     const faciales = cuadrarLineas([...facMap.values()].sort((a, b) => a.nombre.localeCompare(b.nombre)), p.comFaciales);
     const packMap = new Map<string, LineaCom>();
-    const esPack = !!(marcaDePersona(marcas, p.cosm)?.es);
+    const esPack = comisionaPaquetes(marcaDePersona(marcas, p.cosm), ciclo);
     packsRaw.forEach((pk, i) => {
       const basePk = (esPack ? comisionPaquetesTramo(i + 1, tramos, packsRaw.map((x) => x.neto), ciclo).monto - (i ? comisionPaquetesTramo(i, tramos, packsRaw.map((x) => x.neto), ciclo).monto : 0) : 0) * (pk.factor == null ? 1 : pk.factor);
       const monto = aplicarAprendiz(basePk, marcaDePersona(marcas, p.cosm), pk.fecha, ciclo);
@@ -541,11 +541,11 @@ async function cicloDeSinMemo(ctx: Ctx, fecha?: string) {
         mejoraLinea.qty += 1;
         mejoraLinea.monto = round2(mejoraLinea.monto + monto);
         mejoraLinea.vendido = round2(mejoraLinea.vendido + m.neto);
-        mejoraLinea.nota = (markMj && markMj.es)
+        mejoraLinea.nota = comisionaPaquetes(markMj, ciclo)
           ? notaPaqueteComision(pct, m.neto, ["solo la diferencia"])
           : "No comisiona paquetes (recepción)";
         const k = clavePorTk.get(m.t);
-        if (k) mejorasTk.set(k, { monto: round2((mejorasTk.get(k)?.monto || 0) + monto), pct, neto: round2((mejorasTk.get(k)?.neto || 0) + m.neto), nota: (markMj && markMj.es) ? notaPaqueteComision(pct, m.neto, ["mejora de paquete · solo la diferencia"]) : "No comisiona paquetes (recepción)" });
+        if (k) mejorasTk.set(k, { monto: round2((mejorasTk.get(k)?.monto || 0) + monto), pct, neto: round2((mejorasTk.get(k)?.neto || 0) + m.neto), nota: comisionaPaquetes(markMj, ciclo) ? notaPaqueteComision(pct, m.neto, ["mejora de paquete · solo la diferencia"]) : "No comisiona paquetes (recepción)" });
       }
       if (mejoraLinea.qty) packMap.set("MEJORA", mejoraLinea);
     }
@@ -650,7 +650,7 @@ function armarResumenHoy(
       else packsRaw.push({ neto: Number(pk.neto) || 0, fecha: t.fecha, factor: factorTk(t) });
     }
   }
-  const esPack = !!(mark && mark.es);
+  const esPack = comisionaPaquetes(mark, ciclo);
   packsRaw.forEach((pk, i) => {
     if (pk.fecha !== ymd) return;
     const basePk = (esPack ? comisionPaquetesTramo(i + 1, tramos, packsRaw.map((x) => x.neto), ciclo).monto - (i ? comisionPaquetesTramo(i, tramos, packsRaw.map((x) => x.neto), ciclo).monto : 0) : 0) * (pk.factor == null ? 1 : pk.factor);
@@ -3216,7 +3216,7 @@ function detallePersona(nombre: string, packs: Awaited<ReturnType<typeof cicloDe
       if (!esRecep) out.facialesDet = juntarLineas(out.facialesDet, extra.faciales || []);
       out.paquetesDet = juntarLineas(out.paquetesDet, extra.paquetes || []);
     }
-    if (pack.calc.regimen === "tramo" && p.es) {
+    if (pack.calc.regimen === "tramo" && (p.esPaq ?? p.es)) {
       for (const t of desglosePaquetesTramo(p.paquetes, pack.tramos, p.netos || [], p.factores || [], pack.ciclo, p.aprendizFx || [])) {
         const etiqueta = t.hasta >= 100000 ? `${t.desde}+` : `${t.desde}–${t.hasta}`;
         const pct = t.pct == null ? "" : `${t.pct}%`;
@@ -3226,7 +3226,7 @@ function detallePersona(nombre: string, packs: Awaited<ReturnType<typeof cicloDe
         prev.monto = round2(prev.monto + t.monto);
         tramos.set(id, prev);
       }
-      if (p.es && n(p.nMejoras) > 0) {
+      if ((p.esPaq ?? p.es) && n(p.nMejoras) > 0) {
         const id = "mejora|proporcional";
         const prev = tramos.get(id) || { etiqueta: "Mejoras de paquete", pct: "proporcional", n: 0, monto: 0 };
         prev.n += n(p.nMejoras);

@@ -192,15 +192,16 @@ describe("COMFIX · extras de aprendiz", () => {
 });
 
 describe("COMFIX · recepción no comisiona paquetes", () => {
+  // DEV-139 (Emilia 2026-12-23): desde el ciclo 2026-11-26 recepción sí comisiona paquetes normales; la regla anterior queda para ciclos cerrados.
   it("Alejandra (es_cosmetologa = false) tiene comisión $0 y no muestra «5% de $…»", async () => {
     const db = seedBase({
       tickets: [{
-        id: 1, timestamp: "2026-12-08T15:00:00Z", atendido_por: "Alejandra Rodriguez", id_3: "0101",
+        id: 1, timestamp: "2026-11-08T15:00:00Z", atendido_por: "Alejandra Rodriguez", id_3: "0101",
         compra_pack_3: "SUNSU-18 x3 Facial Reparación", estimado: 175.5, orig: {},
       }],
     });
     const c = ctx(db);
-    const tabla = await handle("getComisionesTabla", { token: c.token, desde: CICLO, hasta: CICLO, persona: "Alejandra Rodriguez" }, c) as Row;
+    const tabla = await handle("getComisionesTabla", { token: c.token, desde: "2026-10-26", hasta: "2026-10-26", persona: "Alejandra Rodriguez" }, c) as Row;
     assert.equal(Number((tabla.filas as Row[]).find((f) => f.concepto === "Paquetes")?.total), 0);
     const det = (tabla.detalle as Row).paquetesDet as Row[];
     assert.ok(det.length >= 1);
