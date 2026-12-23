@@ -6,7 +6,7 @@ import type { Ctx, Ses } from "./lib.ts";
 import { actorOf, guardarArchivo, logAccion } from "./lib.ts";
 import { acceso, esAdmin, matrizDe } from "./permisos.ts";
 import { b, n, round2, s, saldoPendiente, ymdUtc, type Row } from "./domain.ts";
-import { ticketPorClave, agregarComprobante, archivoIdDe, compsVivos, estaCobrado, fotoPendienteDe, vincularComprobante } from "./tickets_beta_api.ts";
+import { ticketPorClave, agregarComprobante, archivoIdDe, compsVivos, esPagoDirecto, estaCobrado, fotoPendienteDe, vincularComprobante } from "./tickets_beta_api.ts";
 import { veTicket } from "./inline_api.ts";
 import { claveDe } from "./ticket_beta.ts";
 import { consultar } from "./query.ts";
@@ -119,12 +119,14 @@ async function estadoTicket(ctx: Ctx, r: Row, total: number): Promise<Row> {
   const beta = pagosDe(await todas(ctx, "beta_pagos"), clave);
   const pagadoBeta = round2(beta.reduce((a, p) => a + n(p.monto), 0));
   const anulado = r.orig && typeof r.orig === "object" && (r.orig as Row).anulado === true;
+  const cab = (await todas(ctx, "beta_tickets")).find((c) => s(c.clave) === clave);
+  const pagoDirecto = esPagoDirecto(r, { datos: (cab?.datos && typeof cab.datos === "object" ? cab.datos : {}) as Row });
   // TK156 (Emilia t687u): ticket cobrado por una factura Migo ligada (datos.pago_migo / cuadre «cuadra»).
   // Antes la caja Pagos solo miraba la hoja (cob/fac_7) y beta_pagos → «saldo $175» aunque arriba dijera Pagado.
-  const cobradoSis = estaCobrado(r);
-  const pm = cobradoSis || anulado ? null : await pagoMigoDe(ctx, r, clave);
+  const cobradoSis = pagoDirecto ? false : estaCobrado(r);
+  const pm = cobradoSis || anulado || pagoDirecto ? null : await pagoMigoDe(ctx, r, clave);
   const cobradoMonto = cobradoSis ? n(r.estimado) : (pm ? montoMigoDelTicket(n(pm.total), total || n(r.estimado)) : 0);
-  const st = estadoCobro({ cobrado: cobradoSis || !!pm, cobradoMonto, totalLineas: total, pagadoBeta, anulado });
+  const st = estadoCobro({ cobrado: cobradoSis || !!pm, cobradoMonto, totalLineas: pagoDirecto ? 0 : total, pagadoBeta, anulado: anulado || pagoDirecto });
   let migo = st.pagadoSisEfectivo > 0 ? await formasPagoMigo(ctx, cobradoSis ? r.fac_7 : pm!.factura) : undefined;
   if (pm && st.pagadoSisEfectivo > 0 && !(migo && migo.length) && s(pm.forma) && s(pm.forma) !== "no_registrado") migo = [{ forma: s(pm.forma), valor: st.pagadoSisEfectivo }];
   let pagosLegado = st.pagadoSisEfectivo > 0 ? filasPagoLegado(cobradoSis ? r.comp : "", st.pagadoSisEfectivo, s(r.timestamp), migo) : [];
@@ -134,7 +136,7 @@ async function estadoTicket(ctx: Ctx, r: Row, total: number): Promise<Row> {
     const facCorta = (s(pm.factura).split("-").pop() || "").replace(/^0+/, "") || s(pm.factura);
     pagosLegado = pagosLegado.map((x) => ({ ...x, fuente: "migo", registrado_por: "Factura Migo " + facCorta, factura_migo: s(pm.factura) }));
   }
-  return { clave, beta, legado: st.pagadoSisEfectivo, pagado: st.pagado, pagadoBeta, saldo: st.saldo, total: st.total, redondeo: st.redondeo, dif: st.dif, pagosLegado, anulado,
+  return { clave, beta, legado: st.pagadoSisEfectivo, pagado: st.pagado, pagadoBeta, saldo: pagoDirecto ? 0 : st.saldo, total: pagoDirecto ? 0 : st.total, redondeo: st.redondeo, dif: st.dif, pagosLegado, anulado, ...(pagoDirecto ? { pago_directo: true } : {}),
     ...(pm ? { factura_migo: s(pm.factura), forma_migo: migo && migo.length ? migo.map((f) => s(f.forma)).join(" + ") : "", migo_sin_forma: migoSinForma } : {}) };
 }
 
@@ -183,6 +185,7 @@ extend("pg_registrar", "any", async (p, ctx, ses) => {
   const total = n(p.total);
   const e = await estadoTicket(ctx, r, total);
   if (e.anulado) return { error: "El ticket está cancelado: no se registra pago" };
+  if (e.pago_directo) return { error: "Este ticket es pago directo: no se registra pago" };
   if (!(n(e.saldo) > 0.009)) return { error: e.redondeo ? "Este ticket ya está pagado (la diferencia de centavos es redondeo del sistema anterior)" : "Este ticket ya está pagado", mayor: true };
   if (total > 0 && monto > n(e.saldo) + 0.009 && p.forzar !== true) return { error: "El pago ($" + monto.toFixed(2) + ") es mayor que el saldo ($" + n(e.saldo).toFixed(2) + ")", mayor: true };
   const ref = s(p.ref).trim().slice(0, 80);
