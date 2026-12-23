@@ -1061,9 +1061,18 @@ export function mejorasDePersona(tickets: TicketIn[], cosm: string, ciclo: strin
   return out;
 }
 
+/** DEV-139 (Emilia 2026-12-23): desde el ciclo que abre el 2026-11-26, recepción (es_cosmetologa = false, p. ej. Alejandra)
+ *  sí comisiona los paquetes normales que vende, con la misma escala por tramos. Los ciclos anteriores no cambian.
+ *  Pago directo sigue en $0: esos tickets no entran al cálculo de paquetes. */
+export const CICLO_RECEPCION_PAQUETES_DESDE = "2026-11-26";
+export function comisionaPaquetes(mark: CosmMark | undefined, ciclo: string): boolean {
+  if (mark && mark.es) return true;
+  return !!mark && s(ciclo).slice(0, 10) >= CICLO_RECEPCION_PAQUETES_DESDE;
+}
+
 /** Comisión de una mejora: % del tramo de su posición × diferencia sin IVA (al centavo), × factor de ticket tarde y de aprendiz. */
 export function comisionMejoraLinea(m: Pick<MejoraTk, "neto" | "pos" | "fx" | "fecha">, mark: CosmMark | undefined, ciclo: string, tramos: TramoPaquete[]): number {
-  if (!(mark && mark.es)) return 0;
+  if (!comisionaPaquetes(mark, ciclo)) return 0;
   const pct = pctTramoDe(m.pos, tramos);
   const base = round2((pct / 100) * n(m.neto)) * (m.fx == null ? 1 : m.fx);
   return aplicarAprendiz(base, mark, m.fecha, ciclo);
@@ -1611,6 +1620,8 @@ export function calcularCiclo(
   const personas = [...by.values()].map((r) => {
     const mark = marcaDePersona(marksLimpios, r.cosm);
     const es = !!(mark && mark.es);
+    // DEV-139: quién cobra paquetes (cosmetóloga siempre; recepción desde 2026-11-26). `es` sigue siendo el rol.
+    const esPaq = comisionaPaquetes(mark, ciclo);
     const first = normNombre(r.cosm).split(" ")[0];
     const congelado = ciclo === BONO_N8_CICLO && (first === "andrea" || first === "daniela");
     let nivel = "—", premio = 0, next: { nivel: string; faltan: number; premio: number } | null = null;
@@ -1619,16 +1630,16 @@ export function calcularCiclo(
       nivel = "N8";
       premio = BONO_N8;
     } else if (regimen === "tramo") {
-      const tramo = comisionPaquetesTramo(es ? r.paquetes : 0, tarifas, es ? r.netos : [], ciclo);
-      nivel = es ? tramo.etiqueta : "—";
-      premio = es ? tramo.monto : 0;
+      const tramo = comisionPaquetesTramo(esPaq ? r.paquetes : 0, tarifas, esPaq ? r.netos : [], ciclo);
+      nivel = esPaq ? tramo.etiqueta : "—";
+      premio = esPaq ? tramo.monto : 0;
       // TK210: un paquete de un ticket subido tarde paga el 50% de su marginal (sigue contando para el tramo).
-      if (es && r.factores.some((f) => f < 1)) {
+      if (esPaq && r.factores.some((f) => f < 1)) {
         const conFx = comisionPaquetesTramoFactor(r.netos, r.factores, tarifas, ciclo).monto;
         tardePaquetes = round2(premio - conFx);
         premio = conFx;
       }
-      if (es && r.aprendizFx.some((f) => f < 1)) {
+      if (esPaq && r.aprendizFx.some((f) => f < 1)) {
         let conApr = 0;
         for (let i = 0; i < r.netos.length; i++) {
           const marg = comisionPaquetesTramo(i + 1, tarifas, r.netos, ciclo).monto - (i ? comisionPaquetesTramo(i, tarifas, r.netos, ciclo).monto : 0);
@@ -1663,7 +1674,7 @@ export function calcularCiclo(
     r.nivel = nivel;
     const aprendizEtiqueta = etiquetaAprendizDe(mark, ciclo, fin, r.fechas);
     return {
-      ...r, es, congelado, next, comFaciales: round2(r.comFaciales), comExtras: round2(r.comExtras), comPaquetes: round2(premio),
+      ...r, es, esPaq, congelado, next, comFaciales: round2(r.comFaciales), comExtras: round2(r.comExtras), comPaquetes: round2(premio),
       comMejoras, nMejoras, netoMejoras,
       tardeFaciales: round2(r.tardeFaciales), tardeExtras: round2(r.tardeExtras), tardePaquetes, tardeProductos: 0,
       aprendizEtiqueta,

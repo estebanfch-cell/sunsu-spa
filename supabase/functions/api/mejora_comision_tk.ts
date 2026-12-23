@@ -4,7 +4,7 @@
 // así que basta con los tickets del ciclo (rango de fechas) + sus líneas beta.
 import { consultar } from "./query.ts";
 import {
-  b, cicloFin, cicloInicio, comisionMejoraLinea, notaPaqueteComision, usaNivelesPaquete, pctTramoDe, esCancelado, esInterno, marcaDePersona, mejorasDePersona, n, s, toCosmMark, ymdUtc,
+  b, cicloFin, cicloInicio, comisionMejoraLinea, notaPaqueteComision, usaNivelesPaquete, pctTramoDe, esCancelado, esInterno, marcaDePersona, mejorasDePersona, comisionaPaquetes, n, s, toCosmMark, ymdUtc,
   type CosmMark, type Row, type TicketIn, esPagoDirectoMarca,
 } from "./domain.ts";
 import { leerSerie } from "./series.ts";
@@ -78,7 +78,8 @@ export async function mejoraComisionTicket(ctx: { db: unknown }, r: Row, clave: 
     if (k !== clave) continue;
     const monto = comisionMejoraLinea(m, mark, ciclo, aplicado.tramos);
     const pct = pctTramoDe(m.pos, aplicado.tramos);
-    out = { monto: Math.round(((out?.monto || 0) + monto) * 100) / 100, pct, neto: Math.round(((out?.neto || 0) + m.neto) * 100) / 100, nota: notaPaqueteComision(pct, Math.round(((out?.neto || 0) + m.neto) * 100) / 100, ["mejora de paquete · solo la diferencia"]) };
+    const notaMj = comisionaPaquetes(mark, ciclo) ? notaPaqueteComision(pct, Math.round(((out?.neto || 0) + m.neto) * 100) / 100, ["mejora de paquete · solo la diferencia"]) : "No comisiona paquetes (recepción)";
+    out = { monto: Math.round(((out?.monto || 0) + monto) * 100) / 100, pct, neto: Math.round(((out?.neto || 0) + m.neto) * 100) / 100, nota: notaMj };
   }
   return out;
 }
