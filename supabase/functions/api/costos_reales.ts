@@ -156,6 +156,8 @@ export async function asegurarSnapshots(
       costoRealUnit: costos.get(code)?.costo ?? null,
       compraComisionUnit: compraParaComision(cats.get(code)),
       excluir: l.excluir_comision === true,
+      sku: s(l.sku),
+      nombre: s(l.nombre),
     });
     const id = s(l.id);
     if (!id) continue;
@@ -197,6 +199,8 @@ export async function asegurarSnapshots(
         qty: pr.qty,
         costoRealUnit: costos.get(code)?.costo ?? null,
         compraComisionUnit: compraParaComision(cat),
+        sku: code,
+        nombre: s(cat?.producto_servicio),
       });
       const fechaP = ymdUtc(r.timestamp);
       if (fechaP) snap.comision = aplicarAprendiz(n(snap.comision), marcaDePersona(marcas, s(r.atendido_por)), fechaP, cicloInicio(fechaP));

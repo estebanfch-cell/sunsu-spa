@@ -6,7 +6,7 @@ import type { Ctx } from "./lib.ts";
 import { kvGet } from "./lib.ts";
 import {
   ADMIN, IVA, addDays, cantAmpollas, compraParaComision, ecuadorParts, esCanje, esInterno, facialSku, n, normCedula,
-  PROD_COLS, productQtys, repartirPagos, round2, s, skuCode, ymdUtc, type Row, esCancelado, normNombre } from "./domain.ts";
+  PROD_COLS, productQtys, repartirPagos, round2, s, skuCode, ymdUtc, type Row, esCancelado, esProductoSinComision, normNombre } from "./domain.ts";
 import { montoGcAplicado } from "./ventas.ts";
 import { runErp } from "./erp.ts";
 import type { Db } from "./db.ts";
@@ -220,7 +220,7 @@ export function hechoDe(t: Row, pr: Precios, snaps?: SnapLeido[]): Hecho | null 
       const code = skuCode(q.sku);
       const val = q.qty * (pr.sub.get(code) || 0);
       const costoU = pr.costo.get(code);
-      const com = comisionUnidad(val, (pr.compraComision.get(code) || 0) * q.qty);
+      const com = esProductoSinComision(code, pr.nombre.get(code)) ? 0 : comisionUnidad(val, (pr.compraComision.get(code) || 0) * q.qty);
       const u = utilidadProducto(val, costoU, com);
       h.productos.push({
         sku: code, nombre: pr.nombre.get(code) || code, qty: q.qty, val,

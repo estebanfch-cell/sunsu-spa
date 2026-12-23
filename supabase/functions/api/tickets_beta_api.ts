@@ -703,6 +703,8 @@ async function guardar(ctx: Ctx, ses: Ses, r: Row, p: Row): Promise<Row> {
     costoRealUnit: costos.get(skuCode(l.sku))?.costo ?? null,
     compraComisionUnit: compraParaComision(cats.get(skuCode(l.sku))),
     excluir: l.excluir_comision === true,
+    sku: l.sku,
+    nombre: l.nombre,
   }));
   // TK121: la línea facial (también el canje de paquete en $0) congela la tarifa fija de la cosmetóloga que lo hizo.
   try {

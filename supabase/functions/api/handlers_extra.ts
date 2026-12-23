@@ -10,7 +10,7 @@ import type { Ctx, Ses } from "./lib.ts";
 import {
   ADMIN, BETA_TABLES, addDays, b, calcularCiclo, cicloFin, cicloInicio, comisionProductos, comisionRecepcionDia,
   compraParaComision, ecuadorParts, esInterno, estadoTicket, facialSku, marcaDePersona, n, nombreEsAdmin, normCedula, normNombre, toCosmMark,
-  productQtys, rolCalcular, round2, s, skuCode, telefonoEc, validarBitacora, ymdUtc, type Row, type TicketIn, esCancelado, personaEsRecepcionista, factorTk, factorAprendizDe, esPagoDirectoMarca } from "./domain.ts";
+  productQtys, rolCalcular, round2, s, skuCode, telefonoEc, validarBitacora, ymdUtc, type Row, type TicketIn, esCancelado, personaEsRecepcionista, factorTk, factorAprendizDe, esPagoDirectoMarca, esProductoSinComision, aplicaSinComisionCajas } from "./domain.ts";
 import { factorComisionTicket } from "./fecha_atencion.ts";
 import { acceso, esAdmin, esPropio, matrizDe } from "./permisos.ts";
 import { hayTelWa, telefonoDeFuentes } from "./wa_lib.ts";
@@ -324,9 +324,10 @@ export async function comisionesDeTablas(ctx: Ctx, nombreApp: string, anio: numb
   const cat = await ctx.db.all("catalogo");
   const cmap = new Map(cat.map((r) => [skuCode(s(r.sku)), r]));
   const propios = tks.filter((t) => t.fecha >= ciclo && t.fecha <= fin && normNombre(t.cosm).startsWith(key) && !esInterno(t.cosm, t.cedula) && !t.exclProducto && !t.pagoDirecto);
-  const items = propios.flatMap((t) => t.productos.map((pr) => {
+  const sinCajas = aplicaSinComisionCajas(ciclo);
+  const items = propios.flatMap((t) => t.productos.filter((pr) => !(sinCajas && esProductoSinComision(pr.sku, cmap.get(skuCode(pr.sku))?.producto_servicio))).map((pr) => {
     const row = cmap.get(skuCode(pr.sku));
-    return { venta: subtotalCatalogo(row), compra: compraParaComision(row), qty: pr.qty, excluido: false, sku: pr.sku, factor: factorTk(t), aprendiz: factorAprendizDe(filaCosm, t.fecha, ciclo) };
+    return { venta: subtotalCatalogo(row), compra: compraParaComision(row), qty: pr.qty, excluido: false, sku: pr.sku, nombre: s(row?.producto_servicio), factor: factorTk(t), aprendiz: factorAprendizDe(filaCosm, t.fecha, ciclo) };
   }));
   let comRecepcion = 0;
   const esRecep = personaEsRecepcionista(nombreApp, users);
@@ -347,7 +348,7 @@ export async function comisionesDeTablas(ctx: Ctx, nombreApp: string, anio: numb
     comFaciales: esRecep ? 0 : (persona?.comFaciales || 0),
     comExtras: persona?.comExtras || 0,
     comPaquetes: persona?.comPaquetes || 0,
-    comProductos: comisionProductos(items, aplicado.cfg.pctProd, aplicado.cfg.productoSku),
+    comProductos: comisionProductos(items, aplicado.cfg.pctProd, aplicado.cfg.productoSku, ciclo),
     comRecepcion: round2(comRecepcion),
     multas: round2(multas),
   };

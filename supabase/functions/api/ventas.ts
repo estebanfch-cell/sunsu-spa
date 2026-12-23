@@ -10,7 +10,7 @@ import type { Db } from "./db.ts";
 import {
   FACIALES_2, FACIALES_3, IVA, PROD_COLS, USO_FIELDS, cantAmpollas, ecuadorParts, facialSku, n, normCedula, normNombre,
   packSesiones, prodCol, productQtys, round2, s, skuCode, tiposAmpolla, ymdUtc, type ComCfg, type Row,
-  codigoPaquete, esCancelado, normCedulaVieja, cedulasCompatibles } from "./domain.ts";
+  codigoPaquete, esCancelado, esProductoSinComision, normCedulaVieja, cedulasCompatibles } from "./domain.ts";
 import { canonDeClave, cargarAlias, claveIdentidad, clavesDe } from "./clientes_alias.ts";
 import { conSector, conTelefono, logAccion, type Ses } from "./lib.ts";
 import { esPropio, type SesLite } from "./permisos.ts";
@@ -663,7 +663,7 @@ export function recalcular(lineas: LineaVenta[], descuento: number, cfg?: ComCfg
   for (const ln of out) {
     const neto = round2(ln.cantidad * ln.precio * (1 - (ln.descuento_pct || 0) / 100));
     sub += neto;
-    if (ln.clase === "producto") {
+    if (ln.clase === "producto" && !esProductoSinComision(ln.sku, ln.nombre)) {
       const over = cfg?.productoSku?.[skuCode(ln.sku)];
       const margen = Math.max(0, neto - ln.costo * ln.cantidad);
       if (over && (over.pct != null || over.fijo != null)) {

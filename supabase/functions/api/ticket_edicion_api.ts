@@ -13,7 +13,7 @@ import { catalogoTicket, guardarTodo, ticketPorClave, vistaTicket } from "./tick
 import { textoCanje } from "./sin_cobro.ts";
 import { snapProducto, comisionUnidad, ventaNetaLineas } from "./productos.ts";
 import { calcularTicket } from "./ticket_beta.ts";
-import { compraParaComision } from "./domain.ts";
+import { compraParaComision, esProductoSinComision } from "./domain.ts";
 import { CAMPOS_DIFF, diffCampos, diffDescuento, propuestaAnulacion, propuestaEdicion, resumenSolicitudTicket } from "./propuesta_edicion.ts";
 import { origConMarca, rechazoSegundaMarca } from "./handlers.ts";
 
@@ -415,7 +415,9 @@ export async function pedirEdicionTicket(p: Row, ctx: Ctx, ses: Ses): Promise<Ro
       if (l.tipo === "facial") comDes += aplicarAprendiz(comisionFacialLinea({ sku: l.sku, nombre: l.nombre, cantidad: l.cantidad, excluir: false }, cfgTk, paga), markEd, fechaTk, cicloTk);
       else if (l.tipo === "producto") {
         const c = por.get(skuCode(l.sku));
-        comDes += aplicarAprendiz(comisionUnidad(nets[i] || 0, compraParaComision(c) * l.cantidad), markEd, fechaTk, cicloTk);
+        if (!esProductoSinComision(l.sku, l.nombre || s(c?.nombre))) {
+          comDes += aplicarAprendiz(comisionUnidad(nets[i] || 0, compraParaComision(c) * l.cantidad), markEd, fechaTk, cicloTk);
+        }
       }
     });
     comDes = round2(comDes);
