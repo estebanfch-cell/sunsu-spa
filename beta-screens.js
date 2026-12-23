@@ -8558,6 +8558,7 @@ function _pmCalcRender(){
   precioPromo=Math.round(precioPromo*100)/100; precioCat=Math.round(precioCat*100)/100;
   var comEst=0;
   unidades.forEach(function(u){
+    if(String(u.sku||'').toUpperCase().replace(/^SUNSU-/,'')==='INV-123') return;
     var subU=(u.total||0)/1.15;
     var cc=u.compraComision!=null?u.compraComision:(u.compra_comision!=null?u.compra_comision:null);
     if(cc!=null) comEst+=Math.max(0,subU-cc)*0.30;
@@ -21844,6 +21845,7 @@ function _migoAplicarPrecios(){
       var base=cc?cc.com:(Number(it._comOrig)||0), pCat=cc&&cc.p>0?cc.p:Number(it._pOrig!=null?it._pOrig:x.p)||0;
       it._com=Math.max(0, Math.round((base+0.3*((Number(x.p)||0)-pCat)/1.15)*100)/100);
       if(!cc&&!(Number(it._comOrig)>0)) it._com=0;
+      if(key==='INV-123'||(/\bcajas?\b/i.test(String(x.n||it.n||''))&&/\b(gift\s*card|regalo|empaque)\b/i.test(String(x.n||it.n||'')))) it._com=0;
     }
     it[campo]=x.p;
   });

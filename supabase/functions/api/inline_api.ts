@@ -8,7 +8,7 @@ import { cerrarAvisosDeRef, notificarAdminsBandeja, resolverAvisosObsoletos } fr
 import { tituloSolicitud } from "./solicitud_titulo.ts";
 import { acceso, esAdmin, esPropio, matrizDe, MODULOS, normalizarRol, puedeVerContacto, ROLES } from "./permisos.ts";
 import { runErp } from "./erp.ts";
-import { compraParaComision, ecuadorParts, IVA, n, normCedula, normNombre, PCT_COMISION_PRODUCTO, round2, s, skuCode, ymdUtc, type Row } from "./domain.ts";
+import { compraParaComision, ecuadorParts, esProductoSinComision, IVA, n, normCedula, normNombre, PCT_COMISION_PRODUCTO, round2, s, skuCode, ymdUtc, type Row } from "./domain.ts";
 import { comisionUnidad, utilidadProducto } from "./productos.ts";
 import { cargarHorarios, guardarHorario, horarioDesde, pushAPersonas, validar } from "./horarios_api.ts";
 import { diasDeVacacion, instanteEcuador, validarSolicitudVacacion } from "./asistencia.ts";
@@ -241,7 +241,7 @@ function vistaCatalogo(row: Row): Row {
   return {
     sku: s(row.sku), nombre: s(row.producto_servicio), tipo: s(row.tipo),
     subtotal: n(row.subtotal), compra: n(row.precio_compra),
-    com: comisionUnidad(n(row.subtotal), compraParaComision(row)),
+    com: esProductoSinComision(row.sku, row.producto_servicio) ? 0 : comisionUnidad(n(row.subtotal), compraParaComision(row)),
     activo: row.activo !== false,
   };
 }

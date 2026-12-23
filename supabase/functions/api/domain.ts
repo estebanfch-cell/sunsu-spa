@@ -1447,14 +1447,39 @@ export function compraParaComision(row: { compra_comision?: unknown; precio_comp
   return n(row.precio_compra);
 }
 
+/** DEV-140 (Emilia 2026-12-23): cajas de gift card (INV-123) y cualquier caja de empaque/regalo vendida
+ *  nunca generan comisión de producto ($0.00) para nadie (ni cosmetólogas ni recepción).
+ *  Aplica desde el ciclo abierto 2026-11-26 para no alterar ciclos cerrados ya pagados. */
+export const CICLO_CAJAS_SIN_COMISION_DESDE = "2026-11-26";
+export const SKUS_SIN_COMISION_PRODUCTO = new Set<string>(["INV-123"]);
+
+/** Productos excluidos por regla de negocio de toda comisión (p. ej. cajas de gift card / empaque). */
+export function esProductoSinComision(sku: unknown, nombre?: unknown): boolean {
+  const code = skuCode(s(sku));
+  if (code && SKUS_SIN_COMISION_PRODUCTO.has(code)) return true;
+  const nom = s(nombre).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  if (!nom) return false;
+  if (/\bcajas?\b/.test(nom) && /\b(gift\s*card|regalo|empaque)\b/.test(nom)) return true;
+  if (/^cajas?(\s+de\b|\s*$)/.test(nom) && !/\b(mascarillas?|ampollas?|serums?|cremas?|parches?|patch(?:es)?|toallas?|algodones?|guantes?)\b/.test(nom)) return true;
+  return false;
+}
+
+export function aplicaSinComisionCajas(ciclo?: string): boolean {
+  if (!ciclo) return true;
+  return s(ciclo).slice(0, 10) >= CICLO_CAJAS_SIN_COMISION_DESDE;
+}
+
 export function comisionProductos(
-  items: { venta: number; compra: number; qty: number; excluido: boolean; sku?: string; comisionFija?: number; factor?: number; aprendiz?: number }[],
+  items: { venta: number; compra: number; qty: number; excluido: boolean; sku?: string; nombre?: string; comisionFija?: number; factor?: number; aprendiz?: number }[],
   pct = PCT_COMISION_PRODUCTO,
   porSku?: ComCfg["productoSku"],
+  ciclo?: string,
 ): number {
   let t = 0;
+  const sinCajas = aplicaSinComisionCajas(ciclo);
   for (const it of items) {
     if (it.excluido) continue;
+    if (sinCajas && esProductoSinComision(it.sku, it.nombre)) continue;
     // TK210: «Subido tarde · 50%» multiplica la comisión del producto de ese ticket.
     const fx = factorTk(it);
     // Canje / venta 0: no genera margen. Si el snapshot trae comisión fija (ciclo abierto, detalle sin ceros), se respeta.

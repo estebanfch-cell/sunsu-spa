@@ -8,7 +8,7 @@
 //   Bodega Cabina  <- CABINA, CAB2, CAB3 como sububicaciones Cabina 1/2/3
 //   Bodega Oficina <- CASA (más los envases "en bodega" de cabina_inventario)
 
-import { IVA, PCT_COMISION_PRODUCTO, n, productQtys, round2, s, invCorto, skuCode, type Row } from "./domain.ts";
+import { IVA, PCT_COMISION_PRODUCTO, esProductoSinComision, n, productQtys, round2, s, invCorto, skuCode, type Row } from "./domain.ts";
 import { parseVentaGift } from "./gift_beta.ts";
 
 export const BOD_VENTA = "11111111-1111-4111-8111-111111111111";
@@ -196,6 +196,8 @@ export function snapProducto(opts: {
   costoRealUnit: number | null | undefined;
   compraComisionUnit: number;
   excluir?: boolean;
+  sku?: string;
+  nombre?: string;
 }): SnapLinea {
   const venta = round2(n(opts.ventaNeta));
   if (s(opts.tipo) !== "producto") {
@@ -203,7 +205,7 @@ export function snapProducto(opts: {
   }
   const qty = n(opts.qty) || 1;
   const compraLinea = round2(n(opts.compraComisionUnit) * qty);
-  const comision = opts.excluir ? 0 : comisionUnidad(venta, compraLinea);
+  const comision = (opts.excluir || esProductoSinComision(opts.sku, opts.nombre)) ? 0 : comisionUnidad(venta, compraLinea);
   const costoLinea = opts.costoRealUnit != null && n(opts.costoRealUnit) > 0 ? round2(n(opts.costoRealUnit) * qty) : null;
   const u = utilidadProducto(venta, costoLinea, comision);
   return {
@@ -247,7 +249,7 @@ export function preciosDe(cat: Row | undefined, erp: Row | undefined, compraBase
   if (erp?.beta_compra_real != null && erp.beta_compra_real !== "" && n(erp.beta_compra_real) > 0) {
     compraReal = n(erp.beta_compra_real); editado.push("compraReal");
   }
-  const comision = comisionUnidad(subtotal, compraComision);
+  const comision = esProductoSinComision(erp?.sku ?? cat?.sku, erp?.nombre ?? cat?.producto_servicio) ? 0 : comisionUnidad(subtotal, compraComision);
   const u = utilidadProducto(subtotal, compraReal > 0 ? compraReal : null, comision);
   return { pvp: round2(pvp), subtotal: round2(subtotal), compraReal: round2(compraReal), compraComision: round2(compraComision), comision, utilidad: u.utilidad, margenPct: u.margenPct, faltaCosto: u.faltaCosto, editadoBeta: editado };
 }
