@@ -349,6 +349,11 @@
             (r.admin && puedeAnular ? '<button class="btn ghost small" type="button" data-pg-anul="' + e(p.id) + '">Anular</button>' : "") + "</div>" + ocrDePago(p);
         };
         var filas = (r.pagosLegado || []).map(function (p) { return filaPago(p, false); }).join("") + (r.beta || []).map(function (p) { return filaPago(p, true); }).join("");
+        // DEV-151: un ticket pago directo no tiene saldo por cobrar ni formulario de pago.
+        if (r.pago_directo === true) {
+          host.innerHTML = filas ? ('<div class="mccf-card mccj-card mccj-pay"><div class="mccj-pay-h"><span>💵 Pagos · Pago directo</span></div>' + filas + "</div>") : "";
+          return;
+        }
         // TK82: el saldo lo manda la API (ya aplica redondeo ≤ $0.05 y anulado). No recomputar con el total de líneas.
         var saldo = Math.max(0, Math.round((r.saldo != null ? r.saldo : (total - (r.legado || 0) - (r.pagadoBeta || 0))) * 100) / 100);
         var prefill = saldo > 0.05 ? saldo.toFixed(2) : "";

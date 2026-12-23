@@ -887,21 +887,33 @@
     var c = calc(), d = K.d, pg = d.pagos || {}, desc = r2(c.promo + c.desc);
     var cobrado = r2(d.ticket && d.ticket.cobradoSistema || 0);
     var anulado = !!(d.ticket && d.ticket.cancelado);
-    var difRnd = pg.cobrado && cobrado > 0 ? r2(c.total - cobrado) : 0;
-    var redondeo = pg.cobrado && Math.abs(difRnd) > 0 && Math.abs(difRnd) <= 0.05;
-    var total = redondeo ? cobrado : c.total;
-    var iva = c.iva, sumNet = r2((K.L || []).reduce(function (a, l) { return a + net(l.total_linea); }, 0));
+    var pagoDir = !!(d.pago_directo === true || chipDe("pagodirecto") || chipDe("pago directo"));
+    var difRnd = !pagoDir && pg.cobrado && cobrado > 0 ? r2(c.total - cobrado) : 0;
+    var redondeo = !pagoDir && pg.cobrado && Math.abs(difRnd) > 0 && Math.abs(difRnd) <= 0.05;
+    var total = pagoDir ? 0 : (redondeo ? cobrado : c.total);
+    var iva = pagoDir ? 0 : c.iva, sumNet = r2((K.L || []).reduce(function (a, l) { return a + net(l.total_linea); }, 0));
     // Primera pintura (lista/caché): si aún no hay líneas, usa los totales ya conocidos.
-    if ((!K.L || !K.L.length) && d.totales && Number(d.totales.total) > 0) {
+    if (!pagoDir && (!K.L || !K.L.length) && d.totales && Number(d.totales.total) > 0) {
       total = r2(d.totales.total);
       iva = r2(d.totales.iva != null ? d.totales.iva : (total - net(total)));
       sumNet = r2(d.totales.subtotal != null ? d.totales.subtotal : net(total));
       cobrado = cobrado || total;
     }
     // TK156 (Emilia t695u, TK-SO-1927): nunca suma doble beta_pagos + cobrado del sistema/Migo por el mismo pago.
-    var pag = pagadoTk(pg.cobrado, cobrado, K.pagoBeta);
-    var saldo = anulado ? 0 : saldoPend(total, pag);
+    var pag = pagoDir ? 0 : pagadoTk(pg.cobrado, cobrado, K.pagoBeta);
+    var saldo = (anulado || pagoDir) ? 0 : saldoPend(total, pag);
     var met = (pg.metodos || []).map(function (m) { return e(m.metodo) + (m.ref ? ' <span class="mccf-sub">' + e(m.ref) + "</span>" : ""); }).join(" · ");
+    // DEV-151: pago directo = $0 para Sunsu, saldo $0.00 sin cobro pendiente; el valor de líneas queda solo referencial.
+    if (pagoDir) {
+      var refLin = r2(c.suma);
+      return '<div class="mctk-tot">' +
+        '<span>Estado</span><b>' + pill("neutro", "Pago directo") + "</b>" +
+        (refLin > 0 ? '<span class="mccf-sub">Valor líneas (ref.)</span><b class="mccf-sub" style="text-decoration:line-through">' + $m(refLin) + "</b>" : "") +
+        '<span class="big">Total</span><b class="big">' + $m(0) + "</b>" +
+        (d.ajeno ? "" : '<span>Saldo</span><b class="mctk-saldo">' + $m(0) + "</b>") +
+        "</div>" +
+        (d.costosVisibles ? '<p style="text-align:right;margin:6px 0 0"><a href="#" id="mctk-costos" class="mctk-link">Detalle de costos</a></p>' : "");
+    }
     // TK68: todo lo de Sunsu es gravado 15 %: Subtotal, IVA 15 %, Total, Pagado, Saldo (sin «Subtotal 0 %» ni duplicados).
     // TK82: tickets migrados, el cobrado del sistema anterior es la verdad si |líneas − cobrado| ≤ $0.05: Total = cobrado, sin saldo amarillo.
     // TK104: en el celular no va «Pagado · Tarjeta…» ni forma de pago en el resumen; los pagos siguen abajo.
@@ -1079,7 +1091,7 @@
       (t.cancelado ? '<div class="mctk-canc"><b>🚫 Ticket cancelado</b>' + (t.cancelado.por ? " por " + e(t.cancelado.por) : "") + (t.cancelado.ts ? " · " + e(String(t.cancelado.ts).slice(0, 16).replace("T", " ")) : "") + (t.cancelado.motivo ? "<br>Motivo: " + e(t.cancelado.motivo) : "") + "<br><small>No suma en totales, comisiones ni dashboard. El stock de productos volvió a su bodega.</small></div>" : "") +
       flagsHtml() + faltaHtml() + sugeridasHtml() + voucherThumbsHtml() +
       (d.previaHist ? "" : (d.hidratando && !(K.L && K.L.length) ? '<p class="mctk-load" id="mctk-load"></p>' : "")) +
-      '<div class="mccf-card"><div class="mctk-top"><div><h1 class="mctk-num">' + e(num) + '</h1>' + ((d.info && (d.info.nombre || d.info.clienteCodigo)) ? '<div class="mctk-cli">' + e(((d.info.nombre || "") + " " + (d.info.apellido || "")).trim()) + (d.info.clienteCodigo ? ' · <a class="mctk-cod" href="#/m/clientes/c/' + encodeURIComponent(d.clienteKey || "") + '">' + e(d.info.clienteCodigo) + "</a>" : "") + "</div>" : "") + '<div class="mctk-fac" data-k="factura"><span' + ((d.puedeEditar || d.puedePedir) ? ' class="mctk-ed" data-ed="factura" tabindex="0" title="Clic para editar"' : "") + ">" + (fac ? "Factura " + e(fac) : '<span class="mccf-sub">' + ((d.chips || []).some(function (c) { return c && (c.k === "sincobro" || c.k === "pagodirecto"); }) ? ((d.chips || []).some(function (c) { return c && c.k === "pagodirecto"; }) ? "Pago directo" : "No se factura (en $0)") : "Falta factura") + "</span>") + "</span>" + (facPdf ? ' <button type="button" class="btn ghost small" data-pv="' + e(facPdf.url) + '" data-pvn="' + e(facPdf.nombre || ("Factura " + fac)) + '">📄 Ver factura</button>' : "") + (d.soloLectura ? "" : ' <button type="button" class="btn ghost small" id="mctk-ligar-fac" title="' + (fac ? "Cambiar factura" : "Asociar factura") + '">' + (fac ? "Cambiar factura" : "Asociar factura") + "</button>") + "</div></div>" + estadosHtml() + dupBannerHtml() + "</div>" +
+      '<div class="mccf-card"><div class="mctk-top"><div><h1 class="mctk-num">' + e(num) + '</h1>' + ((d.info && (d.info.nombre || d.info.clienteCodigo)) ? '<div class="mctk-cli">' + e(((d.info.nombre || "") + " " + (d.info.apellido || "")).trim()) + (d.info.clienteCodigo ? ' · <a class="mctk-cod" href="#/m/clientes/c/' + encodeURIComponent(d.clienteKey || "") + '">' + e(d.info.clienteCodigo) + "</a>" : "") + "</div>" : "") + '<div class="mctk-fac" data-k="factura"><span' + ((d.puedeEditar || d.puedePedir) ? ' class="mctk-ed" data-ed="factura" tabindex="0" title="Clic para editar"' : "") + ">" + (fac ? "Factura " + e(fac) : '<span class="mccf-sub">' + (d.pago_directo === true || (d.chips || []).some(function (c) { return c && (c.k === "sincobro" || c.k === "pagodirecto"); }) ? (d.pago_directo === true || (d.chips || []).some(function (c) { return c && c.k === "pagodirecto"; }) ? "Pago directo" : "No se factura (en $0)") : "Falta factura") + "</span>") + "</span>" + (facPdf ? ' <button type="button" class="btn ghost small" data-pv="' + e(facPdf.url) + '" data-pvn="' + e(facPdf.nombre || ("Factura " + fac)) + '">📄 Ver factura</button>' : "") + (d.soloLectura ? "" : ' <button type="button" class="btn ghost small" id="mctk-ligar-fac" title="' + (fac ? "Cambiar factura" : "Asociar factura") + '">' + (fac ? "Cambiar factura" : "Asociar factura") + "</button>") + "</div></div>" + estadosHtml() + dupBannerHtml() + "</div>" +
       '<details class="mctk-det"' + (esMovilTk() ? "" : " open") + '><summary>Detalles</summary><div class="mctk-grid"><dl>' + campo("nombre", "Nombre") + campo("apellido", "Apellido") + campo("cedula", "CI") + ((d.campos || []).some(function (c) { return c[0] === "email"; }) ? campo("email", "Email") + campo("telefono", "Teléfono") : "") + campo("cosmetologa", "Atendió") + campo("notas", "Notas") + campo("recomendaciones", "Recomendaciones") + "</dl>" +
       "<dl>" + ro("Fecha", e(fecha(inf.fecha, inf.hora))) + campo("local", "Local") + campo("cabina", "Cabina") + ro("Orden", e(inf.orden != null ? "#" + inf.orden : "")) + campo("retorno", "Fecha de regreso", { fmt: function (v) { return v ? fecha(v) : ""; } }) + campo("retornoTrat", "Tratamiento recomendado") + ro("Reagendada", e(reag)) +
       (d.clienteKey ? ro("Ficha", '<a href="#" id="mctk-ficha" class="mctk-link">Ver clienta</a>') : "") + "</dl></div></details>" +
@@ -1945,7 +1957,8 @@
     wireCostos();
     // 💵 Pagos de la beta (TK19): lista, registrar y anular; el efectivo entra solo a la caja chica.
     var hp = main.querySelector("#mctk-pagos");
-    if (hp && window.MCPagos && K.d && K.d.clave && !K.d.ajeno) window.MCPagos.montar(hp, K.d.clave, function () { return calc().total; }, function (pagadoBeta) { K.pagoBeta = pagadoBeta; pintarTot(); }, async function () { var d = await tkGet(K.d.clave); if (d && d.ok && !K.dirty) { cargarEstado(d); repintar(main); } });
+    if (hp && K.d && (K.d.pago_directo === true || chipDe("pagodirecto") || chipDe("pago directo"))) hp.innerHTML = "";
+    else if (hp && window.MCPagos && K.d && K.d.clave && !K.d.ajeno) window.MCPagos.montar(hp, K.d.clave, function () { return calc().total; }, function (pagadoBeta) { K.pagoBeta = pagadoBeta; pintarTot(); }, async function () { var d = await tkGet(K.d.clave); if (d && d.ok && !K.dirty) { cargarEstado(d); repintar(main); } });
     wireBuscar(main);
     var err = main.querySelector("#mctk-err");
     var g = main.querySelector("#mctk-guardar");

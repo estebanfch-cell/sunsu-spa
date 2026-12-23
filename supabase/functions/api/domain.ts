@@ -581,10 +581,11 @@ export function esPagoDirectoMarca(r?: Row, extra?: { notas?: unknown; justifica
   const row = (r && typeof r === "object") ? r : {} as Row;
   const orig = row.orig && typeof row.orig === "object" ? row.orig as Row : {};
   const d = extra?.datos && typeof extra.datos === "object" ? extra.datos : {} as Row;
-  const just = s(extra?.justificacion) || s(orig.justificacion_descuento) || s(row.justificacion_descuento) || s(d.justificacion_descuento);
-  if (/pago\s*directo/i.test(just)) return true;
-  const notas = s(extra?.notas) || s(row.notas_generales) || s(row.notas) || s(orig["NOTAS GENERALES"]) || s(orig.notas_generales) || s(d.notas);
-  if (/pago\s*directo(\s+egb)?/i.test(notas) || /descuento:\s*directo/i.test(notas)) return true;
+  // DEV-151: revisar cada fuente sin cortocircuitar (si beta_tickets.datos.notas se editó a «Pago Directo EGB» sobre un ticket con notas_generales previas, debe detectarse).
+  const justs = [extra?.justificacion, d.justificacion_descuento, orig.justificacion_descuento, row.justificacion_descuento];
+  if (justs.some((x) => /pago\s*directo/i.test(s(x)))) return true;
+  const notasList = [extra?.notas, d.notas, row.notas_generales, row.notas, orig["NOTAS GENERALES"], orig.notas_generales];
+  if (notasList.some((x) => /pago\s*directo(\s+egb)?/i.test(s(x)) || /descuento:\s*directo/i.test(s(x)))) return true;
   const desc = row.descuento;
   if (desc && typeof desc === "object" && /^directo$/i.test(s((desc as Row).tipo))) return true;
   if (typeof desc === "string" && /^directo$/i.test(desc.trim())) return true;

@@ -692,7 +692,12 @@ async function guardar(ctx: Ctx, ses: Ses, r: Row, p: Row): Promise<Row> {
   if (p.descuento) cambios.push("descuento " + (dTipo ? dVal + dTipo : "quitado"));
   if (p.promo != null) cambios.push(promoNom ? "promo " + promoNom : "sin promo");
   if (p.excluir_cosmetologa != null || L.some((l) => l.excluir_comision) !== actuales.some((l) => l.excluir_comision)) cambios.push("comisión " + (exclC || L.some((l) => l.excluir_comision) ? "excluida" : "incluida") + (exclN ? " (" + exclN + ")" : ""));
-  const hist = [...(Array.isArray(cab?.historial) ? cab!.historial as Row[] : []), { fecha: now, actor, accion: s(p._via) || "edición", detalle: cambios.join(", ") || "guardado", total: calc.total }].slice(-100);
+  const datosJ = { ...((cab?.datos && typeof cab.datos === "object" ? cab.datos : {}) as Row), ...(just.trim() ? { justificacion_descuento: just.trim().slice(0, 400) } : {}) };
+  const pagoDirGuardar = esPagoDirecto(r, { datos: datosJ });
+  const totalGuardar = pagoDirGuardar ? 0 : calc.total;
+  const subtotalGuardar = pagoDirGuardar ? 0 : calc.subtotal;
+  const ivaGuardar = pagoDirGuardar ? 0 : calc.iva;
+  const hist = [...(Array.isArray(cab?.historial) ? cab!.historial as Row[] : []), { fecha: now, actor, accion: s(p._via) || "edición", detalle: cambios.join(", ") || "guardado", total: totalGuardar }].slice(-100);
   const costos = await mapaCostoReal(ctx.db);
   const cats = new Map((await ctx.db.all("catalogo").catch(() => [] as Row[])).map((x) => [skuCode(s(x.sku)), x]));
   const nets = ventaNetaLineas(calc.lineas.map((l) => ({ total_linea: l.total_linea })), calc.total);
@@ -721,16 +726,15 @@ async function guardar(ctx: Ctx, ses: Ses, r: Row, p: Row): Promise<Row> {
     const staffTk = await listaStaffActivo(ctx);
     if (esNombreAdmin(s(r.atendido_por), staffTk)) snaps.forEach((sn, i) => { snaps[i] = { ...sn, comision: 0 }; });
     // Emilia 2026-12-19: un ticket de pago directo no genera comisión en ninguna línea.
-    if (esPagoDirecto(r, { datos: (cab?.datos && typeof cab.datos === "object" ? cab.datos : {}) as Row })) {
+    if (pagoDirGuardar) {
       snaps.forEach((sn, i) => { snaps[i] = { ...sn, comision: 0 }; });
     }
   } catch { /* sin config: queda en 0 como antes */ }
   const packSnap = calc.lineas.map((l, i) => ({ l, s: snaps[i] })).filter((x) => x.l.tipo === "paquete");
   const netoPackVenta = packSnap.filter((x) => n(x.l.precio_unit) > 0).map((x) => x.s.venta_neta);
-  const datosJ = { ...((cab?.datos && typeof cab.datos === "object" ? cab.datos : {}) as Row), ...(just.trim() ? { justificacion_descuento: just.trim().slice(0, 400) } : {}) };
   const fila: Row = {
     sheet_row: r.sheet_row ?? null, descuento_tipo: dTipo || null, descuento_valor: dVal, descuento_monto: calc.descuentoMonto, promo_nombre: promoNom || null, promo_monto: calc.promoMonto, datos: datosJ,
-    excluir_cosmetologa: exclC, excluir_nota: exclN || null, lineas_beta: true, subtotal: calc.subtotal, iva: calc.iva, total: calc.total, actualizado_por: actor, updated_at: now, historial: hist,
+    excluir_cosmetologa: exclC, excluir_nota: exclN || null, lineas_beta: true, subtotal: subtotalGuardar, iva: ivaGuardar, total: totalGuardar, actualizado_por: actor, updated_at: now, historial: hist,
     neto_pack: netoPackVenta[0] != null ? netoPackVenta[0] : null,
     neto_pack6: netoPackVenta[1] != null ? netoPackVenta[1] : null,
     precios_snapshot_at: now,
@@ -750,7 +754,7 @@ async function guardar(ctx: Ctx, ses: Ses, r: Row, p: Row): Promise<Row> {
   // TK110: una línea de venta de paquete siempre deja su paquete en Spa › Paquetes (idempotente).
   let paquetesCreados: string[] = [];
   if (entrada) { try { paquetesCreados = await asegurarPaquetesVenta(ctx, actor, r, calc.lineas as unknown as Row[]); } catch { paquetesCreados = []; } }
-  return { ok: true, clave, total: calc.total, ...(paquetesCreados.length ? { paquetes_creados: paquetesCreados } : {}) };
+  return { ok: true, clave, total: totalGuardar, ...(paquetesCreados.length ? { paquetes_creados: paquetesCreados } : {}) };
 }
 
 extend("tk_guardar", "any", async (p, ctx, ses) => {
@@ -1111,12 +1115,14 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
   if (!conEmail(ses) && !conTelefono(ses)) delete info.email;
   const betaPagos: Row[] = await pBetaPagos;
   const pagadoBeta = sumaPagosBeta(betaPagos);
-  const stCob = estadoCobro({ cobrado: estaCobrado(r, d.factura, undefined, cab), cobradoMonto: n(r.estimado), totalLineas: total, pagadoBeta, anulado: (r.orig && typeof r.orig === "object" ? (r.orig as Row).anulado === true : false) });
+  const pagoDirPre = esPagoDirecto(r, { datos: d });
+  const anuladoPre = r.orig && typeof r.orig === "object" ? (r.orig as Row).anulado === true : false;
+  const stCob = estadoCobro({ cobrado: pagoDirPre ? false : estaCobrado(r, d.factura, undefined, cab), cobradoMonto: pagoDirPre ? 0 : n(r.estimado), totalLineas: pagoDirPre ? 0 : total, pagadoBeta, anulado: anuladoPre || pagoDirPre });
   const metodos = metodosPago(r.comp);
-  const pagos = { metodos, pagado: stCob.pagado, saldo: stCob.saldo, cobrado: stCob.saldo <= 0 && !((r.orig && typeof r.orig === "object" ? (r.orig as Row).anulado === true : false)), total: stCob.total, redondeo: stCob.redondeo, dif: stCob.dif, pagadoBeta: stCob.pagadoBeta, pagosLegado: pagosLegadoSinDuplicar(stCob.pagadoSisEfectivo > 0 ? filasPagoLegado(r.comp, stCob.pagadoSisEfectivo, s(r.timestamp)) : [], betaPagos) };
+  const pagos = { metodos, pagado: stCob.pagado, saldo: pagoDirPre ? 0 : stCob.saldo, cobrado: (pagoDirPre || stCob.saldo <= 0) && !anuladoPre, total: pagoDirPre ? 0 : stCob.total, redondeo: stCob.redondeo, dif: stCob.dif, pagadoBeta: stCob.pagadoBeta, pagosLegado: pagosLegadoSinDuplicar(stCob.pagadoSisEfectivo > 0 ? filasPagoLegado(r.comp, stCob.pagadoSisEfectivo, s(r.timestamp)) : [], betaPagos) };
   const sugeridas: Row[] = await pSug;
   const migoVoucher = (d.pago_migo && typeof d.pago_migo === "object" ? d.pago_migo as Row : null) || (sugeridas.find((x) => !!tipoFotoPago(x.forma)) || null);
-  const pagosFaltan = pagosFaltanFoto({ beta: betaPagos, legado: pagos.pagosLegado, comps: compsVivos(d), comprobanteTicket: colTicket(r, "comprobante"), fecha: s(r.timestamp), migo: migoVoucher });
+  const pagosFaltan = pagoDirPre ? [] : pagosFaltanFoto({ beta: betaPagos, legado: pagos.pagosLegado, comps: compsVivos(d), comprobanteTicket: colTicket(r, "comprobante"), fecha: s(r.timestamp), migo: migoVoucher });
   // Gift cards: vendidas en el ticket y canjeadas en el ticket.
   const gcs = await pGcs;
   const dig = await pDig;
@@ -1208,7 +1214,9 @@ async function guardarDatos(ctx: Ctx, ses: Ses, r: Row, datos: Row, via: string)
   if (limpio.cabina) { const c = CABINAS_TK.find((x) => x.toLowerCase() === String(limpio.cabina).toLowerCase()); if (!c) return { error: "Cabina: elige Cabina 1, 2, 3 o Local" }; limpio.cabina = c; }
   if (limpio.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(limpio.email))) return { error: "Email inválido" };
   const actor = actorOf(ses), now = ctx.now.toISOString();
-  const nuevo = { ...((cab?.datos || {}) as Row), ...limpio };
+  const datosPrev = ((cab?.datos || {}) as Row);
+  const nuevo = { ...datosPrev, ...limpio };
+  const pagoDirectoCambio = esPagoDirecto(r, { datos: datosPrev }) !== esPagoDirecto(r, { datos: nuevo });
   const hist = [...(Array.isArray(cab?.historial) ? cab!.historial as Row[] : []), { fecha: now, actor, accion: via, detalle: "datos: " + Object.keys(limpio).join(", ") }].slice(-100);
   let cosmCambio: { de: string; a: string } | null = null;
   if (limpio.cosmetologa != null) {
@@ -1232,7 +1240,7 @@ async function guardarDatos(ctx: Ctx, ses: Ses, r: Row, datos: Row, via: string)
   // Lo de la clienta (nombre, apellido, CI, email, teléfono) también va a su ficha.
   let ficha: Row = {};
   try { const { propagarDesdeTicket } = await import("./clientes_beta_api.ts"); ficha = await propagarDesdeTicket(ctx, ses, claveCliente(r), limpio, so || clave); } catch (e) { ficha = { error: String((e as Error)?.message || e) }; }
-  return { ok: true, clave, cosmCambio, ficha: ficha.error ? { error: ficha.error } : { ok: true, cambios: ficha.cambios || [] } };
+  return { ok: true, clave, cosmCambio, pagoDirectoCambio, ficha: ficha.error ? { error: ficha.error } : { ok: true, cambios: ficha.cambios || [] } };
 }
 const SOLO_DATOS = (p: Row) => p.datos && typeof p.datos === "object" && p.lineas == null && p.descuento == null && p.promo == null && p.excluir_cosmetologa == null;
 /** DEV-80: la propuesta trae algo que guarda guardar (lineas, descuento, promo, exclusiones, justificacion). */
@@ -1248,10 +1256,11 @@ export async function guardarTodo(ctx: Ctx, ses: Ses, r: Row, p: Row): Promise<R
   if (p.datos && typeof p.datos === "object" && Object.keys(p.datos as Row).length && (datosCab || !traeCambiosDeLineas(p))) {
     const g = await guardarDatos(ctx, ses, r, p.datos as Row, s(p._via) || "edición");
     if (g.error) return g;
-    if (g.cosmCambio) {
-      const pRecalc = SOLO_DATOS(p) ? { _via: s(p._via) || "cambio de cosmetóloga" } : { ...p, _via: s(p._via) || "cambio de cosmetóloga" };
+    if (g.cosmCambio || g.pagoDirectoCambio) {
+      const viaRecalc = s(p._via) || (g.pagoDirectoCambio ? "pago directo" : "cambio de cosmetóloga");
+      const pRecalc = SOLO_DATOS(p) ? { _via: viaRecalc } : { ...p, _via: viaRecalc };
       const out = await guardar(ctx, ses, r, pRecalc);
-      return out.error ? out : { ...out, cosmCambio: g.cosmCambio, ficha: g.ficha };
+      return out.error ? out : { ...out, cosmCambio: g.cosmCambio, pagoDirectoCambio: g.pagoDirectoCambio, ficha: g.ficha };
     }
     if (SOLO_DATOS(p)) return g;
   }
