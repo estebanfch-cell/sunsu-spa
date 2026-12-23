@@ -196,8 +196,8 @@ describe("mc-recepciones: vivo, reintento y sin celebración falsa", () => {
     assert.match(js, /K\.listaOk \? '<p class="mccf-sub">No hay nada por recibir 🎉/);
   });
   it("versión de caché y scripts de Recepciones", () => {
-    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-23-AVISOS"/);
-    assert.match(file("index.html"), /window\.SUNSU_CACHE = "sunsu-2026-12-23-AVISOS"/);
+    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-23-PAQUETE-GIFT"/);
+    assert.match(file("index.html"), /window\.SUNSU_CACHE = "sunsu-2026-12-23-PAQUETE-GIFT"/);
     assert.match(file("index.html"), /mc-datos\.js\?v=20261219fastapi/);
     assert.match(file("index.html"), /mc-recepciones\.js\?v=20261218rcp/);
   });
