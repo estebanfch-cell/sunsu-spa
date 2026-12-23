@@ -167,7 +167,8 @@ extend("tk_historial", "any", async (p, ctx, ses) => {
     } catch { /* sin paquetes: se evalúa solo con la hoja */ }
   }
   const paqsDeTicket = (r: Row): Row[] => {
-    const ced = normCedula(s(r.id_3)), nom = normNombrePaquete((s(r.nombre) + " " + s(r.apellido)).trim());
+    const d0 = datosDe(r);
+    const ced = normCedula(s(d0.cedula || r.id_3)), nom = normNombrePaquete((s(d0.nombre || r.nombre) + " " + s(d0.apellido || r.apellido)).trim());
     return paqsLista.filter((p) => (ced && (p.pc === ced || cedulasCompatibles(p.cedRaw, ced))) || (nom && p.pn === nom && (!ced || !p.pc))).map((p) => p.v);
   };
   const canjeAlerta = new Map<number, string[]>();
@@ -285,6 +286,11 @@ extend("tk_historial", "any", async (p, ctx, ses) => {
     if (esCancelado(r)) { it.anulado = true; it.cancelado = true; it.estado_doc = "cerrado"; it.saldo = 0; }
     if (tardeIds.has(n(r.id))) it.subido_tarde = true;
     const clave = claveDe(r, leerSerie(r, "so_num")), d = ((cabMap.get(clave)?.datos || {}) as Row);
+    if (s(d.nombre)) it.nombre = s(d.nombre);
+    if (s(d.apellido)) it.apellido = s(d.apellido);
+    if (s(d.cedula)) it.cedula = s(d.cedula);
+    if (s(d.notas)) it.notas = s(d.notas);
+    if (s(d.recomendaciones)) it.recomendaciones = s(d.recomendaciones);
     const sp = solPend.get(clave) || solPend.get(s(r.so_num));
     if (sp) { it.solicitud_pendiente = true; it.solicitud_edicion_pendiente = { id: sp.id, tipo: sp.tipo, solicitante: sp.solicitante, creado: sp.creado }; }
     const g = r.agendado === true || s(r.agendado).toLowerCase() === "true";

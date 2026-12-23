@@ -340,8 +340,9 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
   const pNombresSku = nombresDeSku(ctx, calc.lineas as unknown as Row[]);
   const pBetaPagosAlerta = consultar(ctx.db, "beta_pagos", { filtros: [{ col: "ticket_clave", op: "eq", val: clave }] }).then((x) => x.rows.filter((y) => y.anulado !== true)).catch(() => [] as Row[]);
   const pLinkFacV = consultar(ctx.db, "beta_cuadre_link", { filtros: [{ col: "ticket_id", op: "eq", val: n(r.id) }], limite: 1 }).then((x) => x.rows[0]?.factura as unknown).catch(() => "" as unknown);
+  const dCab = (cab?.datos && typeof cab.datos === "object" ? cab.datos : {}) as Row;
   const pPaqsMejora = cab?.lineas_beta === true && !vacias && ymdUtc(r.timestamp) >= FALTA_DESDE
-    ? paquetesDe(ctx.db, normCedula(s(r.id_3)), normNombre(s(r.nombre) + " " + s(r.apellido))).catch(() => [] as Row[])
+    ? paquetesDe(ctx.db, normCedula(s(dCab.cedula || r.id_3)), normNombre(s(dCab.nombre || r.nombre) + " " + s(dCab.apellido || r.apellido))).catch(() => [] as Row[])
     : Promise.resolve([] as Row[]);
   pNombresSku.catch(() => {});
   const nombresSku = await pNombresSku;
@@ -361,9 +362,9 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
     ok: true, clave, admin, falta: (await hay(ctx)) ? "" : FALTA, nombresSku,
     ticket: {
       clave, id: r.id ?? null, soNum: so, betaNum: s(r.beta_num), sheetRow: r.sheet_row ?? null, fecha: ymdUtc(r.timestamp), hora: hmUtc(r.timestamp),
-      nombre: s(r.nombre), apellido: s(r.apellido), cedula: s(r.id_3), cosmetologa: s(r.atendido_por),
+      nombre: s(dCab.nombre || r.nombre), apellido: s(dCab.apellido || r.apellido), cedula: s(dCab.cedula || r.id_3), cosmetologa: s(dCab.cosmetologa || r.atendido_por),
       cobradoSistema: round2(n(r.estimado)), factura: facturaTxt(r.fac_7) || facturaTxt(dFac) || facturaTxt(linkFac), comprobante: s(r.comp),
-      notas: s(r.notas_generales), recomendaciones: s(r.recomendaciones), retorno: s(r.fecha_retorno).slice(0, 10), paquete: s(r.paquete),
+      notas: s(dCab.notas || r.notas_generales), recomendaciones: s(dCab.recomendaciones || r.recomendaciones), retorno: s(dCab.retorno || s(r.fecha_retorno).slice(0, 10)), paquete: s(r.paquete),
       estado: anulado ? "anulado" : (estaCobrado(r, dFac, linkFac, cab) && (facRealLed || fac || (!faltaFacLed && !!tipoSinCobro(r, cab)))) || pagoDirLed ? "cerrado" : "abierto",
       cancelado: anulado ? { motivo: s(orig.cancelado_motivo), por: s(orig.cancelado_por), ts: s(orig.cancelado_ts) } : null,
       leds: [
@@ -1052,17 +1053,18 @@ function addDaysYmd(ymd: string, d: number): string { const t = new Date(ymd + "
 async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, total: number): Promise<Row> {
   const admin = esAdmin(ses.rol), clave = claveDe(r, leerSerie(r, "so_num"));
   const d = (cab?.datos && typeof cab.datos === "object" ? cab.datos : {}) as Row;
-  const ced = s(r.id_3).split(".")[0];
+  const rEff: Row = { ...r, id_3: s(d.cedula || r.id_3), nombre: s(d.nombre || r.nombre), apellido: s(d.apellido || r.apellido) };
+  const ced = s(rEff.id_3).split(".")[0];
   // DEV-80 rendimiento: lo que no depende de lo demás arranca YA y se espera donde se usa (antes todo iba en fila).
   const pReag = reagendadaDe(ctx, r);
   const pEnvios = enviosDe(ctx, r, clave);
-  const pPaqs = paquetesDe(ctx.db, normCedula(ced), normNombre(s(r.nombre) + " " + s(r.apellido)));
+  const pPaqs = paquetesDe(ctx.db, normCedula(ced), normNombre(s(rEff.nombre) + " " + s(rEff.apellido)));
   const pSug: Promise<Row[]> = (async () => { try { const { facturasSugeridas } = await import("./tk_ligar_factura_api.ts"); return await facturasSugeridas(ctx, r, cab); } catch { return [] as Row[]; } })();
   pReag.catch(() => {}); pEnvios.catch(() => {}); pPaqs.catch(() => {}); pSug.catch(() => {});
   // DEV-100 (Emilia 12/12/2026, «arregla de profundo»): las demás lecturas de esta clienta/ticket tampoco dependen entre sí:
   // arrancan todas juntas (antes eran ~15 viajes a la base uno tras otro, ~1 s). Misma lógica y mismos permisos.
   const pReg: Promise<Row[]> = ced ? registroDe(ctx, [ced], []) : Promise.resolve([] as Row[]);
-  const pFc: Promise<Row> = (async () => { const k = claveCliente(r); if (!k) return {}; const fr = (await consultar(ctx.db, "beta_clientes", { cols: ["key", "datos", "codigo", "telefono"], filtros: [{ col: "key", op: "eq", val: k }], limite: 1 })).rows[0]; return { ...((fr?.datos || {}) as Row), _codigo: s(fr?.codigo), _telCol: s(fr?.telefono) }; })();
+  const pFc: Promise<Row> = (async () => { const k = claveCliente(rEff); if (!k) return {}; const fr = (await consultar(ctx.db, "beta_clientes", { cols: ["key", "datos", "codigo", "telefono"], filtros: [{ col: "key", op: "eq", val: k }], limite: 1 })).rows[0]; return { ...((fr?.datos || {}) as Row), _codigo: s(fr?.codigo), _telCol: s(fr?.telefono) }; })();
   const cedV0 = ced ? cedVariantes([ced]) : [];
   const pPorCed: Promise<Row[]> = cedV0.length ? consultar(ctx.db, "clientas_antiguas", { filtros: [{ col: "cedula", op: "in", val: cedV0.slice(0, 20) }], limite: 20 }).then((x) => x.rows) : Promise.resolve([] as Row[]);
   const pBetaPagos: Promise<Row[]> = consultar(ctx.db, "beta_pagos", { filtros: [{ col: "ticket_clave", op: "eq", val: clave }] }).then((x) => x.rows.filter((y) => y.anulado !== true)).catch(() => [] as Row[]);
@@ -1195,7 +1197,7 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
   }
   const marcaPd = d.pago_directo_marca;
   const puedeQuitarPd = admin && pagoDir && !!marcaPd && typeof marcaPd === "object" && (marcaPd as Row).activo === true;
-  return { info, tiene_tel, falta_factura: faltaFac || undefined, pago_directo: pagoDir || undefined, puede_quitar_pago_directo: puedeQuitarPd || undefined, campos: DATOS_TK.filter(([k]) => (k !== "telefono" || conTelefono(ses)) && (k !== "email" || conEmail(ses) || conTelefono(ses))), corregidos: Object.keys(d), pagos, pagosFaltan, giftcards, paquete, envios, flags, reagendada: reag, faseA: faseA(r), chips, clienteKey: claveCliente(r),
+  return { info, tiene_tel, falta_factura: faltaFac || undefined, pago_directo: pagoDir || undefined, puede_quitar_pago_directo: puedeQuitarPd || undefined, campos: DATOS_TK.filter(([k]) => (k !== "telefono" || conTelefono(ses)) && (k !== "email" || conEmail(ses) || conTelefono(ses))), corregidos: Object.keys(d), pagos, pagosFaltan, giftcards, paquete, envios, flags, reagendada: reag, faseA: faseA(r), chips, clienteKey: claveCliente(rEff),
     costosVisibles: admin, ...(posible_duplicado ? { posible_duplicado } : {}), ...(sugeridas.length ? { facturas_sugeridas: sugeridas, puede_elegir_factura: esAdmin(ses.rol) || ["recepcion", "reception", "gerente"].includes(s(ses.rol)) } : {}) };
 }
 
@@ -1235,11 +1237,31 @@ async function guardarDatos(ctx: Ctx, ses: Ses, r: Row, datos: Row, via: string)
       try { await logAccion(ctx.db, actor, "EDITAR TICKET", (so || clave) + " · atendido por " + (prev || "—") + " → " + canon); } catch { /* log opcional */ }
     }
   }
+  const cedAntes = normCedula(r.id_3);
+  const cedNueva = limpio.cedula != null ? normCedula(limpio.cedula) : "";
+  const cambioClienta = !!cedAntes && !!cedNueva && cedAntes !== cedNueva;
+  const tkPatch: Row = {};
+  if (limpio.nombre != null && limpio.nombre !== s(r.nombre)) tkPatch.nombre = limpio.nombre;
+  if (limpio.apellido != null && limpio.apellido !== s(r.apellido)) tkPatch.apellido = limpio.apellido;
+  if (limpio.cedula != null && limpio.cedula !== s(r.id_3)) tkPatch.id_3 = limpio.cedula;
+  if (limpio.notas != null && limpio.notas !== s(r.notas_generales)) tkPatch.notas_generales = limpio.notas;
+  if (limpio.recomendaciones != null && limpio.recomendaciones !== s(r.recomendaciones)) tkPatch.recomendaciones = limpio.recomendaciones;
+  if (limpio.retorno != null && limpio.retorno !== s(r.fecha_retorno).slice(0, 10)) tkPatch.fecha_retorno = limpio.retorno;
+  if (Object.keys(tkPatch).length) {
+    const match = r.id != null ? { id: r.id } : { sheet_row: r.sheet_row };
+    await ctx.db.write(actor, "tickets", "update", match, tkPatch);
+    Object.assign(r, tkPatch);
+  }
   if (cab) await ctx.db.write(actor, "beta_tickets", "update", { clave }, { datos: nuevo, historial: hist, actualizado_por: actor, updated_at: now });
   else await ctx.db.write(actor, "beta_tickets", "insert", {}, { clave, sheet_row: r.sheet_row ?? null, datos: nuevo, historial: hist, actualizado_por: actor, updated_at: now });
-  // Lo de la clienta (nombre, apellido, CI, email, teléfono) también va a su ficha.
+  // Lo de la clienta (nombre, apellido, CI, email, teléfono) también va a su ficha,
+  // EXCEPTO si se reasignó el ticket a otra clienta (cédula distinta): nunca sobrescribir la ficha de la clienta anterior.
   let ficha: Row = {};
-  try { const { propagarDesdeTicket } = await import("./clientes_beta_api.ts"); ficha = await propagarDesdeTicket(ctx, ses, claveCliente(r), limpio, so || clave); } catch (e) { ficha = { error: String((e as Error)?.message || e) }; }
+  if (cambioClienta) {
+    ficha = { ok: true, sinCambios: true, cambioClienta: true };
+  } else {
+    try { const { propagarDesdeTicket } = await import("./clientes_beta_api.ts"); ficha = await propagarDesdeTicket(ctx, ses, claveCliente(r), limpio, so || clave); } catch (e) { ficha = { error: String((e as Error)?.message || e) }; }
+  }
   return { ok: true, clave, cosmCambio, pagoDirectoCambio, ficha: ficha.error ? { error: ficha.error } : { ok: true, cambios: ficha.cambios || [] } };
 }
 const SOLO_DATOS = (p: Row) => p.datos && typeof p.datos === "object" && p.lineas == null && p.descuento == null && p.promo == null && p.excluir_cosmetologa == null;
