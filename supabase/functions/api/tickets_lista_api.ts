@@ -160,6 +160,8 @@ extend("tk_historial", "any", async (p, ctx, ses) => {
         const r = aplicarAjuste(r0, aj);
         if (r.__borrado === true) continue;
         const v = vistaPaquete(r0, aj);
+        // usoPaqueteDe lee `usos` (igual que paquetesDe en el detalle).
+        v.usos = ((v.sesiones as Row[]) || []).map((u) => ({ slot: u.slot, usado: u.usado, fecha: u.fecha || (u.texto ? s(u.texto) : ""), cosmetologa: u.cosmetologa }));
         paqsLista.push({ pc: normCedula(r.cedula), pn: normNombrePaquete((s(r.nombres) + " " + s(r.apellidos)).trim()), cedRaw: r.cedula, v });
       }
     } catch { /* sin paquetes: se evalúa solo con la hoja */ }
