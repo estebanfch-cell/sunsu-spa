@@ -39,6 +39,7 @@ import "./priv_permisos_api.ts";
 import "./colores_api.ts";
 import "./tickets_cancelar_api.ts";
 import "./paquetes_beta_api.ts";
+import "./paquete_gift_api.ts";
 import "./multas_beta_api.ts";
 import "./aperturas_api.ts";
 import "./credenciales_api.ts";

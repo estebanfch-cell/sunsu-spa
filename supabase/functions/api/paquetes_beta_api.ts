@@ -110,7 +110,7 @@ extend("pq_get", "any", async (p, ctx, ses) => {
     } catch { /* sin tickets */ }
   }
   const personas = (await todas(ctx, "usuarios")).filter((u) => s(u.nombre) && u.bloqueado !== true).map((u) => s(u.nombre));
-  return { ok: true, item: v, admin: esAdmin(ses.rol), puedeMarcar: true, puedeEditar: esAdmin(ses.rol), puedePedir: !esAdmin(ses.rol), personas, hoy: ecuadorParts(ctx.now).ymd };
+  return { ok: true, item: v, admin: esAdmin(ses.rol), puedeMarcar: true, puedeGift: esAdmin(ses.rol) || acceso(ses.rol, "gift_cards", await matrizDe(ctx.db)) !== "no", puedeEditar: esAdmin(ses.rol), puedePedir: !esAdmin(ses.rol), personas, hoy: ecuadorParts(ctx.now).ymd };
 });
 
 extend("pq_marcar", "any", async (p, ctx, ses) => {

@@ -34,6 +34,10 @@
       ".mcpq-dlg{position:fixed;inset:0;background:rgba(20,30,50,.35);display:flex;align-items:center;justify-content:center;z-index:9999}.mcpq-box{background:var(--white,#fff);border-radius:14px;padding:16px 18px;width:min(460px,94vw);box-shadow:0 12px 40px rgba(0,0,0,.2)}",
       ".mcpq-box h3{margin:0 0 4px;font-size:1.05rem;display:flex;justify-content:space-between;align-items:center}.mcpq-box label{display:block;font-size:.75rem;color:var(--gray,#8a93a6);margin:8px 0 3px}.mcpq-x{border:none;background:none;font-size:1.3rem;cursor:pointer;color:var(--navy-d,#2b3f5c)}",
       ".mcpq-acts{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}.mcpq-del{color:#c0392b!important;border-color:#e6b0aa!important}.mcpq-hist{font-size:.75rem;color:var(--gray,#8a93a6);margin:2px 0}",
+      ".mcpq-mas{position:relative;display:inline-block;vertical-align:middle}.mcpq-mas>summary{list-style:none;cursor:pointer;min-width:36px;text-align:center;font-weight:800;letter-spacing:1px}.mcpq-mas>summary::-webkit-details-marker{display:none}",
+      ".mcpq-menu{position:absolute;right:0;top:calc(100% + 4px);z-index:60;min-width:220px;max-width:88vw;background:var(--white,#fff);border:1.5px solid var(--cream-d,#e6dccb);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.15);padding:6px;display:flex;flex-direction:column;gap:2px}",
+      ".mcpq-menu button{border:none;background:none;text-align:left;font:inherit;font-size:.86rem;font-weight:700;color:var(--navy-d,#2b3f5c);padding:10px 12px;border-radius:8px;cursor:pointer;white-space:nowrap}.mcpq-menu button:hover,.mcpq-menu button:focus{background:rgba(61,90,122,.08)}.mcpq-menu button[disabled]{color:var(--gray,#8a93a6);font-weight:600;cursor:default}",
+      ".mcpq-gc-ok{font-size:1.6rem;font-weight:800;color:var(--navy-d,#2b3f5c);text-align:center;margin:8px 0}.mcpq-dlg textarea{width:100%;box-sizing:border-box;padding:6px 8px;border:1.5px solid var(--cream-d,#e6dccb);border-radius:8px;font:inherit;font-size:.82rem}",
     ].join("\n");
     document.head.appendChild(s);
   }
@@ -92,12 +96,12 @@
     var filas = (v.sesiones || []).map(function (se, i) {
       var acc = v.anulado && !se.usado ? "" : !se.usado ? (i === libre ? '<button class="btn small" type="button" data-marcar="' + se.slot + '">✓ Marcar</button>' : "") : (adm ? '<button class="btn ghost small" type="button" data-desmarcar="' + se.slot + '">Desmarcar</button>' : "");
       var fecha = se.usado ? E("fs:" + se.slot, e(f(se.fecha) || se.texto), se.fecha, { tipo: "date", fmt: fmtF, label: "Fecha sesión " + se.slot }) : '<span class="libre">Libre</span>';
-      var tk = se.ticket ? '<a href="#/m/tickets/t/' + encodeURIComponent(se.ticket) + '" class="mcpq-cod">' + e(se.ticket) + "</a>" : (se.usado ? '<span class="mccf-sub">—</span>' : "");
+      var tk = se.ticket && /^GC\s/i.test(se.ticket) ? '<span class="mcpq-cod">🎁 ' + e(se.ticket) + "</span>" : se.ticket ? '<a href="#/m/tickets/t/' + encodeURIComponent(se.ticket) + '" class="mcpq-cod">' + e(se.ticket) + "</a>" : (se.usado ? '<span class="mccf-sub">—</span>' : "");
       return '<tr class="' + (se.usado ? "" : "libre") + '"><td class="num">' + se.slot + "</td><td>" + fecha + "</td><td>" + tk + "</td><td>" + (se.usado ? pill(se.cosmetologa) : "") + "</td><td>" + e(se.usado ? se.facial : "") + '</td><td style="text-align:right">' + acc + "</td></tr>";
     }).join("");
     return '<div id="mcpq-root">' +
       '<div class="mcpq-acts" style="justify-content:space-between;margin:0 0 8px"><button class="btn ghost small" type="button" data-go="#/m/gift/paquetes">← Paquetes</button><span>' +
-      '<button class="btn ghost small" type="button" id="mcpq-ficha">📄 Descargar ficha</button> ' + window.MCEdit.botonBorrar(st, "mcpq-del") + "</span></div>" +
+      '<button class="btn ghost small" type="button" id="mcpq-ficha">📄 Descargar ficha</button> ' + window.MCEdit.botonBorrar(st, "mcpq-del") + menuMas(v, d) + "</span></div>" +
       '<div class="mccf-card"><div class="mcpq-top"><div><h1>' + e(v.codigo) + '</h1><div class="mcpq-cli">' + (link ? '<a href="' + link + '">' + e(cli) + "</a>" : e(cli)) + (v.clienteCodigo ? ' <span class="mcpq-cc">· ' + e(v.clienteCodigo) + "</span>" : "") + '</div><div class="mccf-sub">' + e(v.paquete) + "</div></div><div>" + prog(v) + "</div></div>" +
       (v.anulado ? '<p style="background:#F6E3E3;color:#8A3B3B;border-radius:10px;padding:8px 12px;font-size:0.8rem;font-weight:700;margin:8px 0">⛔ Paquete anulado' + (v.anuladoPor ? " · ticket " + e(v.anuladoPor) + " cancelado" : "") + (v.anuladoMotivo ? " · " + e(v.anuladoMotivo) : "") + ". Sus sesiones ya no se pueden usar.</p>" : "") +
       '<dl class="mcpq-grid">' +
@@ -139,9 +143,69 @@
         if (alListo) await alListo(r);
       });
   }
+
+  // DEV-142 (Emilia 23/12): «⋯» con menú desplegable en la ficha del paquete → «🎁 Convertir en gift card».
+  function puedeGc(v, d) { return !v.anulado && Number(v.pendientes) > 0 && !(d && d.puedeGift === false); }
+  function menuMas(v, d) {
+    var ok = puedeGc(v, d);
+    var motivo = v.anulado ? "paquete anulado" : !(Number(v.pendientes) > 0) ? "sin sesiones libres" : "sin permiso de gift cards";
+    return ' <details class="mcpq-mas" id="mcpq-mas-menu"><summary class="btn ghost small" aria-haspopup="menu" aria-label="Más acciones">⋯</summary><div class="mcpq-menu" role="menu">' +
+      (ok ? '<button type="button" role="menuitem" id="mcpq-a-gc">🎁 Convertir en gift card</button>' : '<button type="button" role="menuitem" disabled>🎁 Convertir en gift card · ' + motivo + "</button>") +
+      "</div></details>";
+  }
+  function nuevoIdem() { return "pqgc-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10); }
+  /** Modal «Convertir en gift card»: sesiones a convertir (1 por defecto), para y nota. */
+  function convertirGc(v, alListo) {
+    var pend = Number(v.pendientes) || 0;
+    if (!puedeGc(v, K.d)) { toast2("Este paquete no tiene sesiones libres para convertir", true); return; }
+    var cli = ((v.nombre || "") + " " + (v.apellido || "")).trim() || "Sin nombre";
+    var ops = ""; for (var i = 1; i <= pend; i++) ops += '<option value="' + i + '"' + (i === 1 ? " selected" : "") + ">" + i + (i === 1 ? " sesión" : " sesiones") + "</option>";
+    var idem = nuevoIdem();
+    var box = dlg('<h3>🎁 Convertir en gift card<button type="button" class="mcpq-x">×</button></h3>' +
+      '<p class="mccf-sub"><b>' + e(v.codigo) + "</b> · " + e(cli) + "<br>" + e(v.paquete || "") + " · quedan <b>" + e(pend) + "</b> de " + e(v.total) + " sesiones libres</p>" +
+      '<label for="mcpq-gc-n">Sesiones a convertir</label><select id="mcpq-gc-n" data-n>' + ops + "</select>" +
+      '<label for="mcpq-gc-para">Para / destinataria (opcional)</label><input type="text" id="mcpq-gc-para" data-para maxlength="120" placeholder="Ej. Hija de ' + e(v.nombre || "la clienta") + '">' +
+      '<label for="mcpq-gc-nota">Nota (opcional)</label><textarea id="mcpq-gc-nota" data-nota rows="2" maxlength="300"></textarea>' +
+      '<p class="mccf-sub" style="margin-top:8px">Se genera la gift card con el siguiente código y esas sesiones quedan marcadas en el paquete como «Gift Card». No se crea ticket nuevo.</p>',
+      async function (b) {
+        var n = +b.querySelector("[data-n]").value || 1;
+        var r = await api("pq_a_gift", { id: v.id, sesiones: n, para: b.querySelector("[data-para]").value.trim(), nota: b.querySelector("[data-nota]").value.trim(), idem: idem });
+        if (!r || r.error) throw new Error((r && r.error) || "No se pudo convertir");
+        toast2("🎁 Gift card " + r.codigo + " creada");
+        if (alListo) await alListo(r);
+        resultadoGc(v, r, alListo);
+      });
+    var ok = box.querySelector("[data-ok]"); if (ok) ok.textContent = "Convertir";
+    return box;
+  }
+  function resultadoGc(v, r, alListo) {
+    var quedan = Number(r.pendientes) || 0, ses = r.sesiones || [];
+    var box = document.createElement("div"); box.className = "mcpq-dlg";
+    box.innerHTML = '<div class="mcpq-box"><h3>🎁 Gift card creada<button type="button" class="mcpq-x">×</button></h3>' +
+      '<div class="mcpq-gc-ok">' + e(r.codigo) + "</div>" +
+      '<p class="mccf-sub" style="text-align:center">' + e(v.codigo) + (ses.length ? " · " + (ses.length > 1 ? "sesiones " : "sesión ") + e(ses.join(", ")) : "") + " · " + (quedan > 0 ? "quedan " + e(quedan) + " sesiones libres" : "paquete completo") + "</p>" +
+      '<div class="mcpq-acts" style="justify-content:center"><button class="btn ghost small" type="button" data-no>Cerrar</button>' +
+      (quedan > 0 ? '<button class="btn ghost small" type="button" data-otra>🎁 Convertir otra</button>' : "") +
+      '<button class="btn small" type="button" data-ver>Ver gift card</button></div></div>';
+    document.body.appendChild(box);
+    var cerrar = function () { box.remove(); };
+    box.querySelectorAll("[data-no],.mcpq-x").forEach(function (b) { b.onclick = cerrar; });
+    box.onclick = function (ev) { if (ev.target === box) cerrar(); };
+    box.querySelector("[data-ver]").onclick = function () { cerrar(); location.hash = "#/m/gift/cards/" + encodeURIComponent(r.id != null ? r.id : r.codigo); };
+    var otra = box.querySelector("[data-otra]"); if (otra) otra.onclick = function () { cerrar(); convertirGc((K.d && K.d.item) || v, alListo); };
+  }
+  function wireMenu(main) {
+    var m = main.querySelector("#mcpq-mas-menu"); if (!m) return;
+    var fuera = function (ev) { if (m.open && !m.contains(ev.target)) { m.open = false; document.removeEventListener("click", fuera, true); } };
+    m.addEventListener("toggle", function () { if (m.open) setTimeout(function () { document.addEventListener("click", fuera, true); }, 0); });
+    m.addEventListener("keydown", function (ev) { if (ev.key === "Escape") { m.open = false; var s0 = m.querySelector("summary"); if (s0) s0.focus(); } });
+  }
+
   async function repDet(main) { var root = main.querySelector("#mcpq-root"); if (root) { root.outerHTML = detHtml(); wireDet(main); } }
   function wireDet(main) {
     if (typeof bindDataGo === "function") bindDataGo(main);
+    wireMenu(main);
+    var gcBtn = main.querySelector("#mcpq-a-gc"); if (gcBtn) gcBtn.onclick = function () { var m0 = main.querySelector("#mcpq-mas-menu"); if (m0) m0.open = false; convertirGc(K.d.item, async function () { await cargarDet(String(K.d.item.id)); repDet(main); }); };
     var v = K.d.item, recargar = async function () { await cargarDet(String(v.id)); repDet(main); };
     main.querySelectorAll("[data-marcar]").forEach(function (b) { b.onclick = function () { marcarSesion(v, +b.getAttribute("data-marcar"), recargar); }; });
     main.querySelectorAll("[data-desmarcar]").forEach(function (b) {
@@ -210,5 +274,5 @@
     } catch (x) { return '<p class="err">' + e(x.message || x) + '</p><button class="btn ghost small" type="button" data-go="#/m/gift/paquetes">← Paquetes</button>'; }
   }
   function wire(main, route) { if (route.id) { if (K.d) wireDet(main); } else wireLista(main); }
-  window.MCPaquetes = { render: render, wire: wire, marcarSesion: marcarSesion, fichaSpec: fichaSpec, ensureList: async function () { if ((K.items || []).length) return true; await cargarLista(false); return true; }, _k: K };
+  window.MCPaquetes = { render: render, wire: wire, convertirGc: convertirGc, marcarSesion: marcarSesion, fichaSpec: fichaSpec, ensureList: async function () { if ((K.items || []).length) return true; await cargarLista(false); return true; }, _k: K };
 })();
