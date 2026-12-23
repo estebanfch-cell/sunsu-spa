@@ -18,6 +18,10 @@ export type OcrVoucher = {
   hora: string | null;
   banco_red: string | null;
   ultimos4: string | null;
+  /** DEV-149: propina incluida en el total del voucher (Datafast la imprime aparte). */
+  propina?: number | null;
+  /** DEV-149: número de autorización / aprobación (identifica el cobro aunque la Ref se lea distinto). */
+  autorizacion?: string | null;
   confianza: string;
   resumen: string;
   modelo?: string;
@@ -26,12 +30,13 @@ export type OcrVoucher = {
 };
 
 export const PROMPT_OCR = `Eres un lector de comprobantes de pago de un spa en Ecuador (USD). Mira la imagen: puede ser un voucher de datáfono (Medianet, Datafast, etc.), una captura de transferencia bancaria (Banco Pichincha, Produbanco, Guayaquil, Pacífico...), un pago DeUna o algo que no es un comprobante.
+IMPORTANTE: la foto del voucher a veces tiene debajo o al lado una factura impresa en papel. Lee SOLO el voucher/comprobante que está en primer plano (el papel del datáfono o la captura); ignora cualquier factura, ticket u hoja de papel que se vea debajo o detrás, y nunca tomes el total de esa factura como monto del voucher.
 Responde SOLO un objeto JSON estricto (sin texto extra, sin markdown) con estas claves:
-{"tipo":"voucher_tarjeta|transferencia|deuna|efectivo|otro|no_legible","monto":número decimal o null (monto TOTAL cobrado/transferido en USD),"referencia":string o null (número de referencia, transacción, lote, autorización o comprobante; prioriza REF/Referencia),"fecha":"YYYY-MM-DD" o null,"hora":"HH:MM" o null,"banco_red":string o null (ej. "Medianet · Visa Debit", "Banco Pichincha", "DeUna"),"ultimos4":"4 dígitos" o null (NUNCA el número completo de la tarjeta),"confianza":"alta|media|baja","resumen":"1 línea corta en español, ej. Medianet Visa Debit · $30.00 · Ref 000970 · 19/11/2026"}
+{"tipo":"voucher_tarjeta|transferencia|deuna|efectivo|otro|no_legible","monto":número decimal o null (monto TOTAL cobrado/transferido en USD, incluida la propina si la hay),"propina":número decimal o null (solo si el voucher muestra una línea PROPINA mayor a 0; si no, null),"autorizacion":string o null (número de AUTORIZACIÓN / APROB / AUT del voucher de tarjeta),"referencia":string o null (número de referencia, transacción, lote, autorización o comprobante; prioriza REF/Referencia),"fecha":"YYYY-MM-DD" o null,"hora":"HH:MM" o null,"banco_red":string o null (ej. "Medianet · Visa Debit", "Banco Pichincha", "DeUna"),"ultimos4":"4 dígitos" o null (NUNCA el número completo de la tarjeta),"confianza":"alta|media|baja","resumen":"1 línea corta en español, ej. Medianet Visa Debit · $30.00 · Ref 000970 · 19/11/2026"}
 No inventes datos: si algo no se lee, pon null. Si la imagen no es legible, tipo "no_legible".`;
 
 function ocrError(msg: string, modelo?: string, now?: Date): OcrVoucher {
-  return { estado: "error", tipo: "no_legible", monto: null, referencia: null, fecha: null, hora: null, banco_red: null, ultimos4: null, confianza: "baja", resumen: "No se pudo leer el voucher", error: msg.slice(0, 160), ...(modelo ? { modelo } : {}), ...(now ? { leido_at: now.toISOString() } : {}) };
+  return { estado: "error", tipo: "no_legible", monto: null, propina: null, autorizacion: null, referencia: null, fecha: null, hora: null, banco_red: null, ultimos4: null, confianza: "baja", resumen: "No se pudo leer el voucher", error: msg.slice(0, 160), ...(modelo ? { modelo } : {}), ...(now ? { leido_at: now.toISOString() } : {}) };
 }
 
 function montoNum(v: unknown): number | null {
@@ -71,6 +76,8 @@ export function parsearRespuestaOcr(texto: unknown, modelo?: string, now?: Date)
   const out: OcrVoucher = {
     estado: "ok", tipo,
     monto: montoNum(j.monto),
+    propina: montoNum(j.propina) || null,
+    autorizacion: txt(j.autorizacion, 20),
     referencia: txt(j.referencia, 40),
     fecha: fechaIso(j.fecha), hora: horaHm(j.hora),
     banco_red: txt(j.banco_red, 60),
@@ -107,7 +114,7 @@ export async function leerVoucherConClaude(imageBytes: Uint8Array | string, mime
       signal: ctrl.signal,
       headers: { "x-api-key": op.apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
       body: JSON.stringify({
-        model: modelo, max_tokens: 400, temperature: 0,
+        model: modelo, max_tokens: 500, temperature: 0,
         messages: [{ role: "user", content: [
           { type: "image", source: { type: "base64", media_type: mime, data } },
           { type: "text", text: PROMPT_OCR },
@@ -163,20 +170,42 @@ export type Cruce = {
 const $ = (v: number) => "$" + Math.abs(v).toFixed(2);
 const sg = (d: number) => (d >= 0 ? "+" : "-") + $(d);
 
-/** Parte de un comprobante que cuenta en ESTE ticket (OCR menos abonos a otros tickets). */
+/** DEV-149: propina del voucher (ocr.propina o item.propina), solo si es > 0 y menor que el total. */
+export function propinaDe(item: Row): number {
+  const o = item.ocr && typeof item.ocr === "object" ? item.ocr as Row : null;
+  const p = n(o?.propina ?? item.propina);
+  const bruto = o && o.monto != null ? n(o.monto) : n(item.monto);
+  return p > 0 && bruto > 0 && p < bruto ? round2(p) : 0;
+}
+/** DEV-149: consumo del voucher = total cobrado menos propina (la propina no es venta del ticket ni de la factura). */
+export function montoConsumoDe(item: Row): number {
+  const o = item.ocr && typeof item.ocr === "object" ? item.ocr as Row : null;
+  const bruto = o && o.monto != null ? n(o.monto) : n(item.monto);
+  return round2(Math.max(0, bruto - propinaDe(item)));
+}
+
+/** Parte de un comprobante que cuenta en ESTE ticket (OCR menos propina y menos abonos a otros tickets). */
 export function montoAtribuibleDe(item: Row): number {
   const o = item.ocr && typeof item.ocr === "object" ? item.ocr as Row : null;
-  const bruto = o && o.monto != null ? n(o.monto) : 0;
+  const bruto = montoConsumoDe(item);
   const abonos = Array.isArray(item.abonos) ? item.abonos as Row[] : [];
   const sal = abonos.reduce((a, x) => a + Math.max(0, n(x.monto)), 0);
   return round2(Math.max(0, bruto - sal));
 }
-export function claveRefVoucher(item: Row): string {
+/** DEV-149: claves de identidad de un voucher: su referencia y, si se leyó, autorización + monto (misma foto subida dos veces con Ref distinta). */
+export function clavesVoucher(item: Row): string[] {
   const o = item.ocr && typeof item.ocr === "object" ? item.ocr as Row : (item as Row);
-  const ref = s(o.referencia || item.referencia);
-  if (ref) return "r:" + ref;
-  const url = s(item.url);
-  return url ? "u:" + url : "";
+  const out: string[] = [];
+  const ref = s(o.referencia || item.referencia).trim();
+  if (ref) out.push("r:" + ref);
+  const aut = s(o.autorizacion || item.autorizacion).replace(/\D/g, "").replace(/^0+/, "");
+  const m = o.monto != null ? n(o.monto) : n(item.monto);
+  if (aut && m > 0) out.push("a:" + aut + ":" + m.toFixed(2));
+  if (!out.length) { const url = s(item.url); if (url) out.push("u:" + url); }
+  return out;
+}
+export function claveRefVoucher(item: Row): string {
+  return clavesVoucher(item)[0] || "";
 }
 
 /** Suma, sin repetir la misma referencia, de lo atribuible en este ticket más abonos recibidos de otros. */
@@ -187,9 +216,9 @@ export function sumaVouchersTicket(comps: Row[], abonosRecibidos: Row[] = []): {
   for (const x of comps || []) {
     const o = x.ocr && typeof x.ocr === "object" ? x.ocr as Row : null;
     if (!o || s(o.estado) !== "ok" || !(n(o.monto) > 0)) continue;
-    const key = claveRefVoucher(x);
-    if (key && vistos.has(key)) continue;
-    if (key) vistos.add(key);
+    const keys = clavesVoucher(x);
+    if (keys.some((k) => vistos.has(k))) continue; // misma referencia, o misma autorización + monto (foto repetida)
+    for (const k of keys) vistos.add(k);
     const m = montoAtribuibleDe(x);
     if (!(m > 0)) continue;
     suma = round2(suma + m);

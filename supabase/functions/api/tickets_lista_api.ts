@@ -4,11 +4,13 @@
 // La «reagendada» por Acuity va aparte (tk_reagendadas), después de pintar, y queda en caché 10 min.
 import { extend } from "./handlers.ts";
 import { resumenOcr, cruzarTicketVouchers } from "./voucher_ocr.ts";
+import { aplicarAjuste, vistaPaquete } from "./paquetes_beta.ts";
+import { sesionPaquete } from "./sin_cobro.ts";
 import { catMap, itemHistorial } from "./handlers.ts";
 import type { Ctx, Ses } from "./lib.ts";
 import { conTelefono } from "./lib.ts";
 import { acceso, esAdmin, esPropio, matrizDe } from "./permisos.ts";
-import { colTicket, ecuadorParts, n, normCedula, normNombre, round2, s, ymdUtc, type Row } from "./domain.ts";
+import { cedulasCompatibles, colTicket, ecuadorParts, n, normCedula, normNombre, round2, s, ymdUtc, type Row } from "./domain.ts";
 import { leerSerie } from "./series.ts";
 import { claveDe } from "./ticket_beta.ts";
 import { consultar, type Filtro } from "./query.ts";
@@ -27,6 +29,8 @@ import { pendientesPorClave } from "./propuesta_edicion.ts";
 import { avisosDuplicado } from "./ticket_idempotencia.ts";
 import { asigDe } from "./borradores_asig.ts";
 
+/** DEV-149: nombre comparable para paquetes: sin tildes y s/z equivalentes (Godínez ↔ Godines). */
+export const normNombrePaquete = (v: unknown) => normNombre(v).replace(/z/g, "s");
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
 const addD = (ymd: string, d: number) => { const t = new Date(ymd + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() + d); return t.toISOString().slice(0, 10); };
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
@@ -144,9 +148,29 @@ extend("tk_historial", "any", async (p, ctx, ses) => {
       }
     } catch { /* sin líneas */ }
   }
+  // DEV-149: la lista llamaba alertaCanje sin los paquetes de la clienta, así que una línea de canje cuyo uso sí está
+  // marcado ese día salía como «sin uso de paquete ese día». Se cargan los paquetes una sola vez y se filtran por clienta.
+  const paqsLista: { pc: string; pn: string; cedRaw: unknown; v: Row }[] = [];
+  if (conLB.length) {
+    try {
+      const AJ = new Map(((await todas(ctx, "beta_paquete_ajustes")) as Row[]).map((a) => [String(a.paquete_id), a]));
+      for (const r0 of await todas(ctx, "paquetes")) {
+        if (r0.borrado_at) continue;
+        const aj = AJ.get(String(r0.id)) || null;
+        const r = aplicarAjuste(r0, aj);
+        if (r.__borrado === true) continue;
+        const v = vistaPaquete(r0, aj);
+        paqsLista.push({ pc: normCedula(r.cedula), pn: normNombrePaquete((s(r.nombres) + " " + s(r.apellidos)).trim()), cedRaw: r.cedula, v });
+      }
+    } catch { /* sin paquetes: se evalúa solo con la hoja */ }
+  }
+  const paqsDeTicket = (r: Row): Row[] => {
+    const ced = normCedula(s(r.id_3)), nom = normNombrePaquete((s(r.nombre) + " " + s(r.apellido)).trim());
+    return paqsLista.filter((p) => (ced && (p.pc === ced || cedulasCompatibles(p.cedRaw, ced))) || (nom && p.pn === nom && (!ced || !p.pc))).map((p) => p.v);
+  };
   const canjeAlerta = new Map<number, string[]>();
   for (const r of conLB) {
-    const al = alertaCanje(r, facLin.get(claveDe(r, leerSerie(r, "so_num"))) || [], [], !!parseGcCanje(r.gift_card) && !/^\s*SI\b/i.test(s(r.paquete)));
+    const al = alertaCanje(r, facLin.get(claveDe(r, leerSerie(r, "so_num"))) || [], paqsDeTicket(r), !!parseGcCanje(r.gift_card) && !/^\s*SI\b/i.test(s(r.paquete)));
     if (al.length) canjeAlerta.set(n(r.id), al);
   }
   const faltaTodo = (r: Row, d: Row) => [...faltaDe(r, d), ...(canjeAlerta.get(n(r.id)) || [])];
@@ -212,6 +236,48 @@ extend("tk_historial", "any", async (p, ctx, ses) => {
   }
   // TK154 (Emilia t672u): ticket con solicitud de edición/eliminación pendiente → violeta en la lista desde la carga.
   const solPend = pendientesPorClave(await todas(ctx, "solicitudes_cambio"));
+  // DEV-149: una factura Migo puede cubrir varios tickets (y el mismo voucher estar en cada uno). La lista recalculaba el
+  // cruce sin los otros tickets de la factura y marcaba «Descuadre voucher» en todos. Se suman los OTROS tickets de la factura.
+  const idsPorFac = new Map<string, Set<number>>();
+  for (const Lk of linkByTk.values()) {
+    const f = s(Lk.factura);
+    if (!f) continue;
+    const set = idsPorFac.get(f) || new Set<number>();
+    set.add(n(Lk.ticket_id));
+    idsPorFac.set(f, set);
+  }
+  const filaPorId = new Map<number, Row>(filas.map((r) => [n(r.id), r]));
+  const faltanIds = new Set<number>();
+  for (const r of filas) {
+    const d0 = datosDe(r);
+    if (!(Array.isArray(d0.comprobantes) && (d0.comprobantes as Row[]).length)) continue;
+    const f = s(linkByTk.get(n(r.id))?.factura) || s((d0.pago_migo as Row | undefined)?.factura) || s(d0.factura);
+    for (const id of idsPorFac.get(f) || []) if (id !== n(r.id) && !filaPorId.has(id)) faltanIds.add(id);
+  }
+  if (faltanIds.size) {
+    try {
+      for (const r of (await consultar(ctx.db, "tickets", { filtros: [{ col: "id", op: "in", val: [...faltanIds] }] })).rows) filaPorId.set(n(r.id), r);
+    } catch { /* sin hermanos: se compara solo este ticket */ }
+  }
+  const hermanosDe = (r: Row, d: Row): { hermanosTotal: number; hermanos: string[] } | null => {
+    const f = s(linkByTk.get(n(r.id))?.factura) || s((d.pago_migo as Row | undefined)?.factura) || s(d.factura);
+    const ids = idsPorFac.get(f);
+    if (!f || !ids || ids.size < 2) return null;
+    let tot = 0;
+    const claves: string[] = [];
+    for (const id of ids) {
+      if (id === n(r.id)) continue;
+      const h = filaPorId.get(id);
+      if (!h || h.borrado_at || anulIds.has(id) || canc.has(id)) continue;
+      const oh = h.orig && typeof h.orig === "object" ? h.orig as Row : {};
+      if (oh.anulado === true) continue;
+      const v = valorDe(h);
+      if (!(v > 0)) continue;
+      tot = round2(tot + v);
+      claves.push(claveDe(h, leerSerie(h, "so_num")));
+    }
+    return tot > 0 ? { hermanosTotal: tot, hermanos: claves } : null;
+  };
   const items = filas.map((r) => {
     const it = itemHistorial(r, map, hoy, telOk, porCed);
     if (esCancelado(r)) { it.anulado = true; it.cancelado = true; it.estado_doc = "cerrado"; it.saldo = 0; }
@@ -277,14 +343,19 @@ extend("tk_historial", "any", async (p, ctx, ses) => {
         // Cruce del ticket: suma de refs únicas + abonos recibidos, no un chip viejo por foto.
         const pmV = d.pago_migo && typeof d.pago_migo === "object" ? d.pago_migo as Row : null;
         const recV = Array.isArray(d.abonos_recibidos) ? d.abonos_recibidos as Row[] : [];
+        const herm = hermanosDe(r, d);
         const tkCruce = cruzarTicketVouchers(comps, {
           totalTicket: totalDe(r),
           totalFacturaMigo: pmV && n(pmV.total) > 0 ? n(pmV.total) : null,
           facturaMigo: s(pmV?.factura) || s(d.factura) || null,
           abonosRecibidos: recV,
+          ...(herm ? herm : {}),
         });
         const ocrs = comps.map((x) => resumenOcr(x)).filter(Boolean) as Row[];
-        const desc = s(tkCruce.estado) === "descuadre" ? tkCruce : null;
+        // DEV-149: diferencia ya revisada/aprobada (p. ej. TK-SO-2002) no vuelve a salir como descuadre.
+        const ctG = d.cruce_ticket && typeof d.cruce_ticket === "object" ? d.cruce_ticket as Row : null;
+        const revisado = !!ctG && !!s(ctG.corregido_por) && s(ctG.estado) === "diferencia";
+        const desc = s(tkCruce.estado) === "descuadre" && !revisado ? tkCruce : null;
         const vo = desc ? { estado: tkCruce.estado, monto: tkCruce.suma_vouchers ?? tkCruce.monto, referencia: null, mensaje: tkCruce.mensaje } : ocrs[ocrs.length - 1];
         return { ...(pf.length ? { pagosFaltan: pf } : {}), ...(fotoPago ? { fotoPago: 1 } : {}), ...(vo ? { voucher_ocr: vo } : {}), ...(desc ? { voucher_descuadre: s(desc.mensaje) || 1 } : {}) };
       })()),

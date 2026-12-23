@@ -12,7 +12,7 @@ import { claveDe } from "./ticket_beta.ts";
 import { veTicket } from "./inline_api.ts";
 import { OCR_HOOK, archivoIdDe, compsVivos, ticketPorClave, canjeFacial, FALTA_DESDE, hayFactura, faltaFacturaTicket, esPagoDirecto } from "./tickets_beta_api.ts";
 import { exentoFaltaFactura } from "./sin_cobro.ts";
-import { MODELO_OCR, cruzarTicketVouchers, cruzarVoucherConTicket, claveRefVoucher, leerVoucherConClaude, montoAtribuibleDe, resumenOcr, type ContextoCruce, type OcrVoucher } from "./voucher_ocr.ts";
+import { MODELO_OCR, cruzarTicketVouchers, cruzarVoucherConTicket, claveRefVoucher, clavesVoucher, leerVoucherConClaude, montoAtribuibleDe, resumenOcr, type ContextoCruce, type OcrVoucher } from "./voucher_ocr.ts";
 
 async function todas(ctx: Ctx, t: string): Promise<Row[]> { try { return await ctx.db.all(t); } catch { return []; } }
 const env = (ctx: Ctx) => (ctx.env || {}) as Record<string, string | undefined>;
@@ -69,16 +69,15 @@ export async function contextoVoucher(ctx: Ctx, r: Row, cab: Row | undefined, it
     if (pg) montoPago = n(pg.monto);
   } else if (n(item._monto_pago) > 0) montoPago = n(item._monto_pago);
   const recibidos = Array.isArray(d.abonos_recibidos) ? d.abonos_recibidos as Row[] : [];
-  const esteRef = claveRefVoucher(item);
-  const vistos = new Set<string>([esteRef].filter(Boolean));
+  const vistos = new Set<string>(clavesVoucher(item));
   const otrosMontos: number[] = [];
   for (const x of comps) {
     if (x === item || s(x.url) === s(item.url)) continue;
     const o = x.ocr as Row | undefined;
     if (!o || s(o.estado) !== "ok" || !(n(o.monto) > 0)) continue;
-    const key = claveRefVoucher(x);
-    if (key && vistos.has(key)) continue; // la misma referencia no suma doble
-    if (key) vistos.add(key);
+    const keys = clavesVoucher(x);
+    if (keys.some((k) => vistos.has(k))) continue; // la misma referencia (o autorización + monto) no suma doble
+    for (const k of keys) vistos.add(k);
     const m = montoAtribuibleDe(x);
     if (m > 0) otrosMontos.push(m);
   }
@@ -119,7 +118,14 @@ export async function recomputarCrucesTicket(ctx: Ctx, r: Row, cab: Row | undefi
     item.cruce = { ...cruzarVoucherConTicket(ocr, c), at: now };
   }
   const base = vivos[0] ? await contextoVoucher(ctx, r, cab2, vivos[0], vivos, totalHint) : await contextoVoucher(ctx, r, cab2, {}, vivos, totalHint);
-  datos.cruce_ticket = { ...cruzarTicketVouchers(vivos, { ...base, abonosRecibidos: abonosRecibidosDe(datos) }), at: now };
+  const prevCt = datos.cruce_ticket && typeof datos.cruce_ticket === "object" ? datos.cruce_ticket as Row : null;
+  const nuevo = cruzarTicketVouchers(vivos, { ...base, abonosRecibidos: abonosRecibidosDe(datos) });
+  // DEV-149: una diferencia ya revisada/aprobada por administración no se vuelve a marcar como descuadre al recalcular.
+  if (prevCt && s(prevCt.corregido_por) && s(prevCt.estado) === "diferencia" && nuevo.estado === "descuadre") {
+    datos.cruce_ticket = { ...prevCt, at: now };
+  } else {
+    datos.cruce_ticket = { ...nuevo, at: now };
+  }
 }
 
 OCR_HOOK.recomputar = async (ctx, r, cab, datos, totalHint) => {
