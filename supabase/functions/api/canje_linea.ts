@@ -68,7 +68,16 @@ export function lineaCanjeFaltante(t: Row, lineas: Row[], paqs: Row[] = []): Row
 
 /** Amarillo del cuadre: uso sin línea de canje, o línea de canje sin uso. Solo para tickets con líneas beta. */
 export function alertaCanje(t: Row, lineas: Row[], paqs: Row[] = [], gcCanje = false): string[] {
-  const uso = usoPaqueteDe(t, paqs);
+  let uso = usoPaqueteDe(t, paqs);
+  // DEV-149 (TK-SO-2078): el ticket que VENDE el paquete puede decir «Paquete: SI, 1/3» aunque la sesión 1 se use otro día.
+  // Si ningún uso está fechado el día del ticket y el paquete salió de este ticket, no es un uso: no falta línea de canje.
+  if (uso && sesionPaquete(t) && paqs.length) {
+    const dia = ymd(t.timestamp);
+    const usoEseDia = paqs.some((p) => ((p.usos as Row[]) || []).some((u) => u.usado && s(u.fecha).slice(0, 10) === dia));
+    const claves = [s(t.so_num), s(t.beta_num), s(t.clave)].filter(Boolean);
+    const vendidoAqui = paqs.some((p) => claves.includes(s(p.ticketOrigen)) || s(p.fechaCompra).slice(0, 10) === dia);
+    if (!usoEseDia && vendidoAqui) uso = null;
+  }
   const hay = lineas.some(esLineaCanje);
   if (uso && !hay) return ["Uso de paquete sin línea de canje en $0" + (uso.paquete && s(uso.paquete.codigo) ? " (" + s(uso.paquete.codigo) + ")" : "")];
   if (!uso && hay && !gcCanje && lineas.some((l) => /canje paquete/i.test(s(l.nombre)))) return ["Línea de canje de paquete sin uso de paquete ese día"];
