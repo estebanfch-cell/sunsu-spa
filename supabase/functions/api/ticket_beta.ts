@@ -1,7 +1,7 @@
 // Cálculo del detalle de ticket de la beta (sin imports de handlers: lo usan la API y las comisiones).
 // Precios con IVA (como el PVP del catálogo). Total de línea = cantidad × precio − descuento de línea.
 // Total del ticket = Σ líneas − promo − descuento del ticket. Subtotal = total / 1.15; IVA = total − subtotal.
-import { IVA, PACK_X3, PACK_X6, facDigitosDe, facialSku, giftAddBackPaquete, giftNetoDeLinea, motivosPaqueteComision, n, netoPaqueteReal, packSesiones, round2, s, skuCode, skuSunsu, type FacialLinea, type PaqueteLinea, type PromoPaq, type Row, type TicketIn } from "./domain.ts";
+import { IVA, PACK_X3, PACK_X6, facDigitosDe, facialSku, giftAddBackPaquete, giftNetoDeLinea, giftNetoDeTicket, motivosPaqueteComision, n, netoPaqueteReal, packSesiones, round2, s, skuCode, skuSunsu, type FacialLinea, type PaqueteLinea, type PromoPaq, type Row, type TicketIn } from "./domain.ts";
 
 import { esDiferenciaMejora } from "./migo_lineas.ts";
 export const IVA_TK = 1.15;
@@ -197,9 +197,19 @@ export function aplicarNetosRealesPaquete<T extends TicketIn>(
   const out = { ...t, paquetes: t.paquetes ? t.paquetes.map((p) => ({ ...p })) : t.paquetes };
   const fecha = s(out.fecha) || s(cab && cab.fecha);
   const promoCab = s(cab && (cab.promo_nombre || cab.promo));
+  if ((!out.paquetes || !out.paquetes.length) && (out.pack3 || out.pack6)) {
+    const built: PaqueteLinea[] = [];
+    if (out.pack3) built.push({ tipo: "pack3", texto: s(out.pack3), neto: n(out.netoPack) });
+    if (out.pack6) built.push({ tipo: "pack6", texto: s(out.pack6), neto: n(out.netoPack6) || n(out.netoPack) });
+    out.paquetes = built;
+  }
+  const yaTieneGiftLinea = Boolean(out.paquetes?.some((p) => n(p.giftNeto) > 0));
+  let giftTicketRestante = yaTieneGiftLinea ? 0 : giftNetoDeTicket(r);
   const enriquecer = (texto: string, actual: number, p?: PaqueteLinea): PaqueteLinea => {
     const migo = migoPaqDe(mapa, fac, texto);
-    const giftNeto = n(p?.giftNeto);
+    const giftLinea = n(p?.giftNeto);
+    const usaGiftTicket = !(giftLinea > 0) && giftTicketRestante > 0 && migo.neto > 0 && migo.descuento > 0;
+    const giftNeto = giftLinea > 0 ? giftLinea : (usaGiftTicket ? giftTicketRestante : 0);
     // Si no hay Migo, p.neto ya viene de netoPaqueteLinea (con gift add-back). No volver a sumar el gift.
     const neto = migo.neto > 0
       ? netoPaqueteReal({
@@ -211,6 +221,10 @@ export function aplicarNetosRealesPaquete<T extends TicketIn>(
       })
       : (actual > 0 ? actual : netoPaqueteReal({ catalogoSubtotal: actual, giftNeto, fecha }));
     const giftAdd = giftAddBackPaquete({ fecha, giftNeto, migoDescuento: migo.descuento, usedMigo: migo.neto > 0 });
+    if (usaGiftTicket && giftAdd > 0) {
+      const cercano = Math.abs(giftAdd - giftTicketRestante) <= Math.max(2, 0.05 * Math.max(giftAdd, giftTicketRestante, 1));
+      giftTicketRestante = giftAdd >= giftTicketRestante || cercano ? 0 : round2(Math.max(0, giftTicketRestante - giftAdd));
+    }
     const motivos = motivosPaqueteComision({
       sku: facialSku(texto) || skuCode(texto) || texto,
       fecha,
@@ -222,12 +236,6 @@ export function aplicarNetosRealesPaquete<T extends TicketIn>(
     });
     return { tipo: p?.tipo || ( /x?6/i.test(texto) ? "pack6" : "pack3"), texto, neto, giftNeto, promo: p?.promo, motivos };
   };
-  if ((!out.paquetes || !out.paquetes.length) && (out.pack3 || out.pack6)) {
-    const built: PaqueteLinea[] = [];
-    if (out.pack3) built.push({ tipo: "pack3", texto: s(out.pack3), neto: n(out.netoPack) });
-    if (out.pack6) built.push({ tipo: "pack6", texto: s(out.pack6), neto: n(out.netoPack6) || n(out.netoPack) });
-    out.paquetes = built;
-  }
   if (out.paquetes && out.paquetes.length) {
     out.paquetes = out.paquetes.map((p) => enriquecer(p.texto, n(p.neto), p));
     const p3 = out.paquetes.filter((p) => p.tipo === "pack3");
