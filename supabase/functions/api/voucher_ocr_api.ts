@@ -368,6 +368,8 @@ export function alertasDescuadre(cabs: Row[], anulados: Set<string>): Row[] {
     if (!clave || anulados.has(clave)) continue;
     const d = (c.datos || {}) as Row;
     const ct = d.cruce_ticket && typeof d.cruce_ticket === "object" ? d.cruce_ticket as Row : null;
+    // DEV-149: diferencia ya revisada/aprobada por administración no vuelve a salir en «Alertas».
+    if (ct && s(ct.corregido_por) && s(ct.estado) === "diferencia") continue;
     if (ct && s(ct.estado) === "descuadre") {
       const first = compsVivos(d)[0];
       const det = [n(ct.suma_vouchers) > 0 ? "Vouchers $" + n(ct.suma_vouchers).toFixed(2) : (n(ct.monto) > 0 ? "Voucher $" + n(ct.monto).toFixed(2) : ""), ct.descuadre_ticket && n(ct.objetivo_ticket) > 0 ? "Ticket $" + n(ct.objetivo_ticket).toFixed(2) : "", ct.descuadre_factura && n(ct.total_factura) > 0 ? "Factura Migo $" + n(ct.total_factura).toFixed(2) : ""].filter(Boolean).join(" vs ");
