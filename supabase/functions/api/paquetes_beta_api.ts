@@ -10,6 +10,7 @@ import { consultar, type Filtro } from "./query.ts";
 import { textoUso, vistaPaquete } from "./paquetes_beta.ts";
 import { origConMarca } from "./handlers.ts";
 import { SOLICITUD_HOOKS } from "./inline_api.ts";
+import { cerrarSolicitudesDeRegistro } from "./avisos_auto.ts";
 
 const COLS = ["id", "sheet_row", "codigo", "beta_codigo", "cedula", "nombres", "apellidos", "sku", "paquete", "vendido_por", "dia", "mes", "ano", "completo", "notas", "orig", "borrado_at",
   ...USO_FIELDS.flatMap(([u, f]) => [u, f])];
@@ -196,7 +197,7 @@ async function guardarPaquete(ctx: Ctx, ses: Ses, p: Row, via = ""): Promise<Row
   if (!cambios.length) return { ok: true, sinCambios: true };
   if (Object.keys(patch).length) await ctx.db.write(actorOf(ses), "paquetes", "update", { id: r.id }, patch);
   await guardarAjuste(ctx, ses, r, { datos }, "editar", cambios.join(", ") + (via ? " (" + via + ")" : ""));
-  return { ok: true, cambios };
+  return { ok: true, id: r.id, cambios };
 }
 async function borrarPaquete(ctx: Ctx, ses: Ses, p: Row, motivo0: string): Promise<Row> {
   const motivo = s(motivo0).trim().slice(0, 300);
@@ -205,17 +206,25 @@ async function borrarPaquete(ctx: Ctx, ses: Ses, p: Row, motivo0: string): Promi
   if (!r || r.borrado_at) return { error: "Paquete no encontrado" };
   await guardarAjuste(ctx, ses, r, { borrado: true, motivo }, "eliminar", motivo);
   await ctx.db.write(actorOf(ses), "paquetes", "update", { id: r.id }, { borrado_at: ctx.now.toISOString(), borrado_por: s(ses.name) || actorOf(ses) });
-  return { ok: true };
+  return { ok: true, id: r.id };
 }
 
 extend("pq_guardar", "any", async (p, ctx, ses) => {
   if (!esAdmin(ses.rol)) return { error: "Solo un admin guarda directo: envía una solicitud" };
-  return guardarPaquete(ctx, ses, p);
+  const out = await guardarPaquete(ctx, ses, p);
+  if (out && !out.error && !out.sinCambios) {
+    try { await cerrarSolicitudesDeRegistro(ctx, actorOf(ses), "paquete_beta", String(out.id || p.id || ""), "auto: paquete editado directamente por admin"); } catch { /* el guardado ya quedó */ }
+  }
+  return out;
 });
 
 extend("pq_borrar", "any", async (p, ctx, ses) => {
   if (!esAdmin(ses.rol)) return { error: "Solo un admin elimina un paquete: envía una solicitud" };
-  return borrarPaquete(ctx, ses, p, s(p.motivo));
+  const out = await borrarPaquete(ctx, ses, p, s(p.motivo));
+  if (out && !out.error) {
+    try { await cerrarSolicitudesDeRegistro(ctx, actorOf(ses), "paquete_beta", String(out.id || p.id || ""), "auto: paquete eliminado directamente por admin"); } catch { /* la baja ya quedó */ }
+  }
+  return out;
 });
 
 // Solicitudes del personal (Emilia 18/11): el cambio queda pendiente hasta que un admin lo aprueba.
