@@ -17,7 +17,7 @@ import type { Row } from "./domain.ts";
 
 const root = new URL("../../../", import.meta.url);
 const file = (rel: string) => readFileSync(new URL(rel, root), "utf8");
-const CACHE = "sunsu-2026-12-21-GCMULTI";
+const CACHE = "sunsu-2026-12-23-AVISOS";
 
 function semilla() {
   const db = new MemoryDb();

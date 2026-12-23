@@ -341,6 +341,12 @@ function valorActual(actual: Row, clave: string): unknown {
     autoriza_fotos: ["autorizaFotos"],
     retorno: ["fechaRetorno", "fecha_retorno"],
     total: ["estimado", "total"],
+    vendido_por: ["vendidoPor"],
+    nombres: ["nombre"],
+    apellidos: ["apellido"],
+    fecha_compra: ["fechaCompra"],
+    cliente_codigo: ["clienteCodigo"],
+    sesiones: ["total"],
   };
   for (const a of aliases[clave] || []) {
     if (a in actual) return actual[a];
@@ -369,7 +375,18 @@ async function actualDeSolicitud(ctx: Ctx, sol: Row): Promise<Row | null> {
     const hit = rows.find((r) => s(r.key) === fila || s(r.clave) === fila || s(r.id) === fila || s(r.cedula) === fila.replace(/^c:/, ""));
     return hit || null;
   }
-  if (tabla === "ticket_detalle") {
+  if (tabla === "paquete_beta") {
+    const paqs = await todas(ctx, "paquetes");
+    const hit = paqs.find((r) => String(r.id) === fila || String(r.sheet_row) === fila || s(r.codigo) === fila || s(r.beta_codigo) === fila);
+    if (!hit) return null;
+    const ajs = await todas(ctx, "beta_paquete_ajustes");
+    const aj = ajs.find((a) => String(a.paquete_id) === String(hit.id)) || null;
+    const { vistaPaquete } = await import("./paquetes_beta.ts");
+    const v = vistaPaquete(hit, aj);
+    if (v.borrado || hit.borrado_at) return null;
+    return v as unknown as Row;
+  }
+    if (tabla === "ticket_detalle") {
     const cabs = await todas(ctx, "beta_tickets");
     const cab = cabs.find((r) => s(r.clave) === fila || s(r.so_num) === fila);
     if (cab) {
@@ -392,7 +409,7 @@ export async function cerrarSolicitudesYaAplicadas(ctx: Ctx, actor: string): Pro
   let n = 0;
   for (const r of sols) {
     if (s(r.estado) !== "pendiente" || r.prueba === true) continue;
-    if (s(r.tabla) !== "cliente_beta" && s(r.tabla) !== "ticket_detalle") continue;
+    if (s(r.tabla) !== "cliente_beta" && s(r.tabla) !== "ticket_detalle" && s(r.tabla) !== "paquete_beta") continue;
     let actual: Row | null = null;
     try { actual = await actualDeSolicitud(ctx, r); } catch { actual = null; }
     if (!solicitudYaReflejada(r, actual)) continue;
@@ -403,6 +420,7 @@ export async function cerrarSolicitudesYaAplicadas(ctx: Ctx, actor: string): Pro
         resuelto_por: actor,
         comentario: "auto: el cambio ya estaba aplicado",
       });
+      await cerrarAvisosDeRef(ctx, actor, s(r.id));
       n++;
     } catch { /* no frena la lista */ }
   }
@@ -425,6 +443,36 @@ export async function resolverAvisosObsoletos(ctx: Ctx, actor: string): Promise<
       await ctx.db.write(actor, "beta_notificaciones", "update", { id: r.id }, { leida_at: now });
       n++;
     } catch { /* no frena la lista */ }
+  }
+  return n;
+}
+
+/** Cierra solicitudes pendientes de un registro (p. ej. paquete_beta o ticket_detalle) cuando un admin lo edita o elimina directo. */
+export async function cerrarSolicitudesDeRegistro(
+  ctx: Ctx,
+  actor: string,
+  tabla: string,
+  fila: string,
+  comentario = "auto: editado directamente por admin",
+): Promise<number> {
+  const f = s(fila).trim();
+  if (!tabla || !f) return 0;
+  const sols = await todas(ctx, "solicitudes_cambio");
+  const now = ctx.now.toISOString();
+  let n = 0;
+  for (const r of sols) {
+    if (s(r.estado) !== "pendiente" || r.prueba === true) continue;
+    if (s(r.tabla) !== tabla || s(r.fila).trim() !== f) continue;
+    try {
+      await ctx.db.write(actor, "solicitudes_cambio", "update", { id: r.id }, {
+        estado: "aprobado",
+        resuelto_at: now,
+        resuelto_por: actor,
+        comentario,
+      });
+      await cerrarAvisosDeRef(ctx, actor, s(r.id));
+      n++;
+    } catch { /* no frena el guardado */ }
   }
   return n;
 }

@@ -2633,7 +2633,7 @@ async function api(accion, body = {}) {
   if (escribe) window.__escrituraT = Date.now();
   const r = await apiRed(accion, body);
   if (escribe && D && r && !r.error) D.trasEscritura(apiRed);
-  if (escribe && r && !r.error && /^(solicitud_resolver|asis_permiso_resolver|asis_permiso_cancelar|updatePermiso)$/.test(String(accion))) {
+  if (escribe && r && !r.error && /^(pq_guardar|pq_borrar|tk_guardar|tk_cancelar|eliminarTicket|cf_revisar|notif_leer|asis_permiso_resolver|asis_permiso_cancelar|updatePermiso|solicitud_resolver)$/.test(String(accion))) {
     try { if (typeof invalidarNotifMias === "function") invalidarNotifMias(); } catch (eN) {}
     try { if (typeof pintarBadgeNotif === "function") void pintarBadgeNotif(); } catch (eB) {}
   }
@@ -9677,6 +9677,7 @@ async function marcarNotifLeidas(items) {
     return;
   }
   try { await api("notif_leer", { ids, todas: false }); } catch { /* ok */ }
+  invalidarNotifMias();
   void pintarBadgeNotif();
 }
 async function abrirNotificaciones() {
@@ -9695,16 +9696,16 @@ async function abrirNotificaciones() {
   if (mias) mias.onclick = () => { cerrar(); go("#/m/solicitudes"); };
   cablearNotifLeyenda(overlay);
   cablearNotifOverlay(overlay, cerrar);
-  if (cached) void marcarNotifLeidas(items0);
   const data = await api("notif_mias", { fresco: true });
   if (!overlay.parentNode) return;
   if (data && !data.error) {
-    if (typeof sunsuSwrSet === "function") sunsuSwrSet("notif_mias", {}, data);
+    const items = data.items || [];
+    const soloPend = items.filter((it) => it && it.pendiente);
+    if (typeof sunsuSwrSet === "function") sunsuSwrSet("notif_mias", {}, { ...data, items: soloPend, sinLeer: soloPend.length });
     const lista = overlay.querySelector("[data-notif-lista]");
-    if (lista) lista.innerHTML = htmlNotifItems(data.items || []);
+    if (lista) lista.innerHTML = htmlNotifItems(items);
     cablearNotifOverlay(overlay, cerrar);
-    if (!cached) void marcarNotifLeidas(data.items || []);
-    else void pintarBadgeNotif();
+    void marcarNotifLeidas(items);
   } else if (!cached) {
     const lista = overlay.querySelector("[data-notif-lista]");
     if (lista) lista.innerHTML = `<p class="note">No se pudieron cargar los avisos.</p>`;
@@ -10206,7 +10207,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-21-GCMULTI"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-23-AVISOS"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
