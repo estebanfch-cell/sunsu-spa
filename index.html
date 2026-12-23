@@ -937,17 +937,40 @@
   .dash-al-x { flex: 0 0 34px; width: 34px; height: 34px; margin: 4px 2px; border: 0; border-radius: 50%; background: #F3F4F6; color: #374151; font-size: 1.15rem; line-height: 1; cursor: pointer; }
   .dash-al-x:active { background: #FEE2E2; color: #B91C1C; }
   /* TK224: avisos compactos al pie del dashboard (máx. 3 líneas, × persistente). */
-  .dash-av { max-width: 760px; margin: 0 auto 8px; padding: 8px 0 2px; width: 100%; box-sizing: border-box; }
-  .dash-av-it { display: flex; align-items: flex-start; gap: 6px; margin: 0 0 4px; padding: 5px 8px; border: 1px solid var(--cream-d, #E8DCC8); border-radius: 10px; background: #fff; box-sizing: border-box; }
-  .dash-av-it.dash-av-eq { background: #FFF8E6; border-color: #E8C468; }
+  /* TK224/TK225 + DEV-150: avisos compactos, legibles y sin desborde en móvil. */
+  .dash-av { max-width: 760px; margin: 0 auto 8px; padding: 8px 0 2px; width: 100%; box-sizing: border-box; min-width: 0; }
+  .dash-av-it { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; padding: 7px 6px 7px 10px; border: 1px solid var(--cream-d, #E8DCC8); border-left: 4px solid #7C3AED; border-radius: 12px; background: #fff; box-sizing: border-box; min-width: 0; max-width: 100%; overflow: hidden; }
+  .dash-av-it.dash-av-cat-edicion { border-left-color: #D97706; background: #FFFBEB; border-color: #F3D38A; }
+  .dash-av-it.dash-av-cat-cancelacion { border-left-color: #DC2626; background: #FEF2F2; border-color: #F5C2C2; }
+  .dash-av-it.dash-av-cat-permiso { border-left-color: #2563EB; background: #EFF6FF; border-color: #BFD7FB; }
+  .dash-av-it.dash-av-cat-conteo { border-left-color: #7C3AED; background: #FAF5FF; border-color: #E3D2FA; }
+  .dash-av-it.dash-av-eq, .dash-av-it.dash-av-cat-equipo { background: #FFF8E6; border-color: #E8C468; border-left-color: #C9971A; }
   .dash-av-it:last-child { margin-bottom: 0; }
-  .dash-av-go { flex: 1 1 auto; min-width: 0; background: none; border: 0; padding: 0; text-align: left; font: inherit; cursor: pointer; color: var(--navy-d, #2E4A66); }
-  .dash-av-tx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; text-overflow: ellipsis; font-size: 0.68rem; font-weight: 650; line-height: 1.3; max-height: calc(1.3em * 2); }
+  .dash-av-go { flex: 1 1 auto; min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 8px; background: none; border: 0; padding: 0; text-align: left; font: inherit; cursor: pointer; color: var(--navy-d, #2E4A66); }
+  .dash-av-ico { flex: 0 0 auto; font-size: 0.9rem; line-height: 1; }
+  .dash-av-tx { flex: 1 1 auto; display: flex; flex-direction: column; gap: 1px; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: break-word; line-height: 1.3; -webkit-line-clamp: 2; }
+  .dash-av-t { display: block; font-size: 0.84rem; font-weight: 700; color: var(--navy-d, #2E4A66); min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: break-word; }
+  .dash-av-d { display: block; font-size: 0.78rem; font-weight: 500; color: #4B5563; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: break-word; }
   .dash-av-it.exp .dash-av-tx { -webkit-line-clamp: unset; line-clamp: unset; max-height: none; overflow: visible; }
+  .dash-av-chev { flex: 0 0 auto; margin-left: 2px; font-size: 1.25rem; line-height: 1; font-weight: 400; color: #8A94A6; }
   .dash-av-x { flex: 0 0 28px; width: 28px; height: 28px; margin: 0; font-size: 1rem; }
   .dash-av-extra { display: none; }
   .dash-av.abierto .dash-av-extra { display: block; }
-  .dash-av-more { display: block; width: 100%; margin: 2px 0 0; padding: 4px 8px; border: 0; background: none; color: var(--navy-d, #2E4A66); font: inherit; font-size: 0.68rem; font-weight: 800; text-align: left; cursor: pointer; }
+  .dash-av-more { display: block; width: 100%; margin: 2px 0 0; padding: 4px 8px; border: 0; background: none; color: var(--navy-d, #2E4A66); font: inherit; font-size: 0.72rem; font-weight: 800; text-align: left; cursor: pointer; }
+  /* DEV-150: tarjeta vieja «Asignado a ti» (teléfonos con JS anterior en caché). Sus filas .row usan
+     grid-template-columns: max-content …, así que el texto no se partía y se salía de la tarjeta con fuente de 16px. */
+  .card.mccf-dash { min-width: 0; max-width: 100%; overflow: hidden; padding: 12px 14px; box-sizing: border-box; }
+  .mccf-dash .card-title { font-size: 0.8rem; margin-bottom: 8px; }
+  .mccf-dash .row { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin: 0 0 6px; padding: 8px 8px 8px 10px; border: 1px solid #F3D38A; border-left: 4px solid #D97706; border-radius: 12px; background: #FFFBEB; box-shadow: none; box-sizing: border-box; overflow: hidden; }
+  .mccf-dash .row:last-child { margin-bottom: 0; }
+  .mccf-dash .row > div { flex: 1 1 auto; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: break-word; }
+  .mccf-dash .row b { display: block; font-size: 0.84rem; font-weight: 700; color: var(--navy-d, #2E4A66); white-space: normal; overflow-wrap: break-word; line-height: 1.3; }
+  .mccf-dash .mccf-sub { display: block; font-size: 0.78rem; font-weight: 500; color: #4B5563; white-space: normal; overflow-wrap: break-word; line-height: 1.3; margin-top: 1px; }
+  .mccf-dash .row > .btn { flex: 0 0 auto; white-space: nowrap; font-size: 0.72rem; padding: 4px 9px; }
+  /* DEV-150: campanita de Avisos, textos que nunca se salen de la tarjeta. */
+  .notif-sheet { min-width: 0; max-width: 100%; box-sizing: border-box; }
+  .notif-item { min-width: 0; max-width: 100%; box-sizing: border-box; overflow-wrap: break-word; white-space: normal; }
+  .notif-item b, .notif-item span, .notif-item em { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: break-word; }
   .ver-como-nav { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
   .top-user .dot { width: 8px; height: 8px; border-radius: 99px; margin-right: 6px; flex: 0 0 8px; background: #F4E3B2; }
   .aviso-pin-5d {
@@ -4869,18 +4892,34 @@ if (!window._dashAlWired) {
   });
 }
 /** TK225: avisos compactos arriba del dashboard (máx. 2 líneas; toque para abrir o ampliar), con ×. */
+/** DEV-150: color por tipo de solicitud (edición / cancelación / permiso / conteo / otro). */
+/** DEV-150: los códigos TK-SO-0000 no se parten en el guion al ajustar la línea. */
+function nbGuiones(s) {
+  return String(s == null ? "" : s).replace(/([A-Za-z0-9])-(?=[A-Za-z0-9])/g, "$1\u2011");
+}
+function categoriaAvisoDash(a) {
+  const t = (String((a && a.texto) || "") + " " + String((a && a.detalle) || "")).toLowerCase();
+  if (/permiso|vacacion/.test(t)) return "permiso";
+  if (/eliminar|anulaci|cancelaci/.test(t)) return "cancelacion";
+  if (/edici[oó]n|pidió editar|pidio editar|editar tk/.test(t)) return "edicion";
+  return "otro";
+}
+/** TK225: avisos compactos arriba del dashboard (toque para abrir o ampliar), con ×.
+    DEV-150: título y detalle en dos líneas legibles, borde de color por tipo y chevron ›. */
 function htmlDashAvisosFoot(alertas, conteos) {
   const filaAv = (a) => {
     const eq = String(a.notifId || a.key || "").indexOf("aviso:") >= 0;
-    const tx = [a.icono, a.texto, a.detalle].filter(Boolean).join(" · ");
-    return `<div class="dash-av-it${eq ? " dash-av-eq" : ""}" data-al-key="${esc(a.key)}"${a.notifId != null ? ` data-al-notif="${esc(a.notifId)}"` : ""}>` +
-    `<button type="button" class="dash-av-go" data-al-go="${esc(a.href || "")}"><span class="dash-av-tx">${esc(tx)}</span></button>` +
+    const cat = eq ? "equipo" : categoriaAvisoDash(a);
+    const tit = String(a.texto || "Aviso");
+    const det = String(a.detalle || "");
+    return `<div class="dash-av-it dash-av-cat-${cat}${eq ? " dash-av-eq" : ""}" data-al-key="${esc(a.key)}"${a.notifId != null ? ` data-al-notif="${esc(a.notifId)}"` : ""}>` +
+    `<button type="button" class="dash-av-go" data-al-go="${esc(a.href || "")}"><span class="dash-av-ico" aria-hidden="true">${esc(a.icono || "🔔")}</span><span class="dash-av-tx"><b class="dash-av-t">${esc(nbGuiones(tit))}</b>${det ? `<small class="dash-av-d">${esc(nbGuiones(det))}</small>` : ""}</span><span class="dash-av-chev" aria-hidden="true">›</span></button>` +
     `<button type="button" class="dash-al-x dash-av-x" data-al-x="${esc(a.key)}" title="Descartar" aria-label="Descartar">×</button></div>`;
   };
   const filaCf = (c) =>
-    `<div class="dash-av-it">` +
+    `<div class="dash-av-it dash-av-cat-conteo">` +
     `<button type="button" class="dash-av-go" data-al-go="#/m/conteos/cf/${encodeURIComponent(c.id)}">` +
-    `<span class="dash-av-tx">Conteo físico ${esc(c.numero)} · ${esc(c.bodegaNombre || "")}${c.lineas ? " · " + esc(c.contadas) + "/" + esc(c.lineas) : ""}</span>` +
+    `<span class="dash-av-ico" aria-hidden="true">🟣</span><span class="dash-av-tx"><b class="dash-av-t">Conteo físico ${esc(nbGuiones(c.numero))}</b><small class="dash-av-d">${esc(c.bodegaNombre || "")}${c.lineas ? " · " + esc(c.contadas) + "/" + esc(c.lineas) + " contados" : ""}</small></span><span class="dash-av-chev" aria-hidden="true">›</span>` +
     `</button></div>`;
   const rows = (conteos || []).map(filaCf).concat((alertas || []).map(filaAv));
   if (!rows.length) return "";
@@ -10207,7 +10246,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-23-PAQUETE-GIFT"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-23-AVISOS-UI"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -10400,7 +10439,7 @@ window.SunsuUpdate.init();
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261204etq"></script>
 <script src="descuento_justif.js?v=20261211dev89"></script>
-<script src="beta-screens.js?v=20261221gcmulti"></script>
+<script src="beta-screens.js?v=20261223avisosui"></script>
 <script src="mc-rol.js?v=20261212dev101l"></script>
 <script src="beta-inline.js?v=20261212dev101l"></script>
 <script src="mc-productos.js?v=20261207bod1"></script>
