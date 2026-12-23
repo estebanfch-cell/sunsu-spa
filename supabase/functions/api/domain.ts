@@ -871,6 +871,23 @@ export function giftNetoDeLinea(l: Row): number {
   return giftNetoDeMonto(n(l.descuento_monto ?? l.descuento));
 }
 
+/**
+ * Monto neto (sin IVA) de una gift card usada como forma de pago en `tickets.gift_card`
+ * (p. ej. "SI, 26-189-B, aplica 65.00" o "SI, Antigua 55 / (... $50) ...").
+ * Solo aplica a canjes ("SI..."), nunca a ventas de gift card ("GC, ...").
+ */
+export function giftNetoDeTicket(r: Row | undefined): number {
+  if (!r) return 0;
+  const orig = r.orig && typeof r.orig === "object" ? r.orig as Row : {};
+  const raw = s(r.gift_card ?? orig["Gift Card?"] ?? orig.gift_card).trim();
+  if (!/^SI\b/i.test(raw)) return 0;
+  const mAplica = raw.match(/aplica\s*\$?\s*(\d+(?:[.,]\d+)?)/i);
+  if (mAplica) return giftNetoDeMonto(Number(mAplica[1].replace(",", ".")));
+  const mValor = raw.match(/(?:valor\s*(?:de)?\s*\$?\s*|\$\s*)(\d+(?:[.,]\d+)?)/i);
+  if (mValor) return giftNetoDeMonto(Number(mValor[1].replace(",", ".")));
+  return 0;
+}
+
 function montosCercanos(a: number, b: number): boolean {
   const x = Math.abs(n(a) - n(b));
   if (!(x > 0)) return true;
