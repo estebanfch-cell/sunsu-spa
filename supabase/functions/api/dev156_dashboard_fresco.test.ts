@@ -104,6 +104,6 @@ describe("DEV-156 Dashboard: pide el dato fresco y no se queda con la copia de l
   });
 
   it("index.html carga la versión nueva de beta-screens.js", () => {
-    assert.match(file("index.html"), /beta-screens\.js\?v=20261224dashfresco/);
+    assert.match(file("index.html"), /beta-screens\.js\?v=20261224dashgc/);
   });
 });

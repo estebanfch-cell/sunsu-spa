@@ -2527,6 +2527,21 @@ export async function registrarVentaGiftTicket(ctx: Ctx, ses: Ses, p: R, ticket:
  * Físicas: los X códigos impresos que escribió el personal. Reescribe colS «SI, c1, c2, …, nota».
  * Devuelve un error claro si faltan códigos físicos o alguno está repetido.
  */
+/** DEV-154: códigos vendidos hoy a este comprador que no quedaron en ningún ticket (pre-registro del navegador). */
+export function vendidasSinTicketDe(rows: R[], comprador: CompradorGc, hoy: string): Set<string> {
+  const out = new Set<string>();
+  if (!s(comprador.cedula) && !s(comprador.nombre)) return out;
+  for (const r of rows) {
+    if (r.borrado_at || s(r.origin) === "test" || !vendidaGc(r)) continue;
+    const go = r.orig && typeof r.orig === "object" ? r.orig as R : {};
+    if (s(go.ticket_venta) || b(r.usado) || s(r.fecha_uso)) continue;
+    const fv = fechaVentaGift(r);
+    if (fv !== hoy) continue;
+    if (!mismoComprador(r, s(comprador.cedula), s(comprador.nombre), s(comprador.apellido))) continue;
+    out.add(normCodGc(r.codigo_gc));
+  }
+  return out;
+}
 export const MAX_GIFTS_POR_TICKET = 50;
 export async function asignarGiftsMultiples(ctx: Ctx, p: R): Promise<string | null> {
   const cant = Math.floor(n(p.gc_cantidad));
@@ -2551,7 +2566,11 @@ export async function asignarGiftsMultiples(ctx: Ctx, p: R): Promise<string | nu
   } else {
     const rows = await ctx.db.all("gift_cards");
     const libres = new Set(siguientesGift(rows, String(ecuadorParts(ctx.now).y).slice(-2), cant + pedidos.length + 5).map((x) => normCodGc(x.codigo)));
-    for (const c of pedidos) if (finales.length < cant && libres.has(c) && !finales.includes(c)) finales.push(c);
+    // DEV-154 (26-256 / TK-SO-2374): una app sin actualizar todavía marca vendido el código generado (registrarGC)
+    // justo antes de enviar. Si ese código quedó vendido HOY a este mismo comprador y sin ticket, es de esta venta:
+    // se reutiliza en vez de saltarlo y asignar códigos nuevos (que dejaba una gift vendida sin ticket).
+    const propias = vendidasSinTicketDe(rows, compradorDe(p), ecuadorParts(ctx.now).ymd);
+    for (const c of pedidos) if (finales.length < cant && (libres.has(c) || propias.has(c)) && !finales.includes(c)) finales.push(c);
     if (finales.length < cant) {
       const yy = String(ecuadorParts(ctx.now).y).slice(-2);
       for (const x of siguientesGift(rows, yy, cant - finales.length, {}, finales)) if (!finales.includes(normCodGc(x.codigo))) finales.push(normCodGc(x.codigo));
