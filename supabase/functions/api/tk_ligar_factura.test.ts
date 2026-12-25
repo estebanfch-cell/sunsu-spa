@@ -12,7 +12,7 @@ import type { Ctx } from "./lib.ts";
 
 const root = new URL("../../../", import.meta.url);
 const file = (p: string) => readFileSync(new URL(p, root), "utf8");
-const CACHE = "sunsu-2026-12-24-DASH-GC";
+const CACHE = "sunsu-2026-12-25-GC-EDITAR";
 const FAC = "001-001-000003007";
 const FAC2 = "001-001-000003001";
 

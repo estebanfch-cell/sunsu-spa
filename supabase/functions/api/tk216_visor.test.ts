@@ -241,8 +241,8 @@ describe("TK216 rol visor (solo lectura, sin contacto)", () => {
     assert.match(html, /function esVisorRol\(\)/);
     assert.match(html, /destinoInicio\(\)/);
     assert.match(html, /#\/m\/clientes/);
-assert.match(html, /SUNSU_CACHE = "sunsu-2026-12-24-DASH-GC"/);
-    assert.match(sw, /const CACHE = "sunsu-2026-12-24-DASH-GC"/);
+assert.match(html, /SUNSU_CACHE = "sunsu-2026-12-25-GC-EDITAR"/);
+    assert.match(sw, /const CACHE = "sunsu-2026-12-25-GC-EDITAR"/);
     const cli = fs.readFileSync(new URL("../../../mc-clientes.js", import.meta.url), "utf8");
     assert.match(cli, /soloLectura/);
     assert.match(cli, /Buscar por nombre o cédula/);
