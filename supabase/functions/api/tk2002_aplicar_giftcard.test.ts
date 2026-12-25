@@ -74,7 +74,7 @@ describe("TK2002 · aplicar / cruzar gift card en la creación del ticket", () =
     const enSw = (sw.match(/const CACHE = "([^"]+)"/) || [])[1];
     assert.equal(enHtml, CACHE);
     assert.equal(enSw, CACHE);
-    assert.match(html, /beta-screens\.js\?v=20261223avisosui/);
+    assert.match(html, /beta-screens\.js\?v=20261224dashfresco/);
   });
 });
 
