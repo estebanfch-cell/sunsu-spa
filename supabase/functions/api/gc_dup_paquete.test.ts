@@ -215,17 +215,16 @@ describe("proponerCodigoFisico distingue misma compradora de otra tarjeta", () =
 describe("el navegador ya no registra las conversiones antes del ticket", () => {
   const js = readFileSync(new URL("beta-screens.js", root), "utf8");
 
-  it("no llama registrarGC ni marcarUsoGC por los slots, y sí deja la venta suelta y Generar", () => {
+  it("no llama registrarGC ni marcarUsoGC por los slots, ni por la venta del ticket, y deja Generar", () => {
+    // DEV-154: la venta del ticket tampoco se pre-registra; crearTicket vende la gift en el servidor.
     const envio = js.slice(js.indexOf("const _gcPromise"), js.indexOf("var _packsNuevos"));
-    assert.match(envio, /_gcV\.gcFila/);
-    assert.match(envio, /action=registrarGC/);
-    assert.equal((envio.match(/action=registrarGC/g) || []).length, 1, "solo la gift vendida aparte");
+    assert.doesNotMatch(envio, /action=registrarGC/);
     assert.doesNotMatch(envio, /_slotPromises/);
     assert.doesNotMatch(js.slice(js.indexOf("const _slotsGC"), js.indexOf("var _postTk")), /action=marcarUsoGC/);
     assert.match(js, /function generarCodigoGC_paq\(/);
     assert.match(js, /function generarCodigoGC\(/);
     assert.match(js, /d\.gc_slots/);
     const suelta = js.slice(js.indexOf("var gcSheetPromise"), js.indexOf("var gcSheetPromise") + 400);
-    assert.match(suelta, /action=registrarGC/);
+    assert.doesNotMatch(suelta, /action=registrarGC/);
   });
 });

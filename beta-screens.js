@@ -4273,23 +4273,16 @@ function enviarTicket(){
   const _pad=n=>String(n).padStart(2,'0');
   const _tkNum='TK-'+_now.getFullYear()+_pad(_now.getMonth()+1)+_pad(_now.getDate())+'-'+String(Math.floor(Math.random()*9000)+1000);
 
-  // Si hay GC con fila reservada (del accordion gcVenta), registrarla
-  const _gcV=T.gcVenta;
-  const _gcPromise=(_gcV&&_gcV.activo&&_gcV.codigo&&_gcV.gcFila)
-    ? fetch(APPS_SCRIPT_URL+'?action=registrarGC'
-        +'&fila='+encodeURIComponent(_gcV.gcFila)
-        +'&codigo='+encodeURIComponent(_gcV.codigo)
-        +'&cedula='+encodeURIComponent((payload.cedula||''))
-        +'&nombre='+encodeURIComponent((payload.nombre||''))
-        +'&apellido='+encodeURIComponent((payload.apellido||''))
-        +'&notas='+encodeURIComponent((_gcV.nota||''))
-      ).catch(function(){return null;})
-    : Promise.resolve(null);
+  // DEV-154 (26-256 / TK-SO-2374): la gift card vendida en el ticket ya NO se registra antes de enviar.
+  // El navegador la marcaba vendida (registrarGC) y, con cantidad > 1, el servidor veía ese código ocupado
+  // y asignaba otros: quedaba una gift vendida sin ticket. La venta la registra el servidor al guardar el ticket
+  // (registrarVentaGiftTicket), con los códigos finales y ligados al ticket.
+  const _gcPromise=Promise.resolve(null);
 
   // Conversiones paquete→GC: las vende crearTicket. Registrarlas aquí (registrarGC) las dejaba
   // vendidas y el servidor, al ver el código ocupado, creaba una copia con sufijo -B.
   // gcFila del slot solo evita repetir un código en el formulario; no escribe la hoja.
-  // La gift card vendida aparte (_gcPromise, con gcFila) y «Generar» uno por uno no pasan por aquí.
+  // «Generar» uno por uno no escribe nada: solo propone el código.
   const _slotsGC = (T.paq2gcSlots3||[]).concat(T.paq2gcSlots6||[]).filter(function(s){return s&&s.codigo;});
   // Las sesiones del paquete las marca crearTicket (marcarSlotsGC) con los códigos finales.
   // marcarUsoGC de aquí mandaba cedula/sku/slots y el servidor espera fila/slot/codigo: fallaba
@@ -5459,17 +5452,8 @@ function enviarGC(){
   const btn=document.querySelector('.submit-btn');
   if(btn){btn.disabled=true;btn.textContent='⏳ Registrando...';}
 
-  // 1. Registrar en sheet GC si tenemos fila reservada
-  var gcSheetPromise = GC.gcFila
-    ? fetch(APPS_SCRIPT_URL+'?action=registrarGC'
-        +'&fila='+encodeURIComponent(GC.gcFila)
-        +'&codigo='+encodeURIComponent(GC.codigo)
-        +'&cedula='+encodeURIComponent(GC.cedula)
-        +'&nombre='+encodeURIComponent(GC.nombre)
-        +'&apellido='+encodeURIComponent(GC.apellido)
-        +'&notas='+encodeURIComponent(GC.nota||'')
-      ).catch(function(){return null;})
-    : Promise.resolve(null);
+  // 1. DEV-154: la venta suelta tampoco se registra antes; crearTicket la vende en el servidor junto con su ticket.
+  var gcSheetPromise = Promise.resolve(null);
 
   // 2. Enviar ticket
   gcSheetPromise.then(function(){

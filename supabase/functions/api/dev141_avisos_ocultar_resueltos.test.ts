@@ -281,7 +281,7 @@ describe("Avisos de raíz · pendientes, resolución, edición directa y FYI le�
     const html = file("index.html");
     const sw = file("sw.js");
     assert.match(html, /pq_guardar|pq_borrar|tk_guardar|tk_cancelar|eliminarTicket|cf_revisar|notif_leer/);
-    assert.match(html, /window.SUNSU_CACHE = "sunsu-2026-12-23-PAGO-DIRECTO-SALDO"/);
-    assert.match(sw, /const CACHE = "sunsu-2026-12-23-PAGO-DIRECTO-SALDO"/);
+    assert.match(html, /window.SUNSU_CACHE = "sunsu-2026-12-24-DASH-GC"/);
+    assert.match(sw, /const CACHE = "sunsu-2026-12-24-DASH-GC"/);
   });
 });
