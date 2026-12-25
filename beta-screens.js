@@ -8910,7 +8910,11 @@ function _dashPedir(st){
   var k=JSON.stringify(body)+'.'+_dashHoyEc();
   if(_dashInflight[k]) return _dashInflight[k];
   var p;
-  if(typeof api==='function') p=Promise.resolve(api('getDashboard', body));
+  // DEV-156 (Emilia 24/12/2026, «Ventas hoy en cero?»): api() devuelve al instante la copia guardada en el teléfono
+  // (p. ej. la de las 10:50 con $0) y revalida por detrás; si la pantalla llevaba >10 s abierta, esa revalidación no
+  // volvía a pintar y el botón ↻ seguía mostrando la copia vieja. El Dashboard pide SIEMPRE el dato fresco al servidor;
+  // la copia local solo se usa para pintar rápido mientras llega y si no hay conexión.
+  if(typeof api==='function') p=Promise.resolve(api('getDashboard', Object.assign({}, body, {fresco:1})));
   else {
     var q='&periodo='+encodeURIComponent(st.periodo)+(st.periodo==='rango'?'&desde='+encodeURIComponent(st.desde)+'&hasta='+encodeURIComponent(st.hasta):'');
     p=fetch(APPS_SCRIPT_URL+'?action=getDashboard&token='+encodeURIComponent(window._token||'')+q+'&_t='+Date.now()).then(function(r){return r.json();});

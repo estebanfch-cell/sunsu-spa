@@ -143,7 +143,7 @@ describe("calentar solo refresca la pantalla actual", () => {
 
 describe("Dashboard: ok:true pinta y el error deja Reintentar", () => {
   it("renderInicio pide getDashboard por api, exige ok y nunca se queda en el esqueleto", () => {
-    assert.match(screens, /if\(typeof api==='function'\) p=Promise\.resolve\(api\('getDashboard', body\)\)/);
+    assert.match(screens, /if\(typeof api==='function'\) p=Promise\.resolve\(api\('getDashboard', Object\.assign\(\{\}, body, \{fresco:1\}\)\)\)/, "DEV-156: el Dashboard pide el dato fresco");
     assert.match(screens, /function _dashRespuestaOk\(/);
     assert.match(screens, /d\.ok!==true/);
     assert.match(screens, /_pintaDashboard\(c,d,st\)/);
@@ -218,7 +218,7 @@ describe("banner de actualización obligatorio", () => {
     assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-23-PAGO-DIRECTO-SALDO"/);
     assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-23-PAGO-DIRECTO-SALDO"/);
     assert.match(html, /mc-datos\.js\?v=20261219fastapi/);
-    assert.match(html, /beta-screens\.js\?v=20261223avisosui/);
+    assert.match(html, /beta-screens\.js\?v=20261224dashfresco/);
   });
 });
 

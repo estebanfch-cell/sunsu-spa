@@ -151,7 +151,7 @@ describe("TK224 · UI del dashboard", () => {
     const sw = file("sw.js");
 assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-23-PAGO-DIRECTO-SALDO"/);
     assert.match(sw, /const CACHE = "sunsu-2026-12-23-PAGO-DIRECTO-SALDO"/);
-    assert.match(html, /beta-screens\.js\?v=20261223avisosui/);
+    assert.match(html, /beta-screens\.js\?v=20261224dashfresco/);
     assert.match(html, /mc-conteo\.js\?v=20261207bod1/);
   });
 });

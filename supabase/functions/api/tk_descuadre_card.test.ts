@@ -35,6 +35,6 @@ describe("Descuadre voucher en la tarjeta (Emilia t1003u)", () => {
     const enHtml = (html.match(/window\.SUNSU_CACHE = "([^"]+)"/) || [])[1];
     assert.equal(enSw, "sunsu-2026-12-23-PAGO-DIRECTO-SALDO");
     assert.equal(enHtml, enSw);
-    assert.match(html, /beta-screens\.js\?v=20261223avisosui/);
+    assert.match(html, /beta-screens\.js\?v=20261224dashfresco/);
   });
 });

@@ -60,7 +60,7 @@ describe("DEV-64b editar un canje ya marcado con los datos reales de TK-SO-2101"
 
 describe("DEV-64b la app nueva llega al teléfono (SW + URL del script)", () => {
   it("beta-screens.js cambia de URL en esta versión (si no, el navegador reusa el viejo hasta 10 min)", () => {
-    assert.match(html, /beta-screens\.js\?v=20261223avisosui/);
+    assert.match(html, /beta-screens\.js\?v=20261224dashfresco/);
     assert.doesNotMatch(html, /beta-screens\.js\?v=20261202segwa/);
   });
   it("el SW revalida siempre los archivos de la app y el nuevo toma el control al instalar", () => {

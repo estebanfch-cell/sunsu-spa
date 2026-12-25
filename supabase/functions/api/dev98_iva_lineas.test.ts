@@ -147,7 +147,7 @@ describe("DEV-98 · versión", () => {
   it("cache y ?v= subidos", () => {
     assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-23-PAGO-DIRECTO-SALDO"/);
     assert.match(file("index.html"), /window\.SUNSU_CACHE = "sunsu-2026-12-23-PAGO-DIRECTO-SALDO"/);
-    assert.match(file("index.html"), /beta-screens\.js\?v=20261223avisosui/);
+    assert.match(file("index.html"), /beta-screens\.js\?v=20261224dashfresco/);
     assert.match(file("index.html"), /mc-tickets\.js\?v=20261221gcmulti/);
   });
 });
