@@ -9,8 +9,8 @@
 (function () {
   "use strict";
   var DBN = "sunsu-datos", ST = "kv", MAX_ENTRADA = 4000000, MAX_USADAS = 80, EDAD_REVALIDAR = 4000;
-  var dbp = null, mem = new Map(), usadas = new Map(), inflight = new Map(), rutaKeys = new Set(), rutaT = 0;
-  var cuentaHid = null, hidP = null, escT = 0, oyentes = [], tGuardar = 0, pendientes = new Map(), tUsadas = 0, calentando = null, ultCalentar = 0;
+  var dbp = null, mem = new Map(), usadas = new Map(), inflight = new Map(), inflightEsc = new Map(), rutaKeys = new Set(), rutaT = 0;
+  var cuentaHid = null, hidP = null, escT = 0, escN = 0, oyentes = [], tGuardar = 0, pendientes = new Map(), tUsadas = 0, calentando = null, ultCalentar = 0;
   var RX_NO = /foto|pdf|b64|archivo|ocr|imagen|^ping$|^whoami$|version|ver_como|disponibilidad|^ag_|descargar|_url$|export|xlsx/i;
   var RX_MEMORIA = /comision|rol_|^rol|roles|nomina|costo|utilidad|sueldo|prestamo|anticipo|cred_|usuario|permiso|acceso|iess|empleado|^emp_|multa|liquid|bitacora|audit/i;
   var RX_STOCK = /stock|rcp|cmpb|mb_|migo|tk_historial|inv|prod|kardex|conteo|recep|lugares|bodega|transfer|ajuste|consig|compra|^oc_|^cns_|catalogo|cf_|etiq|barras/i;
@@ -115,7 +115,7 @@
   function guardar(k, accion, d) {
     var j = ""; try { j = JSON.stringify(d); } catch (e) { return false; }
     var prev = mem.get(k), cambio = !prev || (prev.j || safeJson(prev.d)) !== j;
-    var e = { t: Date.now(), d: d, j: j };
+    var e = { t: Date.now(), d: d, j: j, g: escN };
     mem.set(k, e);
     if (!RX_MEMORIA.test(accion) && j.length <= MAX_ENTRADA) persistir(k, e);
     return cambio;
@@ -265,9 +265,13 @@
   }
   function entregar(accion, d) { return accion === "asis_hoy" ? sanearAsis(d) : d; }
   function refrescar(k, accion, body, red) {
-    if (inflight.has(k)) return inflight.get(k);
+    // DEV-157: una lectura que salió ANTES del último guardado puede traer lo viejo. No se reutiliza ni se guarda;
+    // se vuelve a pedir al servidor después del guardado.
+    if (inflight.has(k) && inflightEsc.get(k) === escN) return inflight.get(k);
+    var esc0 = escN;
     var p = Promise.resolve(red(accion, body)).then(function (d) {
-      inflight.delete(k);
+      if (inflight.get(k) === p) { inflight.delete(k); inflightEsc.delete(k); }
+      if (esc0 !== escN) return refrescar(k, accion, body, red);
       if (cuenta() !== k.slice(0, k.indexOf("|"))) return d;
       if (respuestaGuardable(accion, d)) {
         quitarAviso();
@@ -283,7 +287,8 @@
       if (esFalloRed(d)) { var copia = copiaSiCayo(k); if (copia) return entregar(accion, copia); }
       return d;
     }, function () {
-      inflight.delete(k);
+      if (inflight.get(k) === p) { inflight.delete(k); inflightEsc.delete(k); }
+      if (esc0 !== escN) return refrescar(k, accion, body, red);
       if (esRcp(accion)) {
         var copiaR2 = copiaRcpSiCayo(k, accion);
         if (copiaR2) return entregar(accion, copiaR2);
@@ -294,6 +299,7 @@
       return { error: "No hay conexión con el servidor. Inténtalo de nuevo.", red: true, transitorio: true };
     });
     inflight.set(k, p);
+    inflightEsc.set(k, esc0);
     return p;
   }
   /** Lectura: al instante desde el almacén local (y revalida por detrás); si no hay nada, va a la red. */
@@ -315,9 +321,13 @@
       });
     }
     if (e) {
-      var vieja = e.t < escT;
-      if (vieja && RX_STOCK.test(accion)) {
-        // Tras un guardado el stock NUNCA se muestra viejo: se espera el dato del servidor (si falla la red, el último conocido).
+      // DEV-157: por número de guardado, no por hora: un guardado en el mismo milisegundo que la copia no la marcaba vieja.
+      var vieja = (e.g || 0) < escN;
+      if (vieja) {
+        // Tras un guardado NINGUNA copia anterior al guardado se entrega: se espera el dato del servidor (si falla la red, el último conocido).
+        // DEV-157 (Emilia 25/12/2026, gift card 26-259): al guardar Para/De/Facial/Valor, «recargar» volvía a pedir gcb_get y api()
+        // devolvía al instante la copia de antes del guardado; si el detalle se abrió >10 s después de abrir la app, la revalidación
+        // de fondo no repintaba y la ficha y el certificado seguían con lo viejo. Antes esto solo aplicaba al stock.
         return refrescar(k, accion, body, red).then(function (d) { return d && !d.error ? clon(d) : entregar(accion, clon(e.d)); }, function () { return entregar(accion, clon(e.d)); });
       }
       var inmediato = clon(e.d);
@@ -342,7 +352,7 @@
   }
   /** Tras cualquier guardado: todo lo guardado pasa a «viejo» y lo de la pantalla actual se revalida YA. */
   function trasEscritura(red) {
-    escT = Date.now();
+    escT = Date.now(); escN++;
     if (typeof red !== "function") return;
     rutaKeys.forEach(function (k) {
       var u = usadas.get(k); if (!u) return;
