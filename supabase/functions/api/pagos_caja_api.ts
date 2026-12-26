@@ -70,10 +70,14 @@ async function syncEfectivoMigo(ctx: Ctx, movs: Row[]): Promise<Row[]> {
   const ef = (await todas(ctx, "beta_pagos")).filter((p) => s(p.metodo) === "efectivo" && p.anulado !== true && s(p.caja_mov_id));
   if (ef.length) {
     const cabs = await todas(ctx, "beta_tickets");
+    let links: Row[] = [];
+    try { links = await todas(ctx, "beta_cuadre_link"); } catch { links = []; }
+    let tks: Row[] = [];
+    if (links.length) { try { tks = await todas(ctx, "tickets"); } catch { tks = []; } }
     for (const p of ef) {
-      const d = (cabs.find((c) => s(c.clave) === s(p.ticket_clave))?.datos || {}) as Row;
-      const pm = d.pago_migo && typeof d.pago_migo === "object" ? d.pago_migo as Row : {};
-      for (const f of [pm.factura, d.factura]) { const r = refMigo(f); if (r && /efect/i.test(s(pm.forma))) yaEnCaja.add(r); }
+      // DEV-158: el pago en efectivo ya metió esa plata, sea cual sea la forma de la factura (una factura «mixto»
+      // también trae efectivo) y aunque la factura solo esté en datos.factura o en el cruce (pago_migo llega después).
+      for (const r of facturasDelTicket(s(p.ticket_clave), p.ticket_id, cabs, links, tks)) yaEnCaja.add(r);
     }
   }
   const nuevos = efectivoMigoPorRegistrar(facturas, movs, desde, yaEnCaja);
@@ -154,6 +158,38 @@ async function pagoMigoDe(ctx: Ctx, r: Row, clave: string): Promise<{ factura: s
   return null;
 }
 
+/**
+ * DEV-158 (TK-SO-2347 / Migo 3263): todas las facturas Migo ligadas a un ticket, como referencias MIGO:<n>.
+ * Mira datos.pago_migo, datos.factura y el cruce beta_cuadre_link (cualquier estado), no solo pago_migo.
+ */
+export function facturasDelTicket(clave: string, ticketId: unknown, cabs: Row[], links: Row[], tks: Row[]): Set<string> {
+  const out = new Set<string>();
+  const add = (f: unknown) => { const x = refMigo(f); if (x) out.add(x); };
+  const cab = cabs.find((c) => s(c.clave) === clave);
+  const d = (cab?.datos && typeof cab.datos === "object" ? cab.datos : {}) as Row;
+  const pm = d.pago_migo && typeof d.pago_migo === "object" ? d.pago_migo as Row : {};
+  add(pm.factura);
+  add(d.factura);
+  const ids = new Set<number>();
+  if (n(ticketId)) ids.add(n(ticketId));
+  for (const t of tks) if (n(t.id) && (s(t.so_num) === clave || s(t.beta_num) === clave)) ids.add(n(t.id));
+  for (const L of links) {
+    if (!ids.has(n(L.ticket_id))) continue;
+    add(L.factura);
+    if (Array.isArray(L.facturas)) for (const f of L.facturas as unknown[]) add(typeof f === "object" && f ? (f as Row).factura : f);
+  }
+  return out;
+}
+
+async function efectivoMigoYaEnCaja(ctx: Ctx, clave: string, ticketId: unknown): Promise<boolean> {
+  const cabs = await todas(ctx, "beta_tickets");
+  let links: Row[] = [];
+  try { links = (await consultar(ctx.db, "beta_cuadre_link", { filtros: [{ col: "ticket_id", op: "eq", val: n(ticketId) }] })).rows; } catch { links = []; }
+  const refs = facturasDelTicket(clave, ticketId, cabs, links, []);
+  if (!refs.size) return false;
+  return (await todas(ctx, "beta_caja_movimientos")).some((m) => refs.has(s(m.ref)) && m.anulado !== true);
+}
+
 // ---------- Pagos de tickets ----------
 function fotoDePago(p: Row, fotos: Row[]): string {
   if (s(p.comprobante_id)) return s(p.comprobante_id).startsWith("archivo:") ? s(p.comprobante_id) : "archivo:" + s(p.comprobante_id);
@@ -210,7 +246,9 @@ extend("pg_registrar", "any", async (p, ctx, ses) => {
   const actor = actorOf(ses), quien = s(ses.name) || actor;
   const cliente = [s(r.nombre), s(r.apellido)].filter(Boolean).join(" ");
   let caja_mov_id: string | null = null;
-  const yaMigo = metodo === "efectivo" && s(e.factura_migo) ? (await todas(ctx, "beta_caja_movimientos")).some((m) => s(m.ref) === refMigo(e.factura_migo) && m.anulado !== true) : false;
+  // DEV-158: no basta con e.factura_migo (sale de pago_migo o de un cruce «cuadra»): si la factura se asoció a mano y el
+  // cruce quedó en «diferencia» (factura compartida), pago_migo todavía no existe y el efectivo Migo ya estaba en caja.
+  const yaMigo = metodo === "efectivo" ? await efectivoMigoYaEnCaja(ctx, s(e.clave), r.id) : false;
   if (metodo === "efectivo" && !yaMigo) {
     const m = await movCaja(ctx, ses, { tipo: "efectivo_ticket", entrada: monto, salida: 0, detalle: "Ticket " + e.clave + (cliente ? " · " + cliente : ""), quien: s(r.atendido_por) || quien, ref: "PAGO:" + id });
     caja_mov_id = s(m.id);
