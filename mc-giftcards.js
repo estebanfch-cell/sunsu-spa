@@ -277,9 +277,11 @@ function listaHtml() {
       cv.toBlob(function (blob) { res(blob ? { blob: blob, nombre: nom } : null); }, "image/png");
     });
   }
-  function compartirArchivo(blob, nombre, tipo) {
+  function compartirArchivo(blob, nombre, tipo, texto) {
     var file = new File([blob], nombre, { type: tipo });
-    return navigator.share({ files: [file] }).then(function () {
+    var datos = { files: [file] };
+    if (texto) datos.text = texto;
+    return navigator.share(datos).then(function () {
       toast2("✅ Gift Card enviada");
       return "share";
     }).catch(function (err) {
@@ -289,9 +291,9 @@ function listaHtml() {
       return "download";
     });
   }
-  function entregarSegunPlan(plan, pdf, png) {
-    if (plan === "share-pdf") return compartirArchivo(pdf.blob, pdf.nombre, "application/pdf");
-    if (plan === "share-png" && png) return compartirArchivo(png.blob, png.nombre, "image/png");
+  function entregarSegunPlan(plan, pdf, png, texto) {
+    if (plan === "share-pdf") return compartirArchivo(pdf.blob, pdf.nombre, "application/pdf", texto);
+    if (plan === "share-png" && png) return compartirArchivo(png.blob, png.nombre, "image/png", texto);
     descargar(pdf.blob, pdf.nombre);
     toast2("📄 PDF descargado — arrástralo a WhatsApp");
     return Promise.resolve("download-pdf");
@@ -345,7 +347,10 @@ function listaHtml() {
         if (png) canPng = puedeShareArchivo(new File([png.blob], png.nombre, { type: "image/png" }));
       }
       var plan = planEntregaGift({ esMovil: esMovilGift(), canSharePdf: canPdf, canSharePng: canPng });
-      await entregarSegunPlan(plan, pdf, png);
+      // DEV-164: si no está SunsuWa, igual se manda el mensaje configurado de MENSAJE GIFT CARD con el archivo.
+      var textoGc = (typeof _gcdMensaje === "function") ? _gcdMensaje() : "";
+      if (textoGc && typeof _copiarTexto_ === "function") _copiarTexto_(textoGc);
+      await entregarSegunPlan(plan, pdf, png, textoGc);
       guardarPdfFondo(v, pdf);
     } catch (err) { toast2(err.message || String(err), true); }
     finally { if (btn) { btn.disabled = false; btn.textContent = old; } }
