@@ -4277,6 +4277,9 @@ function enviarTicket(){
   // El navegador la marcaba vendida (registrarGC) y, con cantidad > 1, el servidor veía ese código ocupado
   // y asignaba otros: quedaba una gift vendida sin ticket. La venta la registra el servidor al guardar el ticket
   // (registrarVentaGiftTicket), con los códigos finales y ligados al ticket.
+  // DEV-159 (_gcV is not defined): DEV-154 quitó esta declaración junto con el pre-registro. Se restaura porque
+  // la respuesta del envío la sigue usando (mensaje «GC …», abrir el generador de la tarjeta y la cola de gift cards).
+  const _gcV=T.gcVenta;
   const _gcPromise=Promise.resolve(null);
 
   // Conversiones paquete→GC: las vende crearTicket. Registrarlas aquí (registrarGC) las dejaba
