@@ -18395,9 +18395,11 @@ function _lineasRol(d){
   var sumM=multas.reduce(function(a,m){return a+N(m.monto);},0);
   if(multas.length && Math.abs(sumM-N(d.multas))<0.02){
     multas.forEach(function(m){
-      var tipo=String(m.tipo||'MULTA'), mot=String(m.motivo||'').trim(), lbl;
-      if(/descuento/i.test(tipo)) lbl='Descuento'+(mot?(': '+mot):'');
-      else lbl=tipo.toUpperCase()+(m.fecha?' - '+m.fecha:'');
+      // DEV-162 (Emilia 2026-12-28): EGRESOS lleva una etiqueta corta y pareja para multas y descuentos
+      // («MULTA - 2026-12-23», «DESCUENTO - 2026-12-24»). El motivo completo va en el cuadro
+      // «DETALLE DE MULTAS Y DESCUENTOS» (PDF y vista del rol), así no se repite ni se monta sobre el monto.
+      var tipo=String(m.tipo||'MULTA').trim();
+      var lbl=(/descuento/i.test(tipo)?'DESCUENTO':tipo.toUpperCase())+(m.fecha?' - '+m.fecha:'');
       add(egr,lbl,m.monto);
     });
   } else add(egr,'Multas y descuentos',d.multas);
@@ -18570,17 +18572,50 @@ function _pdfRolPagina(doc, d, sheetName, apro, fondo){
       y+=20; // las filas empiezan JUSTO debajo de la barra, sin traslape
     };
     // Fila de tabla perfectamente cuadrada: zebra + concepto izq + monto der, misma tipografía
+    // DEV-162: la fila hace wrap del concepto antes de la columna del monto y crece en alto.
+    // Ningún texto puede montarse sobre «$XX.XX» ni salirse del margen derecho.
+    var partirConcepto=function(texto,maxW){
+      texto=(texto==null?'':String(texto)).replace(/\s+/g,' ').trim();
+      if(!texto) return [''];
+      var partes=doc.splitTextToSize(texto, maxW);
+      if(!Array.isArray(partes)) partes=[String(partes)];
+      var out=[];
+      partes.forEach(function(ln){
+        ln=String(ln);
+        if(doc.getTextWidth(ln)<=maxW+0.5){ out.push(ln); return; }
+        // Palabra sin espacios más ancha que la columna: se corta por caracteres.
+        var buf='';
+        for(var i=0;i<ln.length;i++){
+          var cand=buf+ln[i];
+          if(buf && doc.getTextWidth(cand)>maxW){ out.push(buf); buf=ln[i]; }
+          else buf=cand;
+        }
+        if(buf) out.push(buf);
+      });
+      return out.length?out:[''];
+    };
     var linea=function(concepto,monto,color,idx,siempre){
       var m=parseFloat(monto)||0;
       if(m===0&&!siempre) return 0;
-      salto(FILA+4);
-      if(idx%2===1){doc.setFillColor(246,243,234);doc.rect(xI,y,ANCHO,FILA,'F');}
-      else{doc.setFillColor(255,255,255);doc.rect(xI,y,ANCHO,FILA,'F');}
+      var montoTxt=n2(m);
+      doc.setFont('helvetica','bold'); doc.setFontSize(8.5);
+      var anchoMonto=doc.getTextWidth(montoTxt);
+      doc.setFont('helvetica','normal'); doc.setFontSize(8.5);
+      var xTexto=xI+10;
+      var xMontoIzq=xD-10-anchoMonto;
+      var holgura=14; // hueco mínimo entre el final del concepto y el monto
+      var maxW=Math.max(40, xMontoIzq-holgura-xTexto);
+      var lines=partirConcepto(concepto, maxW);
+      var LH=11;
+      var alto=Math.max(FILA, 6+(lines.length*LH));
+      salto(alto+4);
+      if(idx%2===1){doc.setFillColor(246,243,234);doc.rect(xI,y,ANCHO,alto,'F');}
+      else{doc.setFillColor(255,255,255);doc.rect(xI,y,ANCHO,alto,'F');}
       doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.setTextColor(TXT);
-      doc.text(concepto,xI+10,y+12);
-      doc.setFont('helvetica','bold'); doc.setTextColor(color);
-      doc.text(n2(m),xD-10,y+12,{align:'right'});
-      y+=FILA;
+      for(var li=0; li<lines.length; li++) doc.text(lines[li], xTexto, y+12+li*LH);
+      doc.setFont('helvetica','bold'); doc.setFontSize(8.5); doc.setTextColor(color);
+      doc.text(montoTxt,xD-10,y+12,{align:'right'});
+      y+=alto;
       return 1;
     };
     var totalLinea=function(lbl,monto,color){
@@ -18632,28 +18667,34 @@ function _pdfRolPagina(doc, d, sheetName, apro, fondo){
           .replace(/^\s*·\s*/,'')
           .replace(/\s{2,}/g,' ').trim();
       };
-      doc.setFont('helvetica','normal'); doc.setFontSize(7.8);
-      var bloquesM=[]; var totLinM=0;
+      // DEV-162: el ancho útil es el del cuadro menos el margen interno de ambos lados (14 + 14),
+      // y se parte también por caracteres si una palabra sola no cabe. El alto sale de las líneas reales.
+      var anchoDet=ANCHO-28-8;
+      var bloquesM=[]; var altoCont=0;
       multas.forEach(function(m){
-        var cabM=(m.tipo||'MULTA').toString().toUpperCase()+(m.fecha?' · '+m.fecha:'')+' · '+n2(m.monto);
-        var linM=doc.splitTextToSize(_limpiaM(m.motivo||m.detalle||'—'), ANCHO-44);
-        bloquesM.push({cab:cabM, lin:linM});
-        totLinM+=linM.length;
+        var tipoM=(m.tipo||'MULTA').toString().trim();
+        var cabM=(/descuento/i.test(tipoM)?'DESCUENTO':tipoM.toUpperCase())+(m.fecha?' · '+m.fecha:'')+' · '+n2(m.monto);
+        doc.setFont('helvetica','bold'); doc.setFontSize(7.8);
+        var cabLin=partirConcepto(cabM, anchoDet);
+        doc.setFont('helvetica','normal'); doc.setFontSize(7.8);
+        var linM=partirConcepto(_limpiaM(m.motivo||m.detalle||'—')||'—', anchoDet);
+        bloquesM.push({cab:cabLin, lin:linM});
+        altoCont+=cabLin.length*11+linM.length*10+5;
       });
-      var altoEx=24+bloquesM.length*15+totLinM*10+8;
+      var altoEx=26+altoCont+6;
       salto(altoEx+8);
       doc.setDrawColor(196,148,58); doc.setLineWidth(0.8);
       doc.setFillColor(255,252,242);
       doc.roundedRect(xI,y,ANCHO,altoEx,6,6,'FD');
       doc.setFont('helvetica','bold'); doc.setFontSize(8.5); doc.setTextColor(GOLD);
       doc.text('DETALLE DE MULTAS Y DESCUENTOS',xI+14,y+16);
-      var yEx=y+30;
+      var yEx=y+31;
       bloquesM.forEach(function(b){
         doc.setFont('helvetica','bold'); doc.setFontSize(7.8); doc.setTextColor(NAVY);
-        doc.text(b.cab,xI+14,yEx); yEx+=12;
+        b.cab.forEach(function(l){doc.text(l,xI+14,yEx);yEx+=11;});
         doc.setFont('helvetica','normal'); doc.setFontSize(7.8); doc.setTextColor(TXT);
         b.lin.forEach(function(l){doc.text(l,xI+14,yEx);yEx+=10;});
-        yEx+=3;
+        yEx+=5;
       });
       y+=altoEx+14;
     }

@@ -438,6 +438,16 @@
     var egr = r.egresos.length ? '<div class="rolx-bar egr">EGRESOS</div>' + r.egresos.map(function (p, i) { return fila(p, i, "r"); }).join("")
       + '<div class="rolx-tot r">TOTAL EGRESOS: $' + m2(r.totalEgresos) + "</div>" : "";
     var notas = (r.notas || []).map(function (x) { return '<p class="rolx-nota">' + esc(x) + "</p>"; }).join("");
+    // DEV-162: mismo cuadro que el PDF. EGRESOS solo dice «DESCUENTO - fecha» / «MULTA - fecha»; el motivo completo va aquí.
+    var detalleMultas = function (rr) {
+      var ms = (rr && rr.multas) || [];
+      if (!ms.length) return "";
+      return '<div class="rolx-det"><b class="rolx-det-t">DETALLE DE MULTAS Y DESCUENTOS</b>' + ms.map(function (m) {
+        var tipo = String(m.tipo || "MULTA").trim();
+        var cab = (/descuento/i.test(tipo) ? "DESCUENTO" : tipo.toUpperCase()) + (m.fecha ? " · " + m.fecha : "") + " · $" + m2(m.monto);
+        return '<div class="rolx-det-i"><b>' + esc(cab) + "</b><span>" + esc(String(m.motivo || m.detalle || "—")) + "</span></div>";
+      }).join("") + "</div>";
+    };
     var pre = !!o.pre;
     var pie;
     if (pre) pie = '<div class="rolx-pie pre"><b>PRE-ROL / Borrador para revisión</b><span>Pendiente de revisión de Contabilidad y de aprobación de administración. Sin firma de la empleada.</span></div>';
@@ -452,7 +462,7 @@
       + (d.cargo ? "<b>CARGO</b><span>" + esc(d.cargo) + "</span>" : "")
       + "<b>DÍAS</b><span>" + esc(r.dias || (typeof _rolDiasLinea === "function" ? _rolDiasLinea(d) : "")) + "</span></div>"
       + '<div class="rolx-bar ing">INGRESOS</div>' + ing + '<div class="rolx-tot v">TOTAL INGRESOS: $' + m2(r.totalIngresos) + "</div>" + egr
-      + '<div class="rolx-neto"><span>NETO A RECIBIR:</span><b>$' + m2(r.neto) + "</b></div>" + notas + pie + "</div>";
+      + '<div class="rolx-neto"><span>NETO A RECIBIR:</span><b>$' + m2(r.neto) + "</b></div>" + notas + detalleMultas(r) + pie + "</div>";
   }
   function htmlKpis(d) {
     // DEV-31k (t929u/t930u): minitablero = solo total de días, sueldo+bono y comisiones por separado. El desglose de días va en el rol/PDF.

@@ -63,7 +63,7 @@ describe("TK166 rol de pagos", () => {
     assert.equal(out.notas.length, 1);
   });
 
-  it("_lineasRol muestra Descuento: motivo aparte de las multas", () => {
+  it("_lineasRol muestra el descuento aparte de las multas, con etiqueta corta (DEV-162: el motivo va en el detalle)", () => {
     const src = readFileSync(new URL("../../../beta-screens.js", import.meta.url), "utf8");
     const pick = (name: string) => {
       const i = src.indexOf("function " + name + "(");
@@ -80,8 +80,9 @@ describe("TK166 rol de pagos", () => {
       ],
     });
     const lbl = out.egresos.map((x) => x[0]);
-    assert.ok(lbl.includes("Descuento: Crema Aroms"), JSON.stringify(lbl));
+    assert.ok(lbl.includes("DESCUENTO - 2026-11-25"), JSON.stringify(lbl));
+    assert.ok(!lbl.some((l) => l.includes("Crema Aroms")), JSON.stringify(lbl));
     assert.ok(lbl.some((l) => l.startsWith("MULTA") && l.includes("2026-11-20")), JSON.stringify(lbl));
-    assert.equal(out.egresos.find((x) => x[0] === "Descuento: Crema Aroms")?.[1], 32.5);
+    assert.equal(out.egresos.find((x) => x[0] === "DESCUENTO - 2026-11-25")?.[1], 32.5);
   });
 });
