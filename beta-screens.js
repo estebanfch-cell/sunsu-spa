@@ -4637,8 +4637,7 @@ function renderGiftCardDigital(pre){
   GCD={para:pre.para||'', de:pre.de||'', facial:pre.facial||'Facial Premium', mensaje:pre.mensaje||'', codigo:pre.codigo||'', valido:pre.valido||_validoDefault()};
   // Cargar plantilla del mensaje (se crea sola en CONFIGURACION si no existe)
   if(!window._gcMsgTpl){
-    fetch(APPS_SCRIPT_URL+'?action=getPlantillaGC').then(function(r){return r.json();})
-      .then(function(d){window._gcMsgTpl=d.mensaje||'';}).catch(function(){});
+    _gcdCargarPlantilla();
   }
   c.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">'
     +'<div style="font-size:0.88rem;font-weight:800;color:var(--navy)">🎨 Gift Card Digital</div>'
@@ -4789,6 +4788,100 @@ function _gcdEsperarImgs(cb){
   })();
 }
 
+// ── DEV-164: ajuste del texto dentro de las píldoras blancas de la gift card ──
+function _gcdAncho(x,txt){ return x.measureText(txt).width; }
+// Parte el texto en líneas que caben en maxW (corta palabras larguísimas por letras).
+function _gcdPartirLineas(x,txt,maxW){
+  txt=String(txt||'').replace(/\s+/g,' ').trim();
+  if(!txt) return [];
+  var out=[], lin='';
+  txt.split(' ').forEach(function(p){
+    while(_gcdAncho(x,p)>maxW && p.length>1){
+      var k=p.length-1;
+      while(k>1 && _gcdAncho(x,p.slice(0,k))>maxW) k--;
+      if(lin){ out.push(lin); lin=''; }
+      out.push(p.slice(0,k)); p=p.slice(k);
+    }
+    var prueba=lin?lin+' '+p:p;
+    if(lin && _gcdAncho(x,prueba)>maxW){ out.push(lin); lin=p; }
+    else lin=prueba;
+  });
+  if(lin) out.push(lin);
+  return out;
+}
+// Reparte las palabras para que las líneas queden parejas (mismo número de líneas, anchos similares),
+// p. ej. «…este 2026.» / «Vamos con todo el 2027.» en vez de dejar una última línea muy corta.
+function _gcdEquilibrar(x,txt,maxW,n){
+  var pal=String(txt||'').replace(/\s+/g,' ').trim().split(' ').filter(Boolean);
+  if(n<2 || pal.length<n) return null;
+  var mejor=null;
+  function costo(ls){ var ws=ls.map(function(l){return _gcdAncho(x,l);}); if(ws.some(function(w){return w>maxW;})) return Infinity; return Math.max.apply(null,ws)-Math.min.apply(null,ws); }
+  if(n===2){
+    for(var i=1;i<pal.length;i++){ var ls=[pal.slice(0,i).join(' '),pal.slice(i).join(' ')]; var c=costo(ls); if(c<(mejor?mejor.c:Infinity)) mejor={c:c,ls:ls}; }
+  } else if(n===3){
+    for(var a=1;a<pal.length-1;a++) for(var b=a+1;b<pal.length;b++){ var l3=[pal.slice(0,a).join(' '),pal.slice(a,b).join(' '),pal.slice(b).join(' ')]; var c3=costo(l3); if(c3<(mejor?mejor.c:Infinity)) mejor={c:c3,ls:l3}; }
+  }
+  return mejor?mejor.ls:null;
+}
+function _gcdLayoutPildoras(x,FILAS,PILL_X,PILL_W){
+  var PAD=56;                       // margen horizontal generoso dentro de la píldora
+  var DER=PILL_X+PILL_W-PAD;        // borde derecho útil
+  var FONDO_MAX=812;                // nunca bajar hasta «CENTRO COMERCIAL LA ESQUINA, CUMBAYÁ» (~837)
+  var out=[];
+  FILAS.forEach(function(f,idx){
+    var valor=String(f.valor||'').replace(/\s+/g,' ').trim();
+    var r={y:f.y, h:f.h, h0:f.h, label:f.label, valor:valor, size:31, lineas:valor?[valor]:[], lh:36,
+           cx:PILL_X+PILL_W/2, base:f.y+f.h/2+11, izq:PILL_X, der:PILL_X+PILL_W};
+    if(f.label){
+      x.font='800 33px Trebuchet MS, Arial';
+      var labDer=PILL_X+38+_gcdAncho(x,f.label);
+      r.labelDer=labDer;
+      var libreIzq=labDer+22, libreDer=DER;
+      var centroLibre=(libreIzq+libreDer)/2;
+      x.font='400 31px Arial';
+      var w=valor?_gcdAncho(x,valor):0;
+      var cabeCentrado = r.cx-w/2 >= libreIzq && r.cx+w/2 <= DER;
+      if(!cabeCentrado && valor){
+        // Centrado en el espacio libre a la derecha de la etiqueta, reduciendo la fuente si hace falta
+        r.cx=centroLibre;
+        var disp=libreDer-libreIzq, size=31;
+        while(size>22 && _gcdAncho(x,valor)>disp){ size--; x.font='400 '+size+'px Arial'; }
+        if(_gcdAncho(x,valor)<=disp){ r.size=size; r.lineas=[valor]; }
+        else {
+          // Aún largo: 2 líneas dentro del espacio libre
+          size=24; x.font='400 '+size+'px Arial';
+          var ls=_gcdPartirLineas(x,valor,disp);
+          while(ls.length>2 && size>15){ size--; x.font='400 '+size+'px Arial'; ls=_gcdPartirLineas(x,valor,disp); }
+          r.size=size; r.lineas=ls; r.lh=Math.round(size*1.15);
+          var altoNec=ls.length*r.lh+22;
+          if(altoNec>r.h){ var crece=altoNec-r.h; r.y=f.y-crece/2; r.h=altoNec; }
+          r.base=r.y+r.h/2+size*0.35-(ls.length-1)*r.lh/2;
+        }
+      }
+    } else if(valor){
+      var maxW=PILL_W-2*PAD;
+      x.font='400 31px Arial';
+      if(_gcdAncho(x,valor)>maxW){
+        var sz=28, lin=_gcdPartirLineas(x,(x.font='400 '+sz+'px Arial',valor),maxW);
+        while(lin.length>3 && sz>16){ sz--; x.font='400 '+sz+'px Arial'; lin=_gcdPartirLineas(x,valor,maxW); }
+        while(lin.length>2 && sz>24){ sz--; x.font='400 '+sz+'px Arial'; lin=_gcdPartirLineas(x,valor,maxW); if(lin.length<=2) break; }
+        if(lin.length===2||lin.length===3){ var eq=_gcdEquilibrar(x,valor,maxW,lin.length); if(eq) lin=eq; }
+        r.size=sz; r.lineas=lin; r.lh=Math.round(sz*1.22);
+        if(lin.length>1){
+          var need=lin.length*r.lh+30;
+          r.h=Math.max(f.h, Math.min(need, FONDO_MAX-f.y));
+          r.base=r.y+r.h/2+sz*0.35-(lin.length-1)*r.lh/2;
+        }
+      }
+    }
+    // Extremos reales de cada línea (para pruebas y verificación)
+    x.font='400 '+r.size+'px Arial';
+    r.cajas=r.lineas.map(function(l,i){ var lw=_gcdAncho(x,l); return {txt:l, izq:r.cx-lw/2, der:r.cx+lw/2, base:r.base+i*r.lh}; });
+    out.push(r);
+  });
+  return out;
+}
+
 function dibujarGiftCard(){
   var cv=document.getElementById('gcd-canvas'); if(!cv) return;
   var W=1348, H=896;
@@ -4800,6 +4893,7 @@ function dibujarGiftCard(){
   if(codArte && !_gcdArteSrv[codArte] && !_gcdArteSrv['__p'+codArte]) _gcdArteListo(codArte,function(){ if(_gcdArteSrv[codArte] && document.getElementById('gcd-canvas') && _gcdVal('gcd-cod')===codArte) dibujarGiftCard(); });
   var TM=_gcdT();
   var AZUL=TM.azul, TXT=TM.txt;
+  if(!window._gcMsgTpl && !window._gcMsgTplPedido){ window._gcMsgTplPedido=true; _gcdCargarPlantilla(); }
   _gcdPintarSelector();
 
   // Cargar la plantilla base (página 2 del PDF: logo y diseño originales) una sola vez por arte
@@ -4837,16 +4931,22 @@ function dibujarGiftCard(){
     {y:557,h:72, label:'Facial:', valor:facial},
     {y:653,h:73, label:'',        valor:msj},
   ];
-  FILAS.forEach(function(f){
-    _gcdPill(x,PILL_X,f.y,PILL_W,f.h,f.h/2,TM.pill,TM);
+  // DEV-164: el texto de cada píldora (Para/De/Facial y la dedicatoria) se ajusta al ancho útil
+  // de la píldora: si no cabe en una línea, la dedicatoria hace salto de línea (2-3 líneas, fuente
+  // un poco menor y píldora más alta hacia abajo) y Para/De/Facial se reducen o parten sin tapar la etiqueta.
+  var LAY=_gcdLayoutPildoras(x,FILAS,PILL_X,PILL_W);
+  window._gcdUltimoLayout=LAY;
+  LAY.forEach(function(f){
+    _gcdPill(x,PILL_X,f.y,PILL_W,f.h,Math.min(f.h0,f.h)/2,TM.pill,TM);
     x.fillStyle=TXT;
     if(f.label){
       x.textAlign='left'; x.font='800 33px Trebuchet MS, Arial';
-      x.fillText(f.label, PILL_X+38, f.y+f.h/2+12);
+      x.fillText(f.label, PILL_X+38, f.y+f.h0/2+12);
     }
-    x.textAlign='center'; x.font='400 31px Arial';
-    x.fillText(f.valor||'', PILL_X+PILL_W/2, f.y+f.h/2+11);
+    x.textAlign='center'; x.font='400 '+f.size+'px Arial';
+    f.lineas.forEach(function(l,i){ x.fillText(l, f.cx, f.base+i*f.lh); });
   });
+  FILAS=LAY;
 
   // ── Código y validez: centrados verticalmente respecto al bloque de píldoras ──
   var CY=(FILAS[0].y+FILAS[3].y+FILAS[3].h)/2; // centro del bloque blanco
@@ -4890,10 +4990,28 @@ function _gcdArchivo(cb){
   cv.toBlob(function(blob){ cb(blob, 'GiftCard_'+cod.replace(/[^A-Za-z0-9-]/g,'')+'.png'); },'image/png');
 }
 
+// DEV-164: la plantilla guardada en ⚙ CONFIGURACION → MENSAJE GIFT CARD llega como {plantilla}
+// (antes se leía d.mensaje, que nunca venía → siempre se usaba el texto por defecto).
+var GCD_MSG_DEF='{mensaje} {para}, un facial & un momento especial solo para ti ❤️ Te esperamos en Sunsu Spa ✨ Agenda tu cita en el link ⤵️ https://app.acuityscheduling.com/schedule.php?owner=35065947  Wsp📲 099-066-5112';
+function _gcdPlantillaDe(d){
+  if(!d) return '';
+  var t=d.plantilla||d.mensaje||'';
+  return String(t||'').trim()?String(t):'';
+}
+function _gcdCargarPlantilla(cb){
+  var listo=function(){ if(typeof cb==='function') cb(window._gcMsgTpl||''); };
+  try{
+    fetch(APPS_SCRIPT_URL+'?action=getPlantillaGC').then(function(r){return r.json();})
+      .then(function(d){ var t=_gcdPlantillaDe(d); if(t) window._gcMsgTpl=t; listo(); })
+      .catch(listo);
+  }catch(e){ listo(); }
+}
 function _gcdMensaje(){
-  var tpl=window._gcMsgTpl||'{mensaje} {para}, un facial & un momento especial solo para ti ❤️ Te esperamos en Sunsu Spa ✨ Agenda tu cita en el link ⤵️ https://app.acuityscheduling.com/schedule.php?owner=35065947  Wsp📲 099-066-5112';
-  return tpl.replace(/\{para\}/g,_gcdVal('gcd-para')).replace(/\{de\}/g,_gcdVal('gcd-de'))
-    .replace(/\{mensaje\}/g,_gcdVal('gcd-msg')).replace(/\{codigo\}/g,_gcdVal('gcd-cod'));
+  var tpl=window._gcMsgTpl||GCD_MSG_DEF;
+  var para=_gcdVal('gcd-para'), de=_gcdVal('gcd-de'), facial=_gcdVal('gcd-facial'), msj=_gcdVal('gcd-msg'), cod=_gcdVal('gcd-cod'), val=_gcdVal('gcd-val');
+  var vars={para:para, de:de, facial:facial, mensaje:msj, codigo:cod, giftcard:cod, valido:val, cliente:para, nombre:para};
+  var out=String(tpl).replace(/\{\s*(para|de|facial|mensaje|codigo|giftcard|valido|cliente|nombre)\s*\}/gi,function(_,k){ return vars[k.toLowerCase()]||''; });
+  return out.replace(/[ \t]{2,}/g,' ').trim();
 }
 
 // Página 3 del PDF: el mensaje personalizado con botón de agendamiento clickeable
@@ -5258,37 +5376,53 @@ function _entregarPDF(doc, nombre){
 
 
 function compartirGiftCard(){
+  // DEV-164: el mensaje configurado se copia ya, dentro del toque (iPhone solo deja copiar durante el gesto).
+  var txtYa=_gcdMensaje();
+  if(txtYa) _copiarTexto_(txtYa);
+  _gcdCargarPlantilla();
   _gcdVerificarVendida(_gcdVal('gcd-cod')).then(function(v){
     if(!v.ok){ toast('❌ '+v.msg,'#B86B6B'); return; }
     _compartirGiftCardOk();
   });
 }
+// Texto de WhatsApp: plantilla de CONFIGURACION → MENSAJE GIFT CARD con las variables rellenadas.
+function _gcdTextoWhatsApp(){
+  var t=_gcdMensaje();
+  if(t) _copiarTexto_(t);
+  return t;
+}
 function _compartirGiftCardOk(){
   _gcdGuardarRegistro();
-  // El mensaje ya viaja DENTRO del PDF (página 3) — se envía solo el archivo, sin texto
+  // DEV-164: el PDF va junto con el mensaje de WhatsApp configurado (antes se enviaba solo el archivo, sin texto).
+  var textoWa=_gcdTextoWhatsApp();
   _gcdPDF(function(blob,nombre){
     if(blob){
+      textoWa=_gcdTextoWhatsApp();
       var file=new File([blob],nombre,{type:'application/pdf'});
-      // Celular/tablet: menú de compartir nativo, solo el PDF
+      // Celular/tablet: menú de compartir nativo con el PDF y el mensaje configurado
       if(_esMovil_()&&navigator.share&&navigator.canShare&&navigator.canShare({files:[file]})){
-        navigator.share({files:[file]})
+        var datosShare={files:[file]};
+        if(textoWa) datosShare.text=textoWa;
+        navigator.share(datosShare)
           .then(function(){
             if(window._gcdCola&&window._gcdCola.length) toast('✅ Enviada — toca ➡️ Siguiente para la próxima GC','var(--green)');
             else toast('✅ Gift Card enviada — toca ✕ para salir','var(--green)');
           })
           .catch(function(){});
+        if(textoWa && _esIOS_()) toast('💬 Mensaje copiado: si WhatsApp no lo pega solo, manten pulsado y pega','var(--green)');
         return;
       }
-      // Computadora: solo descargar el PDF (se arrastra a WhatsApp o donde se necesite)
+      // Computadora: descargar el PDF (se arrastra a WhatsApp) y copiar el mensaje configurado para pegarlo
       var a=document.createElement('a');
       a.href=URL.createObjectURL(blob); a.download=nombre; a.click();
       setTimeout(function(){URL.revokeObjectURL(a.href);},4000);
-      toast('📄 PDF descargado — arrástralo a WhatsApp','var(--green)');
+      toast(textoWa?'📄 PDF descargado y mensaje copiado — arrástralo a WhatsApp y pega el mensaje':'📄 PDF descargado — arrástralo a WhatsApp','var(--green)');
     } else {
       _gcdArchivo(function(b,n){
         var f=new File([b],n,{type:'image/png'});
         if(_esMovil_()&&navigator.share&&navigator.canShare&&navigator.canShare({files:[f]})){
-          navigator.share({files:[f]}).catch(function(){});
+          var datosPng={files:[f]}; if(textoWa) datosPng.text=textoWa;
+          navigator.share(datosPng).catch(function(){});
         } else {
           var a=document.createElement('a');
           a.href=URL.createObjectURL(b); a.download=n; a.click();

@@ -71,9 +71,9 @@ describe("DEV-162 PDF de roles: multas y descuentos cuadrados", () => {
 
   it("caché PWA actualizada", () => {
     const sw = readFileSync(new URL("sw.js", root), "utf8");
-    assert.match(sw, /const CACHE = "sunsu-2026-12-28-PDF-ROL-MULTAS"/);
-    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-28-PDF-ROL-MULTAS"/);
-    assert.match(html, /beta-screens\.js\?v=20261228rolmultas/);
-    assert.match(html, /mc-rol\.js\?v=20261228rolmultas/);
+    assert.match(sw, /const CACHE = "sunsu-2026-12-28-GC-TEXTO"/);
+    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-28-GC-TEXTO"/);
+    assert.match(html, /beta-screens\.js\?v=20261228gctexto/);
+    assert.match(html, /mc-rol\.js\?v=20261228gctexto/);
   });
 });

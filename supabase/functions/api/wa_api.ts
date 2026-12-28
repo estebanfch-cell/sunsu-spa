@@ -6,6 +6,7 @@ import { consultar } from "./query.ts";
 import { extend } from "./handlers.ts";
 import { claveDe } from "./ticket_beta.ts";
 import { leerSerie } from "./series.ts";
+import { leerNotas } from "./gift_beta.ts";
 import {
   WA_TPL_ALIAS, WA_TPL_DEFS, digitosWa, filtrarTipos, mensajeDe, mezclarPlantillas,
   respuestaWa, telefonoDeFuentes, tiposDeTicket,
@@ -95,6 +96,7 @@ extend("wa_preparar", "any", async (p, ctx, ses) => {
   let ced = "", nombre = "", codigo = "", facial = "", paquete = "", giftcard = "", fecha = "", usados: number | undefined, total: number | undefined, pend: number | undefined;
   let tipos: string[] = [];
   let tel = "";
+  let paraGc = "", deGc = "", facialGc = "", mensajeGc = "";
 
   if (s(p.gc_codigo) && (modo === "giftcard" || !s(p.ticket_clave) && !n(p.ticket_id))) {
     const gc = (await ctx.db.all("gift_cards")).find((g) => !g.borrado_at && s(g.codigo_gc) === s(p.gc_codigo));
@@ -102,6 +104,15 @@ extend("wa_preparar", "any", async (p, ctx, ses) => {
     ced = s(gc.cedula_comprador || gc.cedula_beneficiario);
     nombre = s(gc.nombre_beneficiario || gc.nombre_comprador);
     giftcard = s(gc.codigo_gc);
+    // DEV-164: la plantilla guardada usa {para}; se rellena con el «Para» real de la gift card.
+    try {
+      const aj = (await ctx.db.all("beta_gift_ajustes")).find((a) => String(a.gift_id) === String(gc.id));
+      const dig = (await ctx.db.all("gift_cards_digitales")).find((d) => s(d.codigo).trim() === giftcard.trim());
+      paraGc = s(aj?.para) || s(dig?.para) || leerNotas(gc.notas).para || nombre;
+      deGc = s(aj?.de) || s(dig?.de) || leerNotas(gc.notas).de;
+      facialGc = s(aj?.servicio) || s(dig?.facial) || leerNotas(gc.notas).servicio;
+      mensajeGc = s(aj?.mensaje) || s(dig?.mensaje);
+    } catch { paraGc = nombre; }
     tipos = ["giftcard"];
     tel = telefonoDeFuentes([gc, { telefono: gc.telefono }]);
     if (!tel) tel = await buscarTelCliente(ctx, ced, nombre, "");
@@ -177,7 +188,8 @@ extend("wa_preparar", "any", async (p, ctx, ses) => {
   }
 
   const msg = mensajeDe(tipos, plantillas, {
-    cliente: nombre, nombre: s(nombre).split(" ")[0], facial, paquete, giftcard, fecha,
+    cliente: nombre, nombre: s(nombre).split(" ")[0], facial: facialGc || facial, paquete, giftcard, fecha,
+    para: paraGc || nombre, de: deGc, mensaje: mensajeGc, codigo: giftcard,
     usados, total, pend, atrasada: s(p.atrasada),
     sesiones: usados != null && total != null ? usados + "/" + total : "",
   }, modo === "chat" ? "chat" : (modo === "recordatorio" || modo === "seguimiento" ? "recordatorio" : undefined));
