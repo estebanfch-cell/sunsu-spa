@@ -126,8 +126,8 @@ describe("DEV-157 Gift card: después de guardar, el detalle muestra lo guardado
   });
 
   it("versión de caché nueva y consistente", () => {
-    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-25-GC-EDITAR"/);
-    assert.match(file("index.html"), /window\.SUNSU_CACHE = "sunsu-2026-12-25-GC-EDITAR"/);
+    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-28-TICKET-GCV"/);
+    assert.match(file("index.html"), /window\.SUNSU_CACHE = "sunsu-2026-12-28-TICKET-GCV"/);
     assert.match(file("index.html"), /mc-datos\.js\?v=20261225gcedit/);
   });
 });
