@@ -1721,6 +1721,12 @@ b + p.mcpq-hist { margin-top: 8px; border-top: 0; }
   .rolx-tot { text-align:right; font-weight:800; padding:4px 10px 0; font-size:.84rem; } .rolx-tot.v { color:#2E7D52; } .rolx-tot.r { color:#B84040; }
   .rolx-neto { display:flex; justify-content:space-between; background:#FDF7E6; color:#8A6D1A; font-weight:900; font-size:1.02rem; padding:8px 12px; border-radius:8px; margin-top:8px; }
   .rolx-nota { font-size:.72rem; margin:6px 0 0; }
+  .rolx-det { margin-top:8px; border:1px solid #C4943A; background:#FFFCF2; border-radius:6px; padding:6px 10px; font-size:.74rem; overflow-wrap:anywhere; }
+  .rolx-det .rolx-det-t { display:block; color:#8A6D1A; font-size:.72rem; margin-bottom:3px; }
+  .rolx-det-i { margin-top:3px; } .rolx-det-i b { display:block; color:#3D5A7A; } .rolx-det-i span { display:block; color:#4A5568; }
+  .rol-oficial .rol-det-multas { margin-top:10px; border:1px solid #C4943A; background:#FFFCF2; border-radius:6px; padding:6px 10px; font-size:.78rem; overflow-wrap:anywhere; }
+  .rol-oficial .rol-det-multas > b { display:block; color:#8A6D1A; font-size:.74rem; }
+  .rol-oficial .rol-det-i { margin-top:3px; } .rol-oficial .rol-det-i b { display:block; color:#3D5A7A; } .rol-oficial .rol-det-i span { display:block; }
   .rolx-pie { margin-top:10px; padding:8px 10px; border-radius:8px; display:grid; gap:2px; font-size:.74rem; text-align:center; }
   .rolx-pie.pre { background:#FDECD6; text-align:left; } .rolx-pie.pre b { color:#B5651D; }
   .rolx-pie.ok { background:#E8F8EE; } .rolx-pie.ok b { color:#2E7D52; } .rolx-pie img { max-height:60px; justify-self:center; }
@@ -7332,11 +7338,21 @@ function htmlRolLineas(d) {
   const egr = rol.egresos.length
     ? `<h3>Descuentos</h3>${rol.egresos.map(fila).join("")}<div class="rol-line rol-total"><span class="concepto">Total descuentos</span><span class="monto">${money(rol.totalEgresos)}</span></div>`
     : "";
+  // DEV-162: mismo cuadro que el PDF; el motivo completo de cada multa/descuento vive aquí, no en la línea de EGRESOS.
+  const detalleMultasRol = (rr) => {
+    const ms = (rr && rr.multas) || [];
+    if (!ms.length) return "";
+    return `<div class="rol-det-multas"><b>DETALLE DE MULTAS Y DESCUENTOS</b>${ms.map((m) => {
+      const tipo = String(m.tipo || "MULTA").trim();
+      const cab = (/descuento/i.test(tipo) ? "DESCUENTO" : tipo.toUpperCase()) + (m.fecha ? " · " + m.fecha : "") + " · $" + mon2(m.monto);
+      return `<div class="rol-det-i"><b>${esc(cab)}</b><span>${esc(String(m.motivo || m.detalle || "—"))}</span></div>`;
+    }).join("")}</div>`;
+  };
   const notas = (rol.notas || []).map((x) => `<p class="note">${esc(x)}</p>`).join("");
   return `<h3>Ingresos</h3>${rol.ingresos.map(fila).join("")}
     <div class="rol-line rol-total"><span class="concepto">Total ingresos</span><span class="monto">${money(rol.totalIngresos)}</span></div>
     ${egr}
-    <div class="rol-line rol-total"><span class="concepto">Neto a pagar</span><span class="monto">${money(rol.neto)}</span></div>${notas}`;
+    <div class="rol-line rol-total"><span class="concepto">Neto a pagar</span><span class="monto">${money(rol.neto)}</span></div>${notas}${detalleMultasRol(rol)}`;
 }
 function htmlRolEditable(d, campo, linea, hrs) {
   return `<h3>Ingresos</h3>
@@ -10246,7 +10262,7 @@ window.addEventListener("hashchange", () => {
     if (k) setTimeout(function () { window.SunsuListaPos.restore(k); }, 0);
   }
 });
-window.SUNSU_CACHE = "sunsu-2026-12-28-TICKET-GCV"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
+window.SUNSU_CACHE = "sunsu-2026-12-28-PDF-ROL-MULTAS"; /* TK180: SIEMPRE igual a const CACHE de sw.js (test tk180_update_loop) */
 window.SunsuUpdate = (function () {
   var POLL_MS = 180000, FOCUS_MS = 30000;
   var lastFocus = 0, clicked = false, updating = false;
@@ -10439,8 +10455,8 @@ window.SunsuUpdate.init();
 <script src="mc-scan.js?v=20261120tk179"></script>
 <script src="mc-buscar.js?v=20261204etq"></script>
 <script src="descuento_justif.js?v=20261211dev89"></script>
-<script src="beta-screens.js?v=20261228gcv"></script>
-<script src="mc-rol.js?v=20261212dev101l"></script>
+<script src="beta-screens.js?v=20261228rolmultas"></script>
+<script src="mc-rol.js?v=20261228rolmultas"></script>
 <script src="beta-inline.js?v=20261212dev101l"></script>
 <script src="mc-productos.js?v=20261207bod1"></script>
 <script src="mc-etiquetas.js?v=20261204etq3"></script>
