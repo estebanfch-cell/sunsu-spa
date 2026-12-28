@@ -67,6 +67,8 @@ export type HorasRolOut = {
   diasFest: number;
   diasDesc: number;
   diasPermiso: number;
+  /** DEV-163: días laborables pasados sin marca pero con tickets/actividad de la empleada: marcaje faltante, no falta. */
+  marcajesFaltantes: string[];
   /** TK170: días del mes antes de la fecha de ingreso (no se pagan ni son faltas). */
   diasNoContratada?: number;
   minsNomina: number;
@@ -103,9 +105,15 @@ export function clasificarHorasRol(opts: {
   ingreso?: string | null;
   /** DEV-31l (Emilia t941u): sin asistencia/Jibble, los días hábiles ya pasados sin marca se asumen como jornada, no como falta. */
   asumirSinMarcajes?: boolean;
+  /** DEV-163 (Emilia, 28/12/2026): días con tickets/actividad registrada por la empleada. Si ese día laborable
+   *  ya pasó y no tiene marca, es «marcaje faltante»: se paga la jornada del horario (no descuenta sueldo)
+   *  y no genera horas extra. */
+  diasConActividad?: string[];
 }): HorasRolOut {
   const fer = new Set((opts.feriados || []).map((f) => String(f).slice(0, 10)));
   const perm = new Set((opts.permisos || []).map((f) => String(f).slice(0, 10)));
+  const activ = new Set((opts.diasConActividad || []).map((f) => String(f).slice(0, 10)));
+  const marcajesFaltantes: string[] = [];
   const hoy = String(opts.hoy || "").slice(0, 10);
   const jornada = opts.horario.jornadaMins || 480;
   const descanso = new Set(opts.horario.diasDescanso || [0]);
@@ -178,6 +186,14 @@ export function clasificarHorasRol(opts: {
       minsNomina += jornada;
       continue;
     }
+    // DEV-163: sin marca pero con tickets/actividad ese día → trabajó y olvidó marcar. Cuenta como día
+    // trabajado con la jornada del horario (sin horas extra) y queda anotado como marcaje faltante.
+    if (activ.has(fecha)) {
+      diasTrabajados++;
+      minsNomina += jornada;
+      marcajesFaltantes.push(fecha.slice(8) + "/" + fecha.slice(5, 7));
+      continue;
+    }
     diasFalta++;
     fechasFalta.push(fecha.slice(8) + "/" + fecha.slice(5, 7));
   }
@@ -186,7 +202,7 @@ export function clasificarHorasRol(opts: {
   const festR = recorte15(minsFest);
   const descR = recorte15(minsDesc);
   return {
-    diasTrabajados, diasAsumidos, diasFalta, fechasFalta, diasFest, diasDesc, diasPermiso, diasNoContratada,
+    diasTrabajados, diasAsumidos, diasFalta, fechasFalta, diasFest, diasDesc, diasPermiso, diasNoContratada, marcajesFaltantes,
     minsNomina,
     hrsNomina: round2(minsNomina / 60),
     hrsSupl: round2(suplR / 60),
@@ -195,6 +211,6 @@ export function clasificarHorasRol(opts: {
     hrsOrdinarias: round2(Math.max(0, minsNomina - minsSupl - minsFest - minsDesc) / 60),
     hrsNoct: round2(recorte15(minsNoct) / 60),
     jornadaMins: jornada,
-    regla: "Hoy y los días hábiles que faltan hasta fin de mes se asumen como jornada completa. Las faltas solo cuentan días ya pasados, que tocaba trabajar, sin marca. Un feriado oficial sin marca no es falta; si se trabajó, esas horas se pagan como extraordinarias periodo. Las horas en día de descanso se pagan como extraordinarias descanso.",
+    regla: "Hoy y los días hábiles que faltan hasta fin de mes se asumen como jornada completa. Las faltas solo cuentan días ya pasados, que tocaba trabajar, sin marca y sin tickets ni actividad de la empleada; si ese día hay tickets o actividad, es marcaje faltante y se paga la jornada. Un feriado oficial sin marca no es falta; si se trabajó, esas horas se pagan como extraordinarias periodo. Las horas en día de descanso se pagan como extraordinarias descanso.",
   };
 }

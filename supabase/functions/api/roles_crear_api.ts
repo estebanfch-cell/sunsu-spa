@@ -135,6 +135,8 @@ export function snapshotDe(opts: {
     diasAsumidos: opts.horas.diasAsumidos, faltas: opts.horas.diasFalta, fechasFalta: opts.horas.fechasFalta,
     diasFest: opts.horas.diasFest, diasDesc: opts.horas.diasDesc, diasPermiso: opts.horas.diasPermiso,
     diasTrabajados: opts.horas.diasTrabajados,
+    // DEV-163: días sin marca pero con tickets/actividad (pagados como jornada, no son falta).
+    marcajesFaltantes: opts.horas.marcajesFaltantes || [],
     hrsOrdinarias: opts.horas.hrsOrdinarias, hrsNoct: opts.horas.hrsNoct, hrsNomina: opts.horas.hrsNomina,
     jornadaMins: opts.horas.jornadaMins, reglaHoras: opts.horas.regla,
     comFaciales: calc.comFacialesExtrasRecep,
@@ -169,6 +171,7 @@ export function aplicarAjustes(base: Row, aj: Row): Row {
     diasTrabajados: n(base.diasTrabajados), diasAsumidos: n(base.diasAsumidos),
     fechasFalta: (base.fechasFalta as string[]) || [], diasFest: n(base.diasFest),
     diasDesc: n(base.diasDesc), diasPermiso: n(base.diasPermiso), diasNoContratada: n(base.diasNoContratada),
+    marcajesFaltantes: Array.isArray(base.marcajesFaltantes) ? base.marcajesFaltantes as string[] : [],
     minsNomina: n(base.minsNomina), hrsNomina: n(base.hrsNomina),
     hrsOrdinarias: n(base.hrsOrdinarias), hrsNoct: n(base.hrsNoct),
     jornadaMins: n(base.jornadaMins), regla: s(base.reglaHoras),
@@ -224,6 +227,81 @@ export async function horarioRolDe(ctx: Ctx, persona: string) {
   return horarioRrhhDe(persona);
 }
 
+/**
+ * DEV-163 (Emilia, 28/12/2026): días del mes calendario en que la empleada registró tickets o actividad en la app.
+ *  - tickets que atendió (atendido_por) o que creó (orig.creado_por / creado_por_uid), no borrados;
+ *  - acciones suyas en el historial de tickets (asociar factura, subir comprobante, etc.).
+ * Un día laborable pasado sin marca pero con esta actividad es «marcaje faltante», no falta.
+ */
+export async function diasConActividadDe(ctx: Ctx, persona: string, anio: number, mes: number): Promise<string[]> {
+  const desde = `${anio}-${String(mes).padStart(2, "0")}-01`;
+  const hasta = new Date(Date.UTC(anio, mes, 0)).toISOString().slice(0, 10);
+  const emp = await empleadaDe(ctx, persona);
+  const nombres = [persona, s(emp?.nombre_app), s(emp?.apellidos_y_nombres)].filter(Boolean);
+  const uids = new Set<string>();
+  try {
+    for (const u of await ctx.db.all("usuarios")) {
+      const cand = [s(u.nombre), s(u.short)].filter(Boolean);
+      if (cand.some((c) => nombres.some((nm) => mismaPersonaRol(c, nm)))) { if (s(u.id)) uids.add(s(u.id).toLowerCase()); if (s(u.short)) uids.add(s(u.short).toLowerCase()); }
+    }
+  } catch { /* sin usuarios */ }
+  const esDe = (v: unknown) => {
+    const x = s(v).trim();
+    if (!x) return false;
+    if (uids.has(x.toLowerCase())) return true;
+    return nombres.some((nm) => mismaPersonaRol(x, nm));
+  };
+  // La columna timestamp del ticket guarda la hora local de Ecuador (rotulada +00), igual que orig.timestamp.
+  const fechaDe = (r: Row): string => {
+    const o = r.orig && typeof r.orig === "object" ? r.orig as Row : {};
+    const raw = s(r.timestamp) || s(o.timestamp);
+    const iso = /^(\d{4}-\d{2}-\d{2})/.exec(raw);
+    if (iso) return iso[1];
+    const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(raw);
+    if (us) return `${us[3]}-${us[1].padStart(2, "0")}-${us[2].padStart(2, "0")}`;
+    return "";
+  };
+  const out = new Set<string>();
+  let tickets: Row[] = [];
+  try { tickets = await ctx.db.all("tickets"); } catch { tickets = []; }
+  for (const r of tickets) {
+    if (r.borrado_at) continue;
+    const o = r.orig && typeof r.orig === "object" ? r.orig as Row : {};
+    const f = fechaDe(r);
+    if (f && f >= desde && f <= hasta && (esDe(r.atendido_por) || esDe(o.creado_por) || esDe(o.creado_por_uid))) out.add(f);
+    for (const h of histDe(r)) {
+      const actor = s(h.actor);
+      const m = /\(([^()]+)\)\s*$/.exec(actor);
+      const quien = m ? m[1] : actor;
+      if (!esDe(quien) && !esDe(actor)) continue;
+      const fa = s(h.fecha);
+      const ms = Date.parse(fa);
+      if (!Number.isFinite(ms)) continue;
+      const d = new Date(ms - 5 * 3600e3).toISOString().slice(0, 10);
+      if (d >= desde && d <= hasta) out.add(d);
+    }
+  }
+  // El historial de acciones (asociar factura, subir comprobante…) vive en beta_tickets.
+  let betas: Row[] = [];
+  try { betas = await ctx.db.all("beta_tickets"); } catch { betas = []; }
+  for (const b of betas) {
+    for (const h of histDe(b)) {
+      const actor = s(h.actor);
+      const m = /\(([^()]+)\)\s*$/.exec(actor);
+      const quien = m ? m[1] : actor;
+      if (!esDe(quien) && !esDe(actor)) continue;
+      const ms = Date.parse(s(h.fecha));
+      if (!Number.isFinite(ms)) continue;
+      const d = new Date(ms - 5 * 3600e3).toISOString().slice(0, 10);
+      if (d >= desde && d <= hasta) out.add(d);
+    }
+  }
+  return [...out].sort();
+}
+function histDe(r: Row): Row[] {
+  return Array.isArray(r.historial) ? (r.historial as Row[]).filter((h) => h && typeof h === "object") : [];
+}
+
 export async function horasRolDe(ctx: Ctx, persona: string, anio: number, mes: number, opts: { ingreso?: string | null; asumirSinMarcajes?: boolean } = {}) {
   const { horasDeEmpleada } = await import("./asistencia_api.ts");
   let nomina = { hayDatos: false, dias: [] as Row[], hrsSupl: 0, hrsExtr: 0, hrsDesc: 0, diasJibble: 0, diasPropios: 0, faltas: 0 };
@@ -258,6 +336,8 @@ export async function horasRolDe(ctx: Ctx, persona: string, anio: number, mes: n
     feriados: await feriadosDe(ctx),
     dias, permisos, ingreso: ingreso || null,
     asumirSinMarcajes: !!opts.asumirSinMarcajes,
+    // DEV-163: días del mes con tickets/actividad de la empleada (para no contar como falta un olvido de marca).
+    diasConActividad: await diasConActividadDe(ctx, persona, anio, mes),
   });
   return { nomina, horas, asumidoDesde: hoy, ultimoDato: ultimo || null };
 }
