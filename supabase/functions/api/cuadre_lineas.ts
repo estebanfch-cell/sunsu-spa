@@ -130,6 +130,29 @@ function razonDiff(tk: { q: number; tot: number }, fac: FacAgg): string {
   return parts.join(" · ") || "No cuadra con la factura";
 }
 
+
+/** DEV-165 (Emilia 29/12): un paquete de 6 sesiones facturado en Migo (1 × PAQUETE (6)) a veces se sube en la app como
+ *  2 paquetes de 3 sesiones, en uno o dos tickets de la misma factura (p. ej. 3 Reset + 3 K-Lift, o madre/hijo).
+ *  Son las mismas 6 sesiones: el cuadre los toma como equivalentes. El precio del x6 es menor que 2 × x3, así que
+ *  cuadran si las 2 líneas de 3 suman lo mismo que el x6 de la factura (cada mitad con su descuento, como TK-SO-1974/1975). */
+const PACK3_CUADRE = new Set(["17", "18", "19", "20", "21", "22", "29", "44", "45", "46", "47", "53", "55", "58"]);
+const PACK6_CUADRE = new Set(["23", "24", "25", "26", "27", "28", "30", "48", "49", "50", "51", "54", "56", "59"]);
+type EqPack6 = { fac: string; partes: string[]; q3: number; tot3: number; okMonto: boolean };
+function equivalenciaPack6(
+  F: Map<string, FacAgg>,
+  tkAgg: Map<string, { q: number; tot: number; canjeQ: number }>,
+): EqPack6 | null {
+  const fac6 = [...F.entries()].filter(([k, f]) => PACK6_CUADRE.has(k) && !(tkAgg.get(k)?.q));
+  if (fac6.length !== 1 || !cerca(fac6[0][1].q, 1, 0.001)) return null;
+  // Un x6 en los tickets ya se compara por su propio SKU.
+  if ([...tkAgg.entries()].some(([k, a]) => PACK6_CUADRE.has(k) && a.q > 0)) return null;
+  const partes = [...tkAgg.entries()].filter(([k, a]) => PACK3_CUADRE.has(k) && a.q > 0 && !F.has(k));
+  const q3 = partes.reduce((s0, [, a]) => s0 + a.q, 0);
+  if (!cerca(q3, 2, 0.001)) return null;
+  const tot3 = round2(partes.reduce((s0, [, a]) => s0 + a.tot, 0));
+  return { fac: fac6[0][0], partes: partes.map(([k]) => k), q3, tot3, okMonto: cerca(tot3, fac6[0][1].tot, 0.05) };
+}
+
 /**
  * Comparación visual por SKU: verde si cuadra, rojo solo en la línea que no,
  * canje $0 (paquete o gift card) es OK aunque no esté en la factura,
@@ -145,6 +168,7 @@ export function compararLineasVisual(
   const F = agruparFac(facLineas, aliases);
   const out: CuadreLinea[] = [];
   const used = new Set<string>();
+  let eq6: EqPack6 | null = null;
   const tkAgg = new Map<string, { q: number; tot: number; canjeQ: number; is: number[]; nombre: string; codigo: string }>();
   tickets.forEach((t, _ti) => {
     lineasDeTicket(t, catalogo).forEach((l, _li) => {
@@ -158,6 +182,7 @@ export function compararLineasVisual(
       tkAgg.set(k, a);
     });
   });
+  eq6 = equivalenciaPack6(F, tkAgg);
 
   // Recorre las líneas del ticket en orden para poder pintar cada fila.
   // TK143: con focus, solo se pintan las líneas de ESE ticket (el agregado del grupo ya está en tkAgg).
@@ -181,6 +206,17 @@ export function compararLineasVisual(
         continue;
       }
       const fac = k ? F.get(k) : undefined;
+      if (eq6 && k && eq6.partes.includes(k) && !esCanjeCero(l)) {
+        const f6 = F.get(eq6.fac)!;
+        used.add(eq6.fac);
+        out.push({
+          sku: k, codigo, nombre: l.nombre, estado: eq6.okMonto ? "ok" : "diff",
+          razon: eq6.okMonto ? "" : "Paquete de 6 dividido en 2 de 3: los 2 de 3 suman " + $(eq6.tot3) + " · en factura " + visible(eq6.fac, f6.codigo) + " " + $(f6.tot),
+          ticket_i: i, qty_tk: l.cantidad, tot_tk: round2(l.totalCon || 0),
+          qty_fac: f6.q, tot_fac: f6.tot, desc_fac_sin: f6.descSin, desc_fac_con: f6.descCon,
+        });
+        continue;
+      }
       if (!k || !fac) {
         out.push({
           sku: k, codigo, nombre: l.nombre, estado: "sobra",
