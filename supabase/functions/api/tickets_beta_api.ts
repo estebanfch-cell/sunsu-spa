@@ -1,3 +1,4 @@
+import { alertaCanjeDelDia, cargarCanjesDia, faltaCanje } from "./canje_atribucion.ts";
 import { extraerCodigosGc } from "./gift_beta.ts";
 // Detalle de ticket de la beta (Emilia 17/11, como la orden de venta de MineCore).
 import { compararLineasVisual, exigeJustificacionDescuento, resumenCuadre } from "./cuadre_lineas.ts";
@@ -355,6 +356,16 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
   const facRealLed = hayFactura(r.fac_7, dFac, linkFac);
   const pagoDirLed = esPagoDirecto(r, { datos: cab?.datos && typeof cab.datos === "object" ? cab.datos as Row : undefined });
   const paqsMejora = await pPaqsMejora;
+  let alertaCanjeDia: string[] = [];
+  if (cab?.lineas_beta === true && !vacias && ymdUtc(r.timestamp) >= FALTA_DESDE) {
+    alertaCanjeDia = alertaCanje(r, calc.lineas as unknown as Row[], paqsMejora, !!parseGcCanje(r.gift_card) && !/^\s*SI\b/i.test(s(r.paquete)));
+    if (faltaCanje(alertaCanjeDia)) {
+      try {
+        const dia = s(r.timestamp).replace(" ", "T").slice(0, 10);
+        alertaCanjeDia = alertaCanjeDelDia(r, calc.lineas as unknown as Row[], paqsMejora, !!parseGcCanje(r.gift_card) && !/^\s*SI\b/i.test(s(r.paquete)), await cargarCanjesDia(ctx.db, [dia]));
+      } catch { /* si falla la lectura, queda el aviso anterior */ }
+    }
+  }
   const faltaFacLed = faltaFacturaTicket({ anulado, facReal: facRealLed, total: calc.total, fecha: ymdUtc(r.timestamp), pagoDirecto: pagoDirLed , exento: exentoFaltaFactura(r, cab) });
   // DEV-80 rendimiento: estas cuatro lecturas no dependen entre sí; antes iban una tras otra (~2 s de espera sumada).
   const colaExtras = await pColaExtras;
@@ -383,7 +394,7 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
     documentos: [...docsDe(r), ...docsBeta(cab)],
     ...(((cab?.datos || {}) as Row).cruce_ticket ? { cruce_ticket: ((cab!.datos || {}) as Row).cruce_ticket } : {}),
     ...(Array.isArray(((cab?.datos || {}) as Row).abonos_recibidos) ? { abonos_recibidos: ((cab!.datos || {}) as Row).abonos_recibidos } : {}),
-    faltan: [...faltaDe(r, (cab?.datos || {}) as Row), ...(cab?.lineas_beta === true && !vacias && ymdUtc(r.timestamp) >= FALTA_DESDE ? [...alertaCanje(r, calc.lineas as unknown as Row[], paqsMejora, !!parseGcCanje(r.gift_card) && !/^\s*SI\b/i.test(s(r.paquete))), ...(ymdUtc(r.timestamp) >= MEJORA_PROPORCIONAL_DESDE ? alertaMejoraMalHecha(r, calc.lineas as unknown as Row[], paqsMejora) : [])] : []), ...(avisoCobro ? [avisoCobro] : [])], promos, puedeEditar: admin && !anulado, puedeCancelar: admin && !anulado, puedePedir: !admin && !esVisor(ses.rol), soloLectura: esVisor(ses.rol),
+    faltan: [...faltaDe(r, (cab?.datos || {}) as Row), ...(cab?.lineas_beta === true && !vacias && ymdUtc(r.timestamp) >= FALTA_DESDE ? [...alertaCanjeDia, ...(ymdUtc(r.timestamp) >= MEJORA_PROPORCIONAL_DESDE ? alertaMejoraMalHecha(r, calc.lineas as unknown as Row[], paqsMejora) : [])] : []), ...(avisoCobro ? [avisoCobro] : [])], promos, puedeEditar: admin && !anulado, puedeCancelar: admin && !anulado, puedePedir: !admin && !esVisor(ses.rol), soloLectura: esVisor(ses.rol),
     productosSistema: productQtys(r).length,
     ...colaExtras[0],
     ...colaExtras[1],

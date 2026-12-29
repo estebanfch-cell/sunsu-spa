@@ -73,7 +73,12 @@ export async function canjeDelTicket(ctx: Ctx, r: Row, clave: string, lineasBeta
     const { paquetesDe } = await import("./ventas.ts");
     const { normCedula, normNombre } = await import("./domain.ts");
     const paqs = await paquetesDe(ctx.db, normCedula(s(r.id_3 || r.cedula)), normNombre(s(r.nombre) + " " + s(r.apellido)));
-    return lineaCanjeFaltante(r, [], paqs);
+    const cj = lineaCanjeFaltante(r, [], paqs);
+    if (cj) {
+      const { cargarCanjesDia, canjeYaEnOtroTicket } = await import("./canje_atribucion.ts");
+      if (canjeYaEnOtroTicket(r, paqs, await cargarCanjesDia(ctx.db, [s(r.timestamp).replace(" ", "T").slice(0, 10)]))) return null;
+    }
+    return cj;
   } catch { return null; }
 }
 
@@ -95,6 +100,10 @@ export async function aplicarDiferenciaMejora(ctx: Ctx, ses: Ses, r: Row, dif: {
     const { normCedula, normNombre } = await import("./domain.ts");
     const paqs = await paquetesDe(ctx.db, normCedula(s(r.id_3 || r.cedula)), normNombre(s(r.nombre) + " " + s(r.apellido)));
     const cj = lineaCanjeFaltante(r, [], paqs);
+    if (cj) {
+      const { cargarCanjesDia, canjeYaEnOtroTicket } = await import("./canje_atribucion.ts");
+      if (canjeYaEnOtroTicket(r, paqs, await cargarCanjesDia(ctx.db, [s(r.timestamp).replace(" ", "T").slice(0, 10)]))) return { error: "Este ticket no usa una sesión de paquete" };
+    }
     if (!cj) return { error: "Este ticket no usa una sesión de paquete" };
     base = [{ tipo: s(cj.tipo), sku: s(cj.sku), nombre: s(cj.nombre), cantidad: 1, precio_unit: 0, descuento_tipo: null, descuento_valor: 0, excluir_comision: false }];
   }

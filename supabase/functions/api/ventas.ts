@@ -1,3 +1,4 @@
+import { usosParaCanje } from "./canje_linea.ts";
 import { extraerCodigosGc } from "./gift_beta.ts";
 // Clientes, edición de tickets, consumos, quincena de consignación y saldo de gift card.
 // El saldo, si ya se usó en parte, vive en gift_cards.saldo, en notas (SALDO:n) y en orig.usos.
@@ -1092,11 +1093,10 @@ export async function paquetesDe(db: Db, ced: string, nom: string): Promise<Row[
     const pn = normNombre((s(r.nombres) + " " + s(r.apellidos)).trim());
     if (!(ced && (pc === ced || cedulasCompatibles(r.cedula, ced))) && !(nom && pn === nom && (!ced || !pc))) continue;
     const v = vistaPaquete(r0, aj);
-    const corte = v.sesiones as Row[];
     out.push({
       id: r0.id, fila: r0.sheet_row, codigo: s(v.codigo), sku: s(r.sku), nombre: s(r.paquete) || s(r.sku) || "Paquete",
       usados: v.usados, pendientes: v.pendientes, total: v.total, estado: s(v.estado), fechaCompra: s(v.fechaCompra), factura: s(v.factura), ticketOrigen: s(v.ticketOrigen),
-      usos: corte.map((u) => ({ slot: u.slot, usado: u.usado, fecha: u.fecha || (u.texto ? s(u.texto) : ""), cosmetologa: u.cosmetologa })),
+      usos: usosParaCanje(r0, aj, v), codigos: [...new Set([s(v.codigo), s(r0.codigo), s(r0.beta_codigo), s(((r0.orig || {}) as Row).codigo)].filter(Boolean))],
     });
   }
   return out;
