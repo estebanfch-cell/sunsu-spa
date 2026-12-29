@@ -1,3 +1,4 @@
+import { alertaCanjeDelDia, cargarCanjesDia, faltaCanje, type CanjesDia } from "./canje_atribucion.ts";
 // Lista de tickets rápida (hotfix Emilia 17/11: «Cargando historial…» tardaba). Solo Supabase:
 // 1) índice con pocas columnas y los filtros en el servidor (conteo y subtotal exactos),
 // 2) la página (50) con todas las columnas, 3) LED y marcas de esa página en lote.
@@ -21,7 +22,7 @@ import { metodosPago } from "./pagos_caja.ts";
 import { citaDeNombre, citasRango, fechaCita } from "./acuity.ts";
 import { listarBorradoresVisibles } from "./borradores_asig.ts";
 import { exentoFaltaFactura, tipoSinCobro } from "./sin_cobro.ts";
-import { alertaCanje } from "./canje_linea.ts";
+import { alertaCanje, usosParaCanje } from "./canje_linea.ts";
 import { FALTA_DESDE } from "./tickets_beta_api.ts";
 import { parseGcCanje } from "./ventas.ts";
 import { enriquecerItemsLista, totalValorTicket } from "./ticket_lista_card.ts";
@@ -161,7 +162,8 @@ extend("tk_historial", "any", async (p, ctx, ses) => {
         if (r.__borrado === true) continue;
         const v = vistaPaquete(r0, aj);
         // usoPaqueteDe lee `usos` (igual que paquetesDe en el detalle).
-        v.usos = ((v.sesiones as Row[]) || []).map((u) => ({ slot: u.slot, usado: u.usado, fecha: u.fecha || (u.texto ? s(u.texto) : ""), cosmetologa: u.cosmetologa }));
+        v.usos = usosParaCanje(r0, aj, v);
+        v.codigos = [...new Set([s(v.codigo), s(r0.codigo), s(r0.beta_codigo), s(((r0.orig || {}) as Row).codigo)].filter(Boolean))];
         paqsLista.push({ pc: normCedula(r.cedula), pn: normNombrePaquete((s(r.nombres) + " " + s(r.apellidos)).trim()), cedRaw: r.cedula, v });
       }
     } catch { /* sin paquetes: se evalúa solo con la hoja */ }
@@ -171,9 +173,19 @@ extend("tk_historial", "any", async (p, ctx, ses) => {
     const ced = normCedula(s(d0.cedula || r.id_3)), nom = normNombrePaquete((s(d0.nombre || r.nombre) + " " + s(d0.apellido || r.apellido)).trim());
     return paqsLista.filter((p) => (ced && (p.pc === ced || cedulasCompatibles(p.cedRaw, ced))) || (nom && p.pn === nom && (!ced || !p.pc))).map((p) => p.v);
   };
+  // DEV-165: solo si algún ticket parece no tener su canje, se leen todos los tickets de esos días
+  // (aunque la búsqueda o el filtro muestren uno solo).
+  let canjesDia: CanjesDia | null = null;
+  const diasFalta = conLB.filter((r) => faltaCanje(alertaCanje(r, facLin.get(claveDe(r, leerSerie(r, "so_num"))) || [], paqsDeTicket(r))))
+    .map((r) => s(r.timestamp).replace(" ", "T").slice(0, 10));
+  if (diasFalta.length) {
+    try {
+      canjesDia = await cargarCanjesDia(ctx.db, diasFalta, { cabs: cabMap, cancelados: [...canc].map((id) => ({ ticket_id: id, revertido: false })), anulados: anulIds });
+    } catch { /* si falla la lectura, quedan los avisos anteriores */ }
+  }
   const canjeAlerta = new Map<number, string[]>();
   for (const r of conLB) {
-    const al = alertaCanje(r, facLin.get(claveDe(r, leerSerie(r, "so_num"))) || [], paqsDeTicket(r), !!parseGcCanje(r.gift_card) && !/^\s*SI\b/i.test(s(r.paquete)));
+    const al = alertaCanjeDelDia(r, facLin.get(claveDe(r, leerSerie(r, "so_num"))) || [], paqsDeTicket(r), !!parseGcCanje(r.gift_card) && !/^\s*SI\b/i.test(s(r.paquete)), canjesDia);
     if (al.length) canjeAlerta.set(n(r.id), al);
   }
   const faltaTodo = (r: Row, d: Row) => [...faltaDe(r, d), ...(canjeAlerta.get(n(r.id)) || [])];

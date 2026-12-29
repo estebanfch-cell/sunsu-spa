@@ -1248,6 +1248,13 @@ export async function lineasDeFacturaATicket(ctx: Ctx, actor: string, factura: s
     const tk = { ...full, ...ticket, paquete: s(ticket.paquete) || s(full.paquete), facial_hecho: s(ticket.facial_hecho) || s(full.facial_hecho), timestamp: s(ticket.timestamp) || s(full.timestamp) };
     const paqs = await paquetesDe(ctx.db, normCedula(s(tk.id_3 || tk.cedula)), normNombre(s(tk.nombre) + " " + s(tk.apellido)));
     cjLinea = lineaCanjeFaltante(tk, lineasTicketDeBorrador(armado.lineas) as unknown as Row[], paqs);
+    // DEV-165: no duplicar en este ticket el canje que corresponde a otro ticket de la misma clienta ese día.
+    if (cjLinea) {
+      const { cargarCanjesDia, canjeYaEnOtroTicket } = await import("./canje_atribucion.ts");
+      const dia = s(tk.timestamp).replace(" ", "T").slice(0, 10);
+      const ctxCanje = await cargarCanjesDia(ctx.db, [dia]);
+      if (canjeYaEnOtroTicket(tk, paqs, ctxCanje)) cjLinea = null;
+    }
   } catch { /* sin paquete: el cuadre lo marca en amarillo */ }
   // TK2033: con canje de paquete, la línea del mismo facial con monto parcial es la «Diferencia por mejora de paquete» (servicio, comisión $0).
   const lineasT = cjLinea ? aDiferenciaMejora(lineasTicketDeBorrador(armado.lineas) as unknown as Row[], cjLinea) : lineasTicketDeBorrador(armado.lineas);

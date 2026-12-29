@@ -12,6 +12,22 @@ export function esLineaCanje(l: Row): boolean {
   return s(l.tipo) === "facial" && !(n(l.precio_unit) > 0) && !(n(l.total_linea) > 0);
 }
 
+/** Usos del paquete para el cuadre, conservando el ticket que marcó cada sesión (cuando quedó guardado). */
+export function usosParaCanje(r0: Row, aj: Row | null | undefined, v: Row): Row[] {
+  const o = r0.orig && typeof r0.orig === "object" ? r0.orig as Row : {};
+  const meta = aj && aj.usos && typeof aj.usos === "object" ? aj.usos as Row : {};
+  const ms = o.marcas_slot && typeof o.marcas_slot === "object" ? o.marcas_slot as Row : {};
+  return ((v.sesiones as Row[]) || []).map((u) => {
+    const slot = n(u.slot);
+    const m = meta[String(slot)] && typeof meta[String(slot)] === "object" ? meta[String(slot)] as Row : {};
+    let tickets = s(m.ticket).trim() ? [s(m.ticket).trim()] : [];
+    tickets = tickets.filter((k) => /^TK-/.test(k));
+    if (!tickets.length) tickets = Object.keys(ms).filter((k) => Array.isArray(ms[k]) && (ms[k] as unknown[]).some((x) => n(x) === slot));
+    if (!tickets.length && n(o.ultima_marca_slot) === slot && /^TK-/.test(s(o.ultima_marca_ticket))) tickets = [s(o.ultima_marca_ticket)];
+    return { slot: u.slot, usado: u.usado, fecha: u.fecha || (u.texto ? s(u.texto) : ""), cosmetologa: u.cosmetologa, ...(tickets.length ? { tickets } : {}) };
+  });
+}
+
 /** Uso de paquete del ticket: la hoja («Paquete: SI, n/x») o un uso marcado ese día en un paquete de la clienta. */
 export function usoPaqueteDe(t: Row, paqs: Row[] = []): { n: number; total: number; paquete: Row | null } | null {
   const dia = ymd(t.timestamp);
