@@ -360,6 +360,7 @@ export async function vistaTicket(ctx: Ctx, ses: Ses, r: Row): Promise<Row> {
   const colaExtras = await pColaExtras;
   return {
     ok: true, clave, admin, falta: (await hay(ctx)) ? "" : FALTA, nombresSku,
+    ...(orig.paquete_dividido && typeof orig.paquete_dividido === "object" ? { paquete_dividido: orig.paquete_dividido } : {}), // DEV-165
     ticket: {
       clave, id: r.id ?? null, soNum: so, betaNum: s(r.beta_num), sheetRow: r.sheet_row ?? null, fecha: ymdUtc(r.timestamp), hora: hmUtc(r.timestamp),
       nombre: s(dCab.nombre || r.nombre), apellido: s(dCab.apellido || r.apellido), cedula: s(dCab.cedula || r.id_3), cosmetologa: s(dCab.cosmetologa || r.atendido_por),
@@ -1146,6 +1147,23 @@ async function extrasTicket(ctx: Ctx, ses: Ses, r: Row, cab: Row | undefined, to
     // TK111: el paquete comprado o usado en ESTE ticket se ve aunque esté completo.
     delTicket: paquetesDelTicket(paqs, r, clave).map((p) => ({ id: p.id, codigo: p.codigo, nombre: p.nombre, usados: p.usados, total: p.total, pendientes: p.pendientes, estado: p.estado })),
   };
+  // DEV-165: paquete de 6 dividido → se ven los dos paquetes del reparto, también el de la otra clienta.
+  const divTk = (r.orig && typeof r.orig === "object" ? (r.orig as Row).paquete_dividido : null) as Row | null;
+  if (divTk && Array.isArray(divTk.partes)) {
+    try {
+      const { vistaPaquete } = await import("./paquetes_beta.ts");
+      const todosP = await ctx.db.all("paquetes").catch(() => [] as Row[]);
+      const AJ = new Map((await ctx.db.all("beta_paquete_ajustes").catch(() => [] as Row[])).map((a) => [String(a.paquete_id), a]));
+      for (const x of divTk.partes as Row[]) {
+        const row = todosP.find((q) => (x.id != null && String(q.id) === String(x.id)) || (x.codigo && s(q.beta_codigo) === s(x.codigo)));
+        if (!row) continue;
+        const v = vistaPaquete(row, AJ.get(String(row.id)) || null);
+        const item = { id: row.id, codigo: v.codigo, nombre: s(v.paquete) + " · " + (s(row.nombres) + " " + s(row.apellidos)).trim(), usados: v.usados, total: v.total, pendientes: v.pendientes, estado: v.estado };
+        const ya = paquete.delTicket.findIndex((q) => String(q.id) === String(row.id));
+        if (ya >= 0) paquete.delTicket[ya] = item; else paquete.delTicket.push(item);
+      }
+    } catch { /* el detalle sale igual */ }
+  }
   const envios = await pEnvios;
   const flagsSrc: Row[] = await pFlags;
   const flags = flagsSrc.filter((f) => !f.resuelto && (n(f.ticket_id) === n(r.id) || s(f.ticket_clave) === clave))

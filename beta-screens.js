@@ -3963,6 +3963,8 @@ function enviarTicket(){
   }
   const tieneAlgo=T.facial||T.pack3||T.pack6||Object.values(T.extras).some(v=>v)||Object.values(T.productos).some(q=>q>0)||(T.gcVenta&&T.gcVenta.activo&&(T.gcVenta.codigo||T.gcVenta.deFactura));
   if(!tieneAlgo){toast('Agrega al menos un servicio o producto','#B86B6B');return;}
+  // DEV-165: paquete dividido — sesiones que sumen 6, facial y clienta de cada parte.
+  if(typeof window._pdvValidar==='function'){ var _ePdv=window._pdvValidar(); if(_ePdv){ toast(_ePdv,'#B86B6B'); return; } }
   if(T.facial&&!T.cobro){toast('Indica cómo se cobra el facial','#B86B6B');return;}
   // Canje con paquete: hay que confirmar SIEMPRE de qué paquete sale la sesión (TK58).
   if(T.facial&&T.cobro==='paquete'&&!T.canjeOtro&&!(T.paqPick&&T.paqConfirmado)&&!(window._tkEdicion&&T._canjeYaMarcado)&&!window._esCotizacion){
@@ -4198,6 +4200,7 @@ function enviarTicket(){
     precios_extra:  (function(){ var o={}; (typeof EXTRAS!=='undefined'?EXTRAS:[]).forEach(function(e){ var k=e.sku; if((T.extras[k]||0)>0){ var pr=T._precioLinea&&T._precioLinea[k]; o[k]=(pr!=null&&pr!=='')?Number(pr):e.p; } }); return o; })(),
     precios_producto:(function(){ var o={}; Object.keys(T.productos||{}).forEach(function(k){ if((T.productos[k]||0)>0){ var pr=T._precioLinea&&T._precioLinea[k]; if(pr!=null&&pr!=='') o[k]=Number(pr); } }); return o; })(),
     prodColMap:     PROD_COL_MAP,
+    paquete_dividido: (typeof window._pdvPayload==='function') ? window._pdvPayload() : null, // DEV-165 (en edición, null = sin dividir)
   };
   if(window._migoVincularFac){
     payload.vincular_borrador=window._migoVincularFac;
@@ -22290,6 +22293,7 @@ function _tkCargarEdicion(d, clave){
     T._canjeYaMarcado=_qCanje;
     var _mq=/(\d+)\s*\/\s*(\d+)/.exec(_qCanje); if(_mq) T.usoPaq=_mq[1]+'/'+_mq[2];
   }
+  if(d.paquete_dividido&&typeof window._pdvCargar==='function') window._pdvCargar(d.paquete_dividido); // DEV-165
   window._tkEdicion={clave:clave||t.clave||t.soNum||d.clave, vista:d};
   window._ticketOrigen='edicion';
   if(typeof go==='function') go('#/doc/ov');
@@ -22656,4 +22660,153 @@ window._tkPintarDiffEdicion=_tkPintarDiffEdicion;
   }
 
   window.SunsuGirar={ visorHerramientas:visorHerramientas, leerOrientado:leerOrientado, archivoADataUrl:archivoADataUrl, rotarDataUrl:rotarDataUrl, dibujar:dibujar, preview:preview, revisarArchivos:revisarArchivos, css:css };
+})();
+
+// ══════ DEV-165: «Paquete dividido» — un paquete de 6 repartido en dos partes (facial, sesiones y clienta de cada una) ══════
+(function(){
+  var FAC_PACK3=[['SUNSU-01','SUNSU-17','Facial S.O.S'],['SUNSU-02','SUNSU-18','Facial Reparación'],['SUNSU-03','SUNSU-19','7 Pieles'],['SUNSU-04','SUNSU-20','Facial Gold-Aging'],['SUNSU-05','SUNSU-21','Facial Porcelana'],['SUNSU-06','SUNSU-22','Facial Rice Flow'],['SUNSU-40','SUNSU-44','Facial Reset 3x1'],['SUNSU-41','SUNSU-45','Facial Domo de Oxígeno'],['SUNSU-42','SUNSU-46','Facial Peeling Marino de Perla'],['SUNSU-43','SUNSU-47','Facial de Geisha'],['SUNSU-52','SUNSU-53','Facial de Ginseng'],['SUNSU-57','SUNSU-58','Facial K-Lift']];
+  var P6_FAC={'SUNSU-23':'SUNSU-01','SUNSU-24':'SUNSU-02','SUNSU-25':'SUNSU-03','SUNSU-26':'SUNSU-04','SUNSU-27':'SUNSU-05','SUNSU-28':'SUNSU-06','SUNSU-48':'SUNSU-40','SUNSU-49':'SUNSU-41','SUNSU-50':'SUNSU-42','SUNSU-51':'SUNSU-43','SUNSU-54':'SUNSU-52','SUNSU-59':'SUNSU-57'};
+  function esc(v){ return String(v==null?'':v).replace(/[&<>"']/g,function(c){return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]);}); }
+  function facNom(sku){ var f=FAC_PACK3.find(function(x){return x[0]===sku;}); return f?f[2]:''; }
+  function precio6(){ var p=(typeof PAQ6!=='undefined'?PAQ6:[]).find(function(x){return x.sku===T.pack6;}); return p?Number(p.p)||0:0; }
+  function cliTicket(){ return ((T.nombre||'')+' '+(T.apellido||'')).trim(); }
+  function nuevaParte(f){ return {facial:f||'', sesiones:3, misma:true, nombre:'', apellido:'', cedula:'', cliente_codigo:'', _busca:'', _sug:null, _nueva:false}; }
+  function asegurar(){
+    if(!T.paqDiv){ var f=P6_FAC[T.pack6]||'SUNSU-40'; T.paqDiv={activo:false, partes:[nuevaParte(f), nuevaParte(f)]}; }
+    return T.paqDiv;
+  }
+  function parteHtml(i){
+    var D=T.paqDiv, x=D.partes[i], et=i?'B':'A', pr=precio6();
+    var val=Math.round(pr*x.sesiones/6*100)/100;
+    if(i===1) val=Math.round((pr-Math.round(pr*D.partes[0].sesiones/6*100)/100)*100)/100;
+    var p3=(FAC_PACK3.find(function(f){return f[0]===x.facial;})||[])[1]||'';
+    var h='<div class="pdv-parte" style="border:1.5px solid #E3DCF5;border-radius:10px;padding:10px;margin-top:8px;background:#FBFAFE">'
+      +'<div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><b style="font-size:0.78rem;color:var(--lavender)">Parte '+et+'</b>'
+      +'<span style="font-size:0.68rem;color:var(--gray)">'+(p3?p3+' · ':'')+'valor $'+val.toFixed(2)+'</span></div>'
+      +'<div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap">'
+      +'<label style="flex:1 1 170px;font-size:0.68rem;color:var(--gray)">Facial<select onchange="_pdvFacial('+i+',this.value)" style="width:100%;margin-top:2px;padding:7px;border:1.5px solid #D8D0EE;border-radius:8px;font-size:0.78rem;background:white">'
+      +FAC_PACK3.map(function(f){return '<option value="'+f[0]+'" '+(x.facial===f[0]?'selected':'')+'>'+esc(f[2])+'</option>';}).join('')+'</select></label>'
+      +'<label style="flex:0 0 92px;font-size:0.68rem;color:var(--gray)">Sesiones<select onchange="_pdvSes('+i+',this.value)" style="width:100%;margin-top:2px;padding:7px;border:1.5px solid #D8D0EE;border-radius:8px;font-size:0.78rem;background:white">'
+      +[1,2,3,4,5].map(function(k){return '<option value="'+k+'" '+(Number(x.sesiones)===k?'selected':'')+'>'+k+'</option>';}).join('')+'</select></label>'
+      +'</div>'
+      +'<div style="margin-top:8px;font-size:0.68rem;color:var(--gray)">Clienta</div>'
+      +'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:3px">'
+      +'<button type="button" onclick="_pdvMisma('+i+',true)" style="padding:6px 10px;border-radius:16px;border:1.5px solid '+(x.misma?'var(--lavender)':'#D8D0EE')+';background:'+(x.misma?'var(--lavender-l)':'white')+';font-size:0.72rem;cursor:pointer">'+(x.misma?'✓ ':'')+'La clienta del ticket'+(cliTicket()?' ('+esc(cliTicket())+')':'')+'</button>'
+      +'<button type="button" onclick="_pdvMisma('+i+',false)" style="padding:6px 10px;border-radius:16px;border:1.5px solid '+(!x.misma?'var(--lavender)':'#D8D0EE')+';background:'+(!x.misma?'var(--lavender-l)':'white')+';font-size:0.72rem;cursor:pointer">'+(!x.misma?'✓ ':'')+'Otra clienta</button>'
+      +'</div>';
+    if(!x.misma){
+      if(x.nombre||x.cedula){
+        h+='<div style="margin-top:6px;font-size:0.76rem;background:var(--green-l);color:var(--green);padding:6px 9px;border-radius:8px;display:flex;justify-content:space-between;gap:6px"><span>✓ <b>'+esc((x.nombre+' '+x.apellido).trim())+'</b>'+(x.cliente_codigo?' · '+esc(x.cliente_codigo):'')+(x.cedula?' · CI '+esc(x.cedula):'')+(x._creada?' · clienta nueva':'')+'</span><button type="button" onclick="_pdvQuitarCli('+i+')" style="border:none;background:none;color:var(--green);text-decoration:underline;cursor:pointer;font-size:0.7rem">cambiar</button></div>';
+      } else {
+        h+='<input type="search" id="pdv-q-'+i+'" placeholder="Buscar clienta: nombre, cédula, celular o C-código" autocomplete="off" value="'+esc(x._busca||'')+'" oninput="_pdvBuscar('+i+',this.value)" style="width:100%;margin-top:6px;padding:8px 10px;border:1.5px solid #D8D0EE;border-radius:8px;font-size:0.78rem;box-sizing:border-box">'
+          +'<div id="pdv-sug-'+i+'" style="margin-top:4px"></div>'
+          +'<div id="pdv-nueva-'+i+'" style="display:'+(x._nueva?'block':'none')+';margin-top:6px;padding:8px;border:1.5px dashed #D8D0EE;border-radius:8px">'
+          +'<div style="font-size:0.68rem;color:var(--gray);margin-bottom:4px">Clienta nueva: escribe sus datos (se le crea su ficha al guardar el ticket)</div>'
+          +'<div style="display:flex;gap:6px;flex-wrap:wrap"><input id="pdv-n-'+i+'" placeholder="Nombre" style="flex:1 1 110px;padding:7px;border:1.5px solid #D8D0EE;border-radius:8px;font-size:0.78rem">'
+          +'<input id="pdv-a-'+i+'" placeholder="Apellido" style="flex:1 1 110px;padding:7px;border:1.5px solid #D8D0EE;border-radius:8px;font-size:0.78rem">'
+          +'<input id="pdv-c-'+i+'" placeholder="Cédula (opcional)" style="flex:1 1 110px;padding:7px;border:1.5px solid #D8D0EE;border-radius:8px;font-size:0.78rem"></div>'
+          +'<button type="button" onclick="_pdvCrearCli('+i+')" style="margin-top:6px;padding:7px 12px;border:none;border-radius:8px;background:var(--lavender);color:white;font-size:0.74rem;font-weight:700;cursor:pointer">Usar esta clienta nueva</button>'
+          +'<div id="pdv-err-'+i+'" style="font-size:0.68rem;color:#B86B6B;margin-top:4px"></div></div>';
+      }
+    }
+    return h+'</div>';
+  }
+  function html(){
+    if(!T.pack6) return '';
+    var D=asegurar();
+    var h='<div id="pdv-box" style="margin-top:10px;border-top:1.5px dashed #D8D0EE;padding-top:10px">'
+      +'<label style="display:flex;align-items:center;gap:7px;font-size:0.76rem;font-weight:700;color:var(--lavender);cursor:pointer">'
+      +'<input type="checkbox" id="pdv-chk" '+(D.activo?'checked':'')+' onchange="_pdvToggle(this.checked)" style="width:15px;height:15px">✂️ Paquete dividido (repartir las 6 sesiones en dos partes)</label>';
+    if(D.activo){
+      var suma=Number(D.partes[0].sesiones)+Number(D.partes[1].sesiones);
+      h+='<div style="font-size:0.66rem;color:var(--gray);margin-top:4px">El ticket y la factura llevan un solo paquete de 6. En Paquetes se crean dos paquetes, cada uno a nombre de su clienta, para que cada una canjee sus sesiones.</div>'
+        +parteHtml(0)+parteHtml(1)
+        +'<div style="font-size:0.7rem;margin-top:6px;font-weight:600;color:'+(suma===6?'var(--green)':'#B86B6B')+'">'+(suma===6?'✓ ':'⚠ ')+'Sesiones: '+D.partes[0].sesiones+' + '+D.partes[1].sesiones+' = '+suma+(suma===6?'':' (tienen que sumar 6)')+'</div>';
+    }
+    return h+'</div>';
+  }
+  function pintar(){
+    var body=document.getElementById('sbody-p6'); if(!body) return;
+    var old=document.getElementById('pdv-box'); if(old) old.remove();
+    if(!T.pack6) return;
+    body.insertAdjacentHTML('beforeend', html());
+  }
+  window._pdvPintar=pintar;
+  window._pdvToggle=function(on){ var D=asegurar(); D.activo=!!on; if(on&&T.paq2gc){ T.paq2gc=false; } pintar(); if(typeof updatePreview==='function') updatePreview(); };
+  window._pdvFacial=function(i,v){ asegurar().partes[i].facial=v; pintar(); };
+  window._pdvSes=function(i,v){ var D=asegurar(); v=Math.max(1,Math.min(5,Math.round(Number(v)||3))); D.partes[i].sesiones=v; D.partes[1-i].sesiones=6-v; pintar(); };
+  window._pdvMisma=function(i,m){ var x=asegurar().partes[i]; x.misma=!!m; pintar(); };
+  window._pdvQuitarCli=function(i){ var x=asegurar().partes[i]; x.nombre=''; x.apellido=''; x.cedula=''; x.cliente_codigo=''; x._creada=false; x._sug=null; pintar(); };
+  window._pdvBuscar=function(i,q){
+    var x=asegurar().partes[i]; x._busca=q;
+    clearTimeout(x._t);
+    var box=document.getElementById('pdv-sug-'+i); if(!box) return;
+    q=String(q||'').trim(); if(q.length<2){ box.innerHTML=''; return; }
+    x._t=setTimeout(function(){
+      var call=(typeof window.api==='function')?window.api:null; if(!call) return;
+      Promise.resolve(call('cl_buscar',{q:q})).then(function(r){
+        box=document.getElementById('pdv-sug-'+i); if(!box) return;
+        var L=(r&&r.items)||[]; x._sug=L;
+        var h=L.map(function(c,k){return '<button type="button" onclick="_pdvElegir('+i+','+k+')" style="display:block;width:100%;text-align:left;padding:7px 9px;border:1px solid #E3DCF5;border-radius:8px;background:white;margin-top:3px;font-size:0.76rem;cursor:pointer"><b>'+esc(c.nombre)+'</b> · '+esc(c.codigo||'sin código')+(c.cedula?' <span style="color:var(--gray)">CI '+esc(c.cedula)+'</span>':'')+'</button>';}).join('');
+        h+='<button type="button" onclick="_pdvMostrarNueva('+i+')" style="display:block;width:100%;text-align:left;padding:7px 9px;border:1px dashed var(--lavender);border-radius:8px;background:var(--lavender-l);margin-top:3px;font-size:0.74rem;color:var(--lavender);font-weight:700;cursor:pointer">+ '+(L.length?'No es ninguna: crear clienta nueva':'Sin resultados: crear clienta nueva')+'</button>';
+        box.innerHTML=h;
+      }).catch(function(){});
+    },220);
+  };
+  window._pdvElegir=function(i,k){
+    var x=asegurar().partes[i], c=(x._sug||[])[k]; if(!c) return;
+    var partes=String(c.nombre||'').trim().split(/\s+/);
+    x.nombre=partes.length>2?partes.slice(0,partes.length-2).join(' '):(partes[0]||'');
+    x.apellido=partes.length>2?partes.slice(-2).join(' '):(partes[1]||'');
+    x.cedula=c.cedula||''; x.cliente_codigo=c.codigo||''; x._creada=false; x._nueva=false;
+    pintar();
+  };
+  window._pdvMostrarNueva=function(i){ var x=asegurar().partes[i]; x._nueva=true; var b=document.getElementById('pdv-nueva-'+i); if(b) b.style.display='block'; var n=document.getElementById('pdv-n-'+i); if(n&&!n.value&&x._busca&&!/\d/.test(x._busca)) n.value=x._busca; };
+  window._pdvCrearCli=function(i){
+    var x=asegurar().partes[i];
+    var g=function(id){ var e=document.getElementById(id); return e?String(e.value||'').trim():''; };
+    var nom=g('pdv-n-'+i), ape=g('pdv-a-'+i), ced=g('pdv-c-'+i), err=document.getElementById('pdv-err-'+i);
+    if(!nom||!ape){ if(err) err.textContent='Escribe nombre y apellido'; return; }
+    x.nombre=nom; x.apellido=ape; x.cedula=ced; x.cliente_codigo=''; x._creada=true; x._nueva=false;
+    pintar();
+  };
+  /** Payload del reparto para el servidor. null = sin dividir. */
+  window._pdvPayload=function(){
+    var D=T.paqDiv;
+    if(!T.pack6||!D||!D.activo) return null;
+    var p6=(typeof PAQ6!=='undefined'?PAQ6:[]).find(function(x){return x.sku===T.pack6;})||{};
+    return {activo:true, sku6:T.pack6, nombre6:p6.n||'', precio6:Number(p6.p)||0, partes:D.partes.map(function(x){
+      return {facial_sku:x.facial, facial_nombre:facNom(x.facial), sesiones:Number(x.sesiones)||3, misma:!!x.misma, nombre:x.misma?'':x.nombre, apellido:x.misma?'':x.apellido, cedula:x.misma?'':x.cedula, cliente_codigo:x.misma?'':x.cliente_codigo, crear_clienta:!!x._creada};
+    })};
+  };
+  window._pdvValidar=function(){
+    var D=T.paqDiv;
+    if(!T.pack6||!D||!D.activo) return '';
+    if(Number(D.partes[0].sesiones)+Number(D.partes[1].sesiones)!==6) return 'Paquete dividido: las sesiones de las dos partes tienen que sumar 6';
+    for(var i=0;i<2;i++){ var x=D.partes[i]; if(!x.facial) return 'Paquete dividido: elige el facial de la parte '+(i?'B':'A');
+      if(!x.misma&&!(x.nombre||x.cedula)) return 'Paquete dividido: elige o crea la clienta de la parte '+(i?'B':'A'); }
+    return '';
+  };
+  /** Editar ticket: recupera el reparto guardado. */
+  window._pdvCargar=function(d){
+    if(!d||!Array.isArray(d.partes)) return;
+    T.paqDiv={activo:true, partes:d.partes.slice(0,2).map(function(p){
+      var x=nuevaParte(String(p.facial_sku||''));
+      x.sesiones=Number(p.sesiones)||3; x.misma=p.misma===true;
+      if(!x.misma){ x.nombre=p.nombre||''; x.apellido=p.apellido||''; x.cedula=p.cedula||''; x.cliente_codigo=p.cliente_codigo||''; }
+      return x;
+    })};
+    if(T.paqDiv.partes.length<2) T.paqDiv=null;
+  };
+  // Repinta el bloque cuando se elige o cambia el paquete de 6 o se redibuja el formulario.
+  var _sel=window.selP6;
+  if(typeof selP6==='function'){
+    selP6=function(sku){ var antes=T.pack6; var r=_sel.apply(this,arguments); if(T.pack6!==antes) T.paqDiv=null; pintar(); return r; };
+    window.selP6=selP6;
+  }
+  var _rt=window.renderTicket;
+  if(typeof renderTicket==='function'){
+    renderTicket=function(){ var r=_rt.apply(this,arguments); try{ pintar(); }catch(e){} return r; };
+    window.renderTicket=renderTicket;
+  }
 })();

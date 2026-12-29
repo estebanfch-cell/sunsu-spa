@@ -1210,6 +1210,11 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
   (base.orig as R).creado_por = s(ses && (ses as { name?: string; nombre?: string }).name) || s(ses && (ses as { name?: string; nombre?: string }).nombre) || s(p.cosmetologa) || actor;
   if (ses && (ses as { uid?: string }).uid) (base.orig as R).creado_por_uid = s((ses as { uid?: string }).uid);
   base.so_num = soNum;
+  // DEV-165: «Paquete dividido» — se valida antes de crear el ticket.
+  const { leerDividido } = await import("./paquete_dividido.ts");
+  const divLeido = s(p.pack6) ? leerDividido(p as R, s(p.pack6_sku) || s(p.pack6)) : null;
+  if (divLeido && "error" in divLeido) return { error: divLeido.error };
+  if (divLeido) (base.orig as R).paquete_dividido = divLeido;
   const errMulti = await asignarGiftsMultiples(ctx, p);
   if (errMulti) return { error: errMulti };
   if (Array.isArray(p.gc_codigos_finales)) base.venta_gift = s(p.colS);
@@ -1250,9 +1255,31 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
     catch (e) { ventaGc.errores.push(e instanceof Error ? e.message : String(e)); }
   }
   let paqueteFila: number | null = null;
+  const out_div: R = {};
   let gcSlotsOut: R[] = [];
   // TK110: la venta de paquete crea su paquete aunque falte la cédula (basta el nombre).
-  if ((s(p.pack3) || s(p.pack6)) && (s(p.cedula) || s(p.nombre))) {
+  if (divLeido && saved) {
+    // DEV-165: dos paquetes (uno por parte), cada uno a nombre de su clienta, en vez del paquete de 6.
+    try {
+      const { sincronizarPaquetesDivididos, parteSesionHoy } = await import("./paquete_dividido.ts");
+      const cats = await ctx.db.all("catalogo").catch(() => [] as R[]);
+      const pvp6 = n(cats.find((c) => skuCode(s(c.sku)) === skuCode(divLeido.sku6))?.pvp);
+      if (!(divLeido.precio6 > 0) && pvp6 > 0) {
+        divLeido.precio6 = pvp6;
+        const v0 = Math.round(pvp6 * divLeido.partes[0].sesiones / 6 * 100) / 100;
+        divLeido.partes[0].valor = v0; divLeido.partes[1].valor = Math.round((pvp6 - v0) * 100) / 100;
+      }
+      const fechaDiv = fAt.tarde ? { d: Number(fAt.fecha.slice(8, 10)), m: Number(fAt.fecha.slice(5, 7)), y: Number(fAt.fecha.slice(0, 4)) } : { d: ec.d, m: ec.m, y: ec.y };
+      const divOk = await sincronizarPaquetesDivididos(ctx.db as never, actor, { ...base, ...(saved || {}) }, divLeido, { betaNum: ticket, soNum, fecha: fechaDiv, now: ctx.now });
+      const matchD = saved.id != null ? { id: saved.id } : { beta_num: s(saved.beta_num) };
+      const origD = { ...((saved.orig && typeof saved.orig === "object" ? saved.orig : base.orig) as R), paquete_dividido: divOk };
+      await ctx.db.write(actor, "tickets", "update", matchD, { orig: origD });
+      saved.orig = origD;
+      const hoyP = parteSesionHoy(divOk, base, s(p.facial));
+      paqueteFila = hoyP && hoyP.fila != null ? n(hoyP.fila) : (divOk.partes[0]?.fila ?? null);
+      out_div.paquetes_divididos = divOk.partes.map((x) => ({ codigo: x.codigo, cliente: (x.nombre + " " + x.apellido).trim(), facial: x.facial, sesiones: x.sesiones, valor: x.valor }));
+    } catch (e) { try { await logAccion(ctx.db, actor, "PAQUETE DIVIDIDO ERROR", ticket + " · " + (e instanceof Error ? e.message : String(e)).slice(0, 300)); } catch { /* */ } }
+  } else if ((s(p.pack3) || s(p.pack6)) && (s(p.cedula) || s(p.nombre))) {
     const paqRow = await nextSheet(ctx.db, "paquetes");
     const paqCodigo = siguienteCodigoPaq(await ctx.db.all("paquetes").catch(() => [] as R[]), (ctx.db as { prueba?: boolean }).prueba === true);
     const txt = s(p.pack3) || s(p.pack6);
@@ -1305,6 +1332,7 @@ export async function crearTicket(p: R, ctx: Ctx, ses: Ses): Promise<R> {
     try { await logAccion(ctx.db, actor, "STOCK TICKET ERROR", ticket + " · " + (e instanceof Error ? e.message : String(e)).slice(0, 300)); } catch { /* */ }
   }
   const out: R = {
+    ...out_div,
     ok: true, fila: null, ticket, beta_num: ident.beta_num, so_num: soNum, origin: ident.origin, id: saved?.id,
     inventario: inventario || undefined,
     paqueteFila,
