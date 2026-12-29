@@ -119,9 +119,9 @@ describe("DEV-97 · gift cards con sufijo numérico (26-206-1 … 26-206-13)", (
   });
   it("la pantalla acepta el sufijo numérico y el caché está subido", () => {
     assert.match(file("beta-screens.js"), /\(\?:-\(\?:\[A-Za-z\]\+\|\\d\{1,2\}\)\)\?\$/);
-    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-28-GC-TEXTO"/);
-    assert.match(file("index.html"), /window\.SUNSU_CACHE = "sunsu-2026-12-28-GC-TEXTO"/);
-    assert.match(file("index.html"), /beta-screens\.js\?v=20261228gctexto/);
+    assert.match(file("sw.js"), /const CACHE = "sunsu-2026-12-29-PAQDIV"/);
+    assert.match(file("index.html"), /window\.SUNSU_CACHE = "sunsu-2026-12-29-PAQDIV"/);
+    assert.match(file("index.html"), /beta-screens\.js\?v=20261229paqdiv/);
     void LETRAS;
   });
 });

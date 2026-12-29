@@ -63,9 +63,9 @@ describe("DEV-164 código: plantilla de WhatsApp y texto de las píldoras", () =
   });
 
   it("caché PWA actualizada", () => {
-    assert.match(sw, /const CACHE = "sunsu-2026-12-28-GC-TEXTO"/);
-    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-28-GC-TEXTO"/);
-    assert.match(html, /beta-screens\.js\?v=20261228gctexto/);
+    assert.match(sw, /const CACHE = "sunsu-2026-12-29-PAQDIV"/);
+    assert.match(html, /window\.SUNSU_CACHE = "sunsu-2026-12-29-PAQDIV"/);
+    assert.match(html, /beta-screens\.js\?v=20261229paqdiv/);
     assert.match(html, /mc-giftcards\.js\?v=20261228gctexto/);
   });
 });

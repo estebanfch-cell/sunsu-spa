@@ -73,6 +73,9 @@ export function filaPaquete(t: Row, v: VentaPaquete, sheetRow: number, codigo: s
 
 /** Crea los paquetes que falten para las ventas de paquete del ticket. Devuelve los códigos creados. */
 export async function asegurarPaquetesVenta(ctx: { db: { all: (t: string) => Promise<Row[]>; write: (a: string, t: string, op: string, w: Row, v: Row | null) => Promise<Row | null> } }, actor: string, t: Row, lineasBeta?: Row[], factura = ""): Promise<string[]> {
+  // DEV-165: paquete de 6 dividido → sus paquetes son los dos del reparto (nunca se crea además el x6).
+  const { divididoDeTicket } = await import("./paquete_dividido.ts");
+  if (divididoDeTicket(t)) return [];
   const ventas = ventasPaqueteDeTicket(t, lineasBeta);
   if (!ventas.length || !(s(t.nombre) || s(t.id_3) || s(t.cedula))) return [];
   const P = await ctx.db.all("paquetes").catch(() => [] as Row[]);

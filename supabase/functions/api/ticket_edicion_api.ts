@@ -550,6 +550,14 @@ export async function aplicarEdicionTicket(ctx: Ctx, ses: Ses, fila: string, pro
   });
   if (g.error) return g;
   const patch: Row = {};
+  // DEV-165: «Paquete dividido» desde Editar ticket. El formulario manda siempre paquete_dividido (null = sin dividir).
+  if ("paquete_dividido" in form) {
+    try {
+      const { aplicarDivididoEdicion } = await import("./paquete_dividido.ts");
+      const dv = await aplicarDivididoEdicion(ctx, actor, fila, form);
+      if (dv && dv.error) return { error: "El ticket se guardó, pero el paquete dividido no: " + s(dv.error) };
+    } catch (e) { return { error: "El ticket se guardó, pero el paquete dividido no: " + (e instanceof Error ? e.message : String(e)) }; }
+  }
   if (s(form.facial) || s(propuestos.facial_hecho)) patch.facial_hecho = s(form.facial || propuestos.facial_hecho);
   if (s(form.extras) || s(propuestos.servicios_adicionales)) patch.servicios_adicionales = s(form.extras || propuestos.servicios_adicionales);
   const q = canjeIntacto ? "" : (s(propuestos.colQ) || colQDePick(pick));

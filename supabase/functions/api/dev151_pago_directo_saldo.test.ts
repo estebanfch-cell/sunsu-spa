@@ -12,7 +12,7 @@ import type { Ctx } from "./lib.ts";
 
 const root = new URL("../../../", import.meta.url);
 const file = (p: string) => readFileSync(new URL(p, root), "utf8");
-const CACHE = "sunsu-2026-12-28-GC-TEXTO";
+const CACHE = "sunsu-2026-12-29-PAQDIV";
 const CLAVE = "TK-SO-2331";
 
 function semilla() {
